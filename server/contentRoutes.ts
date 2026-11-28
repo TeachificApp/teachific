@@ -20,8 +20,29 @@ import { fileAssets, contentPackages } from "../drizzle/schema";
 import { and, eq } from "drizzle-orm";
 import https from "https";
 import http from "http";
+import { createContext } from "./_core/context";
+import { assertCourse360LaunchSchoolCommercePackage } from "./lib/course360LaunchSchoolCommerce";
 
 const router = express.Router();
+// Shared middleware runs before entry AND every nested asset, including empty-path redirects.
+router.use("/:packageId", async (req, res, next) => {
+  try {
+    if (!/^[1-9][0-9]*$/.test(req.params.packageId)) return res.status(400).json({ error: "Invalid packageId" });
+    const packageId = Number(req.params.packageId);
+    if (!Number.isSafeInteger(packageId)) return res.status(400).json({ error: "Invalid packageId" });
+    const connection = await getDb();
+    if (!connection) return res.status(503).json({ error: "Content access is temporarily unavailable." });
+    const [pkg] = await connection.select().from(contentPackages).where(eq(contentPackages.id, packageId)).limit(1);
+    if (!pkg) return res.status(404).json({ error: "Package not found" });
+    const ctx = await createContext({ req, res, info: undefined as any });
+    await assertCourse360LaunchSchoolCommercePackage(connection, ctx, pkg);
+    res.locals.course360LaunchSchoolCommercePrivatePackage = pkg.isPublic !== true;
+    next();
+  } catch (error: any) {
+    const status = error?.code === "UNAUTHORIZED" ? 401 : error?.code === "NOT_FOUND" ? 404 : error?.code === "FORBIDDEN" ? 403 : 503;
+    res.status(status).json({ error: status === 503 ? "Content access is temporarily unavailable. Please retry." : "Current access in the owning school is required. Sign in or contact the school owner for recovery." });
+  }
+});
 
 // MIME types that must be proxied (frame-sensitive)
 const PROXY_MIME_TYPES = new Set([
@@ -155,7 +176,7 @@ router.get("/:packageId/*", async (req: Request, res: Response) => {
     const mime = asset.mimeType ?? "application/octet-stream";
 
     // Proxy frame-sensitive types; redirect large binary assets to S3 for efficiency
-    if (PROXY_MIME_TYPES.has(mime)) {
+    if (PROXY_MIME_TYPES.has(mime) || res.locals.course360LaunchSchoolCommercePrivatePackage) {
       proxyUrl(asset.s3Url, res, mime);
     } else {
       // Binary asset — redirect to S3 CDN (images, video, audio, fonts, etc.)

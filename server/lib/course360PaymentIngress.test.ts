@@ -23,6 +23,8 @@ vi.mock("./course360PaymentLedger", () => ({
   upsertCourse360PaymentPlatformState: vi.fn(), dispatchCourse360PaymentHostedPlatformEvent: vi.fn().mockResolvedValue(false),
   withCourse360PaymentAppCheckout: vi.fn(), withCourse360PaymentSignupCompletion: vi.fn(), persistCourse360PaymentOwnerClaim: vi.fn(),
 }));
+vi.mock("./course360LaunchOnboarding", () => ({ deliverCourse360LaunchOnboarding: vi.fn(async () => undefined) }));
+vi.mock("./course360CrossToolFulfillment", () => ({ dispatchCourse360CrossToolVerifiedEvent: vi.fn(async () => false), deliverCourse360CrossToolOnboarding: vi.fn(async () => undefined) }));
 import router from "../stripeWebhookRoutes";
 const signing = new Stripe("sk_test_signature_only");
 const callback = (router as any).stack.find((l: any) => l.route?.path === "/webhook").route.stack.at(-1).handle;

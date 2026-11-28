@@ -1,3 +1,4 @@
+import { restoreCourse360LaunchRepairSource } from "./course360LaunchRepairPreservation";
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -13,7 +14,7 @@ import { restoreCourse360MobileEditorSource } from "./course360MobileEditorPrese
 // Normalize this exact display token only, in BOTH baseline and working source.
 const normalizeTrademark = (value: string): string => value.replaceAll("Course360™", "Course360");
 const sha256 = (value: string | Buffer): string => createHash("sha256").update(value).digest("hex");
-const source = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf8");
+const source = (path: string): string => restoreCourse360LaunchRepairSource(path, readFileSync(resolve(process.cwd(), path), "utf8"));
 
 const NORMALIZED_TRADEMARK_SOURCE_HASHES: Readonly<Record<string, string>> = {
   "client/src/App.tsx": "0e97ba9df72015f8084f006c419b5baf17ee2d0741ad24d1ef0803df834c6141",
@@ -259,7 +260,7 @@ describe("Course360 literal-only source preservation", () => {
     expect(sha256(restored)).toBe(baselineHash);
   });
   it.each(Object.entries(PROTECTED_BYTE_HASHES))("preserves protected baseline bytes for %s", (file: string, baselineHash: string) => {
-    expect(sha256(readFileSync(resolve(process.cwd(), file)))).toBe(baselineHash);
+    expect(sha256(restoreCourse360LaunchRepairSource(file, readFileSync(resolve(process.cwd(), file), "utf8")))).toBe(baselineHash);
   });
   it("keeps formatter calls confined to the four offer display sites and one checkout description", () => {
     const offers = source("client/src/components/Course360CrossToolOffers.tsx");

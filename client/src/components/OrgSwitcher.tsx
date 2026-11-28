@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useOrgScope } from "@/hooks/useOrgScope";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { getOrgSubdomainUrl } from "@/hooks/useSubdomain";
+import { course360LaunchOwnerNavigate } from "@/lib/course360LaunchOwnerNavigation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,8 +29,11 @@ interface OrgSwitcherProps {
 export function OrgSwitcher({ isCollapsed }: OrgSwitcherProps) {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
-  const { orgId, adminOrgs, isOrgAdmin, setSelectedOrgId } = useOrgScope();
+  const { orgId, orgs, adminOrgs, isOrgAdmin, setSelectedOrgId } = useOrgScope();
   const [open, setOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState("");
+  const switchLock = useRef(false);
 
   const isPlatformAdmin = user?.role === "site_owner" || user?.role === "site_admin";
   // Show the switcher for any user who can manage organizations.
@@ -39,24 +43,30 @@ export function OrgSwitcher({ isCollapsed }: OrgSwitcherProps) {
   const hasOrganizations = (adminOrgs?.length ?? 0) > 0;
 
   const activeOrg = hasOrganizations
-    ? (adminOrgs.find((o: any) => o.id === orgId) ?? adminOrgs[0])
+    ? (adminOrgs.find((o: any) => o.id === orgId) ?? orgs?.find((o: any) => o.id === orgId) ?? null)
     : null;
 
   if (!canManageOrganizations) return null;
 
   const handleSwitch = async (id: number) => {
-    if (!hasOrganizations || id === orgId) { setOpen(false); return; }
+    if (switchLock.current || !hasOrganizations) return;
     const org = adminOrgs.find((o: any) => o.id === id);
-    setOpen(false);
-    // Always navigate to the org's own subdomain so the subdomain context is set correctly.
-    // This handles both linked orgs and own orgs when switching from a subdomain.
-    if (org?.slug) {
-      window.location.href = getOrgSubdomainUrl(org.slug, "/lms");
-      return;
+    if (!org) return;
+    switchLock.current = true;
+    setSwitching(true);
+    setSwitchError("");
+    try {
+      // Every path (including the displayed default) must save authorized scope
+      // before leaving this host. Claims and email never select a school for us.
+      await setSelectedOrgId(id);
+      setOpen(false);
+      course360LaunchOwnerNavigate(org.slug ? getOrgSubdomainUrl(org.slug, "/lms") : "/lms");
+    } catch {
+      setSwitchError("Unable to complete the organization switch. Retry, or ask the school owner to confirm your administrator access.");
+    } finally {
+      switchLock.current = false;
+      setSwitching(false);
     }
-    // Fallback for orgs without a slug (shouldn't happen in practice)
-    await setSelectedOrgId(id);
-    window.location.href = "/lms";
   };
 
   const initials = (name: string) =>
@@ -77,6 +87,8 @@ export function OrgSwitcher({ isCollapsed }: OrgSwitcherProps) {
               isCollapsed && "justify-center px-1"
             )}
             title={isCollapsed ? (activeOrg?.name ?? "Organizations") : undefined}
+            disabled={switching}
+            aria-busy={switching}
           >
             <Avatar className="h-6 w-6 shrink-0 rounded-md border border-sidebar-border/40">
               {activeOrg?.logoUrl ? (
@@ -110,6 +122,7 @@ export function OrgSwitcher({ isCollapsed }: OrgSwitcherProps) {
             <DropdownMenuItem
               key={org.id}
               onClick={() => handleSwitch(org.id)}
+              disabled={switching}
               className="flex items-center gap-2.5 cursor-pointer"
             >
               <Avatar className="h-6 w-6 shrink-0 rounded-md border border-border/40">
@@ -137,6 +150,7 @@ export function OrgSwitcher({ isCollapsed }: OrgSwitcherProps) {
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onClick={() => { setOpen(false); setLocation("/create-organization"); }}
+            disabled={switching}
             className="cursor-pointer text-primary focus:text-primary"
           >
             <Plus className="mr-2 h-4 w-4" />
@@ -144,6 +158,7 @@ export function OrgSwitcher({ isCollapsed }: OrgSwitcherProps) {
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => { setOpen(false); setLocation("/link-organization"); }}
+            disabled={switching}
             className="cursor-pointer"
           >
             <Link2 className="mr-2 h-4 w-4" />
@@ -151,6 +166,8 @@ export function OrgSwitcher({ isCollapsed }: OrgSwitcherProps) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {switching && <p role="status" className="px-2 pt-1 text-xs text-sidebar-foreground">Switching organization…</p>}
+      {switchError && <p role="alert" className="px-2 pt-1 text-xs text-destructive">{switchError}</p>}
     </div>
   );
 }

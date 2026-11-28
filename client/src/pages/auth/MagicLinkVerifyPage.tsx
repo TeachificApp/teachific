@@ -8,6 +8,7 @@ import { CACHE_KEY } from "@/lib/authCache";
 import { getOrgSubdomainUrl, getSubdomain } from "@/hooks/useSubdomain";
 import { useOrgAuthBranding } from "@/hooks/useOrgAuthBranding";
 import { getCanonicalMagicLinkVerificationUrl } from "@/lib/magicLinkRouting";
+import { getCourse360MainAppReturnUrl } from "@/lib/course360AppLoginReturn";
 
 const NAVY = "#0b1d35";
 const TEAL = "#24abbc";
@@ -47,6 +48,8 @@ export default function MagicLinkVerifyPage() {
           window.location.href = redirectTo ?? "/platform-admin";
           return;
         }
+        const platformReturn = redirectTo ? getCourse360MainAppReturnUrl(redirectTo, window.location.origin) : null;
+        if (platformReturn) { window.location.href = platformReturn; return; }
         if (isAtRoot && orgSlug) {
           try { localStorage.setItem("teachific_org_slug", orgSlug); } catch {}
           window.location.href = getOrgSubdomainUrl(orgSlug, redirectTo || "/lms");

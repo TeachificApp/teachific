@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { course360LaunchPaidToolsQuizAuthorityFromRole } from "../lib/course360LaunchPaidToolsLicense";
 import { useQuizStore } from "../store/quizStore";
 import { downloadQuiz, openQuizFile } from "../lib/quizFile";
 import {
@@ -23,7 +24,7 @@ interface Props {
 }
 
 export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, onPublish, isPublished }: Props) {
-  const { quiz, isDirty, markSaved, loadQuiz, newQuiz, license } = useQuizStore();
+  const { quiz, isDirty, markSaved, loadQuiz, newQuiz, license, course360LaunchPaidToolsAuthority } = useQuizStore();
   const [saving, setSaving] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [cloudSaving, setCloudSaving] = useState(false);
@@ -36,6 +37,15 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
   const { user } = useAuth();
   const { orgId } = useOrgScope();
   const { saveCurrent } = useQuizCurrentCloudSave();
+  const roleQuery = trpc.quizCreator.getMyRole.useQuery(undefined, { enabled: !!user, retry: false, staleTime: 0, refetchInterval: 30_000, refetchOnWindowFocus: true });
+  useEffect(() => {
+    const authority = !roleQuery.error && !roleQuery.isFetching ? course360LaunchPaidToolsQuizAuthorityFromRole(roleQuery.data, orgId, user?.id) : null;
+    useQuizStore.getState().setCourse360LaunchPaidToolsAuthority(authority);
+    return () => useQuizStore.getState().setCourse360LaunchPaidToolsAuthority(null);
+  }, [roleQuery.data, roleQuery.error, roleQuery.isFetching, orgId, user?.id]);
+  // New procedures are mounted by the main-router integrator; no unsafe local fallback.
+  const paidLicense = (trpc.quizCreator as any).course360LaunchPaidToolsLicense.useMutation();
+  const recoverFileKey = (trpc.quizCreator as any).course360LaunchPaidToolsRecoverFileKey.useQuery(undefined, { enabled: false, retry: false });
   const { data: questionBanks = [] } = trpc.quizBank.listBanks.useQuery(
     { orgId: Number(orgId) },
     { enabled: questionBankDialogOpen && Boolean(orgId) }
@@ -66,7 +76,16 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
   const handleSave = async () => {
     setSaving(true);
     try {
-      const filename = await downloadQuiz(quiz, license.licenseKey);
+      let fileKey = license.licenseKey;
+      const currentAuthority = useQuizStore.getState().course360LaunchPaidToolsAuthority;
+      if (currentAuthority && user && orgId) {
+        const issued = await paidLicense.mutateAsync();
+        if (issued.orgId !== orgId) throw new Error("School changed while preparing the file key. Retry in the selected school.");
+        // Use the existing original file key when present; switching encryption keys would strand old exports.
+        fileKey = fileKey || issued.licenseKey;
+        // Keep server-issued keys separate from historical local file keys. Recovery is server-backed.
+      }
+      const filename = await downloadQuiz(quiz, fileKey);
       if (JSON.stringify(useQuizStore.getState().quiz) === JSON.stringify(quiz)) markSaved(filename);
     } catch (e) {
       alert("Failed to save: " + (e as Error).message);
@@ -84,7 +103,15 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
       try {
-        const loaded = await openQuizFile(file, license.licenseKey);
+        let loaded: QuizFile;
+        try { loaded = await openQuizFile(file, license.licenseKey); }
+        catch (originalError) {
+          if (!user || !orgId) throw originalError;
+          const recovered = await recoverFileKey.refetch();
+          if (!recovered.data || recovered.data.orgId !== orgId) throw originalError;
+          loaded = await openQuizFile(file, recovered.data.licenseKey);
+          // Do not silently overwrite the original local decryption key.
+        }
         loadQuiz(loaded, file.name);
       } catch (err) {
         alert("Could not open file: " + (err as Error).message);
@@ -148,6 +175,7 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
 
   return (
     <>
+      {roleQuery.error && <p role="status" className="px-4 py-2 text-sm bg-amber-50 text-amber-900">Paid Web access could not be refreshed. Existing files remain available; retry access or check the selected school. Local file keys do not activate subscriptions.</p>}
       <header
         className="h-14 flex items-center px-4 gap-3 border-b border-white/10 shrink-0"
         style={{ background: "linear-gradient(135deg, #0d1f3c 0%, #1a3356 100%)" }}
@@ -291,11 +319,11 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
             onClick={onLicense}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors"
             style={{ background: "rgba(255,255,255,0.08)" }}
-            title="License"
+            title="License — file keys and current Web authority are separate"
           >
             <Key className="w-3 h-3 text-white/60" />
             <span className={`px-1.5 py-0.5 rounded-full text-xs font-bold ${tierBadge.color}`}>
-              {tierBadge.label}
+              {course360LaunchPaidToolsAuthority ? (course360LaunchPaidToolsAuthority.role === "web" ? "Web · 20 questions" : "Bundle Web") : `${tierBadge.label} file-key profile`}
             </span>
           </button>
         </div>

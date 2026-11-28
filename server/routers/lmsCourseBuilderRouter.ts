@@ -151,11 +151,11 @@ async function assertAiCourseGeneratorAccess(ctx: { user: { id: number; role: st
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
   const [subscription] = await db
-    .select({ plan: orgSubscriptions.plan, status: orgSubscriptions.status })
+    .select()
     .from(orgSubscriptions)
     .where(eq(orgSubscriptions.orgId, orgId))
     .limit(1);
-  if (!canUseAiCourseGenerator(subscription?.plan, subscription?.status)) {
+  if (!canUseAiCourseGenerator(subscription?.plan, subscription?.status, subscription ?? null)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "AI Course Generator is available on active Starter, Builder, Pro, and Enterprise organization plans.",
@@ -553,7 +553,7 @@ export const lmsCourseBuilderRouter = router({
             plan: orgSubscriptions.plan,
             status: orgSubscriptions.status,
           }).from(orgSubscriptions).where(eq(orgSubscriptions.orgId, existingCourse.orgId)).limit(1);
-          if (!canUseHiddenPrivateCourseVisibility(subscription?.plan, subscription?.status)) {
+          if (!canUseHiddenPrivateCourseVisibility(subscription?.plan, subscription?.status, subscription ?? null)) {
             throw new TRPCError({
               code: "FORBIDDEN",
               message: "Hidden and private course visibility requires an active Pro or Enterprise organization plan.",
@@ -1206,7 +1206,10 @@ export const lmsCourseBuilderRouter = router({
           heroMinHeight: 150,
         },
       }]);
-      const [result] = await db.insert(lmsLessons).values({
+      const orgId = (await requireCourse360BuilderSchool(ctx)).orgId;
+      return db.transaction(async tx => {
+      const [result] = await tx.insert(lmsLessons).values({
+        orgId,
         courseId: input.courseId,
         sectionId: input.sectionId ?? null,
         title: input.title,
@@ -1226,9 +1229,10 @@ export const lmsCourseBuilderRouter = router({
       }).$returningId();
       // Auto-create a legacy lesson quiz only when no standalone QuizMaker quiz was selected.
       if (input.type === "quiz" && !input.standaloneQuizId) {
-        await db.insert(lmsQuizzes).values({ lessonId: result.id, title: input.title });
+        await tx.insert(lmsQuizzes).values({ orgId, courseId: input.courseId, lessonId: result.id, title: input.title });
       }
       return { id: result.id };
+      });
     }),
 
   updateLesson: builderSchoolProcedure
@@ -1893,7 +1897,7 @@ export const lmsCourseBuilderRouter = router({
       const sourceFiles = input.sourceFiles ?? [];
       const owner = { orgId: course.orgId, userId: ctx.user.id };
       if (sourceFiles.length || input.structureMode === "ai") {
-        const [subscription] = await db.select({ plan: orgSubscriptions.plan, status: orgSubscriptions.status }).from(orgSubscriptions).where(eq(orgSubscriptions.orgId, course.orgId)).limit(1);
+        const [subscription] = await db.select().from(orgSubscriptions).where(eq(orgSubscriptions.orgId, course.orgId)).limit(1);
         if (!canUseCourse360AdvancedAi(subscription?.plan, subscription?.status)) throw new TRPCError({ code: "FORBIDDEN", message: "Source-aware and AI-planned course generation requires an active Pro or Enterprise organization plan." });
       }
       let sourceContext: string;

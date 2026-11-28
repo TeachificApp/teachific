@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { sanitize, sanitizeCss } from "@/lib/sanitize";
 import { useParams, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { useSubdomain } from "@/hooks/useSubdomain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -112,10 +114,14 @@ export default function WebinarWatchPage() {
   const params = new URLSearchParams(search);
   const registrationId = params.get("rid") ? Number(params.get("rid")) : undefined;
 
-  const { data: webinar, isLoading } = trpc.lms.webinars.getBySlug.useQuery(
-    { slug },
-    { enabled: !!slug }
-  );
+  const { user } = useAuth();
+  const orgSlug = useSubdomain();
+  const scope = { slug, ...(orgSlug ? { orgSlug } : {}) };
+  const { data: publicWebinar, isLoading: publicLoading } = trpc.lms.webinars.getBySlug.useQuery(scope, { enabled: !!slug });
+  const paid = !!publicWebinar && Number(publicWebinar.price ?? 0) > 0;
+  const { data: watchDetails, isLoading: watchLoading, error: watchError } = trpc.lms.webinars.getWatchDetails.useQuery(scope, { enabled: !!slug && paid && !!user });
+  const webinar = paid ? watchDetails : publicWebinar;
+  const isLoading = publicLoading || (paid && !!user && watchLoading);
 
   const heartbeatMutation = trpc.lms.webinars.heartbeat.useMutation();
   const [sessionToken, setSessionToken] = useState<string | null>(null);
@@ -203,6 +209,9 @@ export default function WebinarWatchPage() {
     );
   }
 
+  if (paid && !webinar) {
+    return <div className="min-h-screen flex items-center justify-center bg-gray-950 text-white text-center px-6"><div><h1 className="text-2xl font-bold mb-2">Webinar access requires verification</h1><p>{watchError?.message || "Sign in with the account that purchased this webinar, or ask the school owner to verify your purchase."}</p><Button asChild className="mt-4"><a href={`/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Sign in or recover access</a></Button></div></div>;
+  }
   if (!webinar) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-950 text-white text-center px-6">

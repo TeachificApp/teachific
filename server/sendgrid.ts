@@ -69,7 +69,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<boolean> {
     });
     return true;
   } catch (err: any) {
-    console.error("[SendGrid] Send failed:", err?.response?.body ?? err);
+    console.error("[SendGrid] Send failed; provider details withheld.");
     return false;
   }
 }
@@ -91,7 +91,7 @@ export async function sendOrgEmail(
     try {
       apiKey = decryptOrgKey(orgConfig.ownSendGridKeyEncrypted);
     } catch (e) {
-      console.error("[SendGrid] Failed to decrypt org key, falling back to platform key:", e);
+      console.error("[SendGrid] Failed to decrypt org key, falling back to platform key; details withheld.");
     }
   }
   return sendEmail({

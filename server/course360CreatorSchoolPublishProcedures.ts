@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasUsableSchoolSubscription } from "../shared/subscriptionEntitlement";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
@@ -32,6 +33,7 @@ async function schoolTier(db: Db, orgId: number, lock = false) {
   let query = db.select().from(orgSubscriptions).where(eq(orgSubscriptions.orgId, orgId)).limit(1);
   const [sub] = await (lock ? query.for("update") : query);
   const status = sub?.rawStripeStatus || sub?.status;
+  if (!hasUsableSchoolSubscription(sub)) forbidden("The school subscription is expired or lacks verified provenance; billing and owner recovery remain available.");
   if (!sub || !["free", "starter", "builder", "pro", "enterprise"].includes(sub.plan) || !["active", "trialing"].includes(sub.status) || !["active", "trialing"].includes(status || "")) forbidden("An active persisted school subscription is required to add school content.");
   if ((sub.currentPeriodEnd && new Date(sub.currentPeriodEnd).getTime() <= Date.now()) || (status === "trialing" && sub.trialEndsAt && new Date(sub.trialEndsAt).getTime() <= Date.now())) forbidden("The school subscription has expired.");
   return sub;
@@ -51,7 +53,7 @@ async function destination(db: Db, orgId: number, courseId: number, sectionId: n
   const [section] = await (lock ? sectionQuery.for("update") : sectionQuery);
   if (!course || !section || !["course", "cohort"].includes(course.type) || !["public", "hidden", "private"].includes(course.status)) forbidden("Select an existing published course and owned section in this exact school.");
   const tier = await schoolTier(db, orgId, lock);
-  if (["hidden", "private"].includes(course.status) && !canUseHiddenPrivateCourseVisibility(tier.plan, tier.rawStripeStatus || tier.status)) forbidden("This restricted course requires an active Pro or Enterprise school plan.");
+  if (["hidden", "private"].includes(course.status) && !canUseHiddenPrivateCourseVisibility(tier.plan, tier.rawStripeStatus || tier.status, tier)) forbidden("This restricted course requires an active Pro or Enterprise school plan.");
   if (section.isPreview) forbidden("Publishing protected Creator content into a preview section is not supported.");
   return { course, section };
 }
@@ -90,7 +92,7 @@ export const creatorSchoolPublishProcedures = {
     const courses = await db.select().from(lmsCourses).where(eq(lmsCourses.orgId, input.expectedOrgId)).orderBy(asc(lmsCourses.title));
     const output = [];
     for (const course of courses) {
-      if (!["course", "cohort"].includes(course.type) || !["public", "hidden", "private"].includes(course.status) || (["hidden", "private"].includes(course.status) && !canUseHiddenPrivateCourseVisibility(tier.plan, tier.rawStripeStatus || tier.status))) continue;
+      if (!["course", "cohort"].includes(course.type) || !["public", "hidden", "private"].includes(course.status) || (["hidden", "private"].includes(course.status) && !canUseHiddenPrivateCourseVisibility(tier.plan, tier.rawStripeStatus || tier.status, tier))) continue;
       const sections = await db.select().from(lmsSections).where(and(eq(lmsSections.orgId, input.expectedOrgId), eq(lmsSections.courseId, course.id))).orderBy(asc(lmsSections.position));
       output.push({ id: course.id, title: course.title, slug: course.slug, sections: sections.filter(s => !s.isPreview).map(s => ({ id: s.id, title: s.title })) });
     }

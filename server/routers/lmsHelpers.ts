@@ -72,6 +72,7 @@ import {
 } from "../../drizzle/schema";
 import { sendEmail, buildFreePreviewConfirmationEmail } from "../_core/email";
 import { assertCourse360NativeCourseCompletion } from "../lib/course360NativeCompletionGate";
+import { course360LaunchLmsAssertFullEnrollment, course360LaunchLmsAssertLessonAssessments, course360LaunchLmsCertificateNumber } from "../lib/course360LaunchLms";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -81,15 +82,9 @@ import { assertCourse360NativeCourseCompletion } from "../lib/course360NativeCom
 const ADMIN_ROLES = ["site_owner", "site_admin", "org_super_admin", "org_admin"] as const;
 
 export async function assertAdmin(ctx: { user: { id: number; role: string } }) {
-  if (!(ADMIN_ROLES as readonly string[]).includes(ctx.user.role)) {
-    // Re-fetch from DB in case the session role is stale
-    const db = await getDb();
-    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-    const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, ctx.user.id)).limit(1);
-    if (!u || !(ADMIN_ROLES as readonly string[]).includes(u.role)) {
-      throw new TRPCError({ code: "FORBIDDEN", message: "Admin access required" });
-    }
-  }
+  const orgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+  if (!orgId) throw new TRPCError({ code: "FORBIDDEN", message: "Choose your school before opening administration." });
+  await requireOrgAdmin(ctx.user.id, ctx.user.role, orgId);
 }
 
 export function generateSlug(title: string): string {
@@ -113,6 +108,7 @@ export async function recalcProgress(db: Awaited<ReturnType<typeof getDb>>, enro
   const [enrollRow] = await db.select().from(lmsEnrollments).where(eq(lmsEnrollments.id, enrollmentId)).limit(1);
   if (!enrollRow) return;
   const courseId = enrollRow.courseId;
+  if (!["active", "completed"].includes(enrollRow.status) || [enrollRow.expiresAt, enrollRow.accessExpiresAt].some(value => value != null && (!Number.isFinite(new Date(value).getTime()) || new Date(value).getTime() <= Date.now()))) throw new TRPCError({ code: "FORBIDDEN", message: "Active course access is required to save progress." });
 
   // Get all section IDs for this course
   const courseSections = await db.select({ id: lmsSections.id }).from(lmsSections).where(eq(lmsSections.courseId, courseId));
@@ -127,7 +123,7 @@ export async function recalcProgress(db: Awaited<ReturnType<typeof getDb>>, enro
   if (sectionIds.length > 0) {
     const [totalRows] = await db.select({ count: sql<number>`count(*)` }).from(lmsLessons).where(
       and(
-        sql`(${lmsLessons.courseId} = ${courseId} OR ${lmsLessons.sectionId} IN (${sql.join(sectionIds.map(id => sql`${id}`), sql`, `)}))`,
+        sql`(${lmsLessons.courseId} = ${courseId} OR (${lmsLessons.courseId} IS NULL AND ${lmsLessons.sectionId} IN (${sql.join(sectionIds.map(id => sql`${id}`), sql`, `)})))`,
         excludeHiddenPreview
       )
     );
@@ -157,14 +153,14 @@ export async function recalcProgress(db: Awaited<ReturnType<typeof getDb>>, enro
     .where(
       sectionIds.length > 0
         ? and(
-            sql`(${lmsLessons.courseId} = ${courseId} OR ${lmsLessons.sectionId} IN (${sql.join(sectionIds.map(id => sql`${id}`), sql`, `)}))`,
+            sql`(${lmsLessons.courseId} = ${courseId} OR (${lmsLessons.courseId} IS NULL AND ${lmsLessons.sectionId} IN (${sql.join(sectionIds.map(id => sql`${id}`), sql`, `)})))`,
             excludeHiddenPreview
           )
         : and(eq(lmsLessons.courseId, courseId), excludeHiddenPreview)
     );
   const countableIdSet = countableIds.map(r => r.id);
   const completedRows = countableIdSet.length > 0
-    ? await db.select({ count: sql<number>`count(*)` }).from(lmsLessonProgress).where(
+    ? await db.select({ count: sql<number>`count(distinct ${lmsLessonProgress.lessonId})` }).from(lmsLessonProgress).where(
         and(
           eq(lmsLessonProgress.enrollmentId, enrollmentId),
           isNotNull(lmsLessonProgress.completedAt),
@@ -173,23 +169,30 @@ export async function recalcProgress(db: Awaited<ReturnType<typeof getDb>>, enro
       )
     : [{ count: 0 }];
   const completed = Number(completedRows[0]?.count ?? 0);
-  const pct = Math.round((completed / total) * 100);
-  const wasCompleted = !!enrollRow.completedAt;
+  const pct = Math.min(100, Math.round((completed / total) * 100));
 
   // Stored lesson progress alone must not release a course with an ungraded or
   // unpassed assigned native quiz. Keep every existing progress row intact.
-  if (pct >= 100) await assertCourse360NativeCourseCompletion(db, enrollRow.userId, courseId, enrollmentId, countableIdSet);
+  if (pct >= 100) {
+    await assertCourse360NativeCourseCompletion(db, enrollRow.userId, courseId, enrollmentId, countableIdSet);
+    course360LaunchLmsAssertFullEnrollment(enrollRow);
+    const [course] = await db.select({ orgId: lmsCourses.orgId }).from(lmsCourses).where(eq(lmsCourses.id, courseId)).limit(1);
+    if (!course || course.orgId !== enrollRow.orgId) throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment school ownership needs review." });
+    const [school] = await db.select({ cmeEnabled: organizations.cmeEnabled }).from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
+    const lessons = await db.select().from(lmsLessons).where(inArray(lmsLessons.id, countableIdSet));
+    for (const lesson of lessons) await course360LaunchLmsAssertLessonAssessments(db, { orgId: course.orgId, userId: enrollRow.userId, courseId, enrollmentId }, lesson, !!school?.cmeEnabled);
+  }
 
   await db.update(lmsEnrollments).set({
-    progressPct: pct,
-    completedAt: pct >= 100 ? new Date() : null,
+    progressPercent: String(pct),
+    completedAt: pct >= 100 ? sql`COALESCE(${lmsEnrollments.completedAt}, NOW())` : null,
   }).where(eq(lmsEnrollments.id, enrollmentId));
 
   // Issue certificate if newly completed and course has hasCertificate enabled
-  if (pct >= 100 && !wasCompleted) {
-    void issueCertificateIfEnabled(db, enrollmentId, enrollRow.userId, courseId, enrollRow.enrollmentType).catch(e =>
-      console.error("[certificate] Failed to issue certificate:", e)
-    );
+  if (pct >= 100) {
+    // Awaited and retryable: repeating completion retries a missing certificate.
+    // Progress remains saved if external generation fails; the caller sees recovery.
+    await issueCertificateIfEnabled(db, enrollmentId, enrollRow.userId, courseId, enrollRow.enrollmentType);
   }
 }
 
@@ -207,16 +210,24 @@ export async function issueCertificateIfEnabled(
   if (!course?.hasCertificate) return;
 
   // Check if certificate already issued
-  const [existing] = await db.select({ id: lmsCertificates.id }).from(lmsCertificates)
-    .where(and(eq(lmsCertificates.userId, userId), eq(lmsCertificates.courseId, courseId))).limit(1);
-  if (existing) {
-    if (!forceReissue) return;
-    await assertCourse360NativeCourseCompletion(db, userId, courseId, enrollmentId);
-    // Force re-issue: delete the existing certificate so it regenerates with latest data
-    await db.delete(lmsCertificates).where(and(eq(lmsCertificates.userId, userId), eq(lmsCertificates.courseId, courseId)));
+  const [existing] = await db.select().from(lmsCertificates)
+    .where(and(eq(lmsCertificates.orgId, course.orgId), eq(lmsCertificates.enrollmentId, enrollmentId), eq(lmsCertificates.userId, userId), eq(lmsCertificates.courseId, courseId))).orderBy(desc(lmsCertificates.id)).limit(1);
+  if (existing && !forceReissue) return { certificateUrl: existing.certificateUrl, certificateNumber: existing.certificateNumber, alreadyExisted: true };
+  await assertCourse360NativeCourseCompletion(db, userId, courseId, enrollmentId);
+  const [enrollment] = await db.select().from(lmsEnrollments).where(and(eq(lmsEnrollments.id, enrollmentId), eq(lmsEnrollments.orgId, course.orgId), eq(lmsEnrollments.userId, userId), eq(lmsEnrollments.courseId, courseId))).limit(1);
+  course360LaunchLmsAssertFullEnrollment(enrollment);
+  if (!enrollment.completedAt || Number(enrollment.progressPercent) < 100 || !["active", "completed"].includes(enrollment.status) || [enrollment.expiresAt, enrollment.accessExpiresAt].some(value => value != null && (!Number.isFinite(new Date(value).getTime()) || new Date(value).getTime() <= Date.now()))) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Complete the active course and required assessments before requesting a certificate." });
   }
-
-  if (!existing) await assertCourse360NativeCourseCompletion(db, userId, courseId, enrollmentId);
+  const [school] = await db.select({ cmeEnabled: organizations.cmeEnabled }).from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
+  const sections = await db.select({ id: lmsSections.id }).from(lmsSections).where(eq(lmsSections.courseId, courseId));
+  const lessons = await db.select().from(lmsLessons).where(sections.length ? or(eq(lmsLessons.courseId, courseId), inArray(lmsLessons.sectionId, sections.map(s => s.id))) : eq(lmsLessons.courseId, courseId));
+  for (const lesson of lessons.filter(l => l.lessonStatus === "published" && l.countTowardCompletion && l.previewMode !== "preview_hide_after_purchase")) {
+    const [progress] = await db.select({ completedAt: lmsLessonProgress.completedAt }).from(lmsLessonProgress).where(and(eq(lmsLessonProgress.orgId, course.orgId), eq(lmsLessonProgress.enrollmentId, enrollmentId), eq(lmsLessonProgress.lessonId, lesson.id))).limit(1);
+    if (!progress?.completedAt) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Required lesson completion must be saved before requesting a certificate." });
+    await course360LaunchLmsAssertLessonAssessments(db, { orgId: course.orgId, userId, courseId, enrollmentId }, lesson, !!school?.cmeEnabled);
+  }
+  const certificateNumber = course360LaunchLmsCertificateNumber(course.orgId, enrollmentId, forceReissue ? existing?.certificateNumber : undefined);
 
   // Get user info
   const [user] = await db.select({ name: users.name, email: users.email, displayName: users.displayName, credentials: users.credentials }).from(users).where(eq(users.id, userId)).limit(1);
@@ -296,15 +307,12 @@ export async function issueCertificateIfEnabled(
   const { url: certificateUrl } = await storagePut(fileKey, pdfBuffer, "application/pdf");
 
   // Save certificate record
-  await db.insert(lmsCertificates).values({
-    orgId: course.orgId,
-    userId,
-    courseId,
-    enrollmentId,
-    certificateUrl,
-    templateId: template?.id ?? null,
-    issuedAt,
-  });
+  // Append validated reissues; old numbers, PDFs and records remain downloadable.
+  await db.insert(lmsCertificates).values({ orgId: course.orgId, userId, courseId, enrollmentId, certificateNumber, certificateUrl, templateId: template?.id ?? null, issuedAt })
+    .onDuplicateKeyUpdate({ set: { certificateNumber } });
+  const [persisted] = await db.select().from(lmsCertificates).where(eq(lmsCertificates.certificateNumber, certificateNumber)).limit(1);
+  if (!persisted || persisted.orgId !== course.orgId || persisted.enrollmentId !== enrollmentId || persisted.userId !== userId || persisted.courseId !== courseId) throw new TRPCError({ code: "CONFLICT", message: "Certificate persistence needs owner review. Your previous certificate has been preserved." });
+  if (persisted.certificateUrl !== certificateUrl) return { certificateUrl: persisted.certificateUrl, certificateNumber, alreadyExisted: true };
 
   // Send email — skip for admin_preview enrollments (test runs should not send real emails)
   if (enrollmentType !== "admin_preview") {
@@ -322,7 +330,7 @@ export async function issueCertificateIfEnabled(
     });
   }
 
-  console.log(`[certificate] Issued certificate for user ${userId}, course ${courseId}${enrollmentType === "admin_preview" ? " (admin preview — email suppressed)" : ""}`);
+  return { certificateUrl, certificateNumber, alreadyExisted: false };
 }
 
 

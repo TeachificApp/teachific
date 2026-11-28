@@ -29,7 +29,7 @@ export default function SchoolMyCoursesPage() {
   // and rejects a mismatch with this tenant route.
   const enrollmentQueryInput = useMemo(() => orgSlug ? { orgSlug } : undefined, [orgSlug]);
 
-  const { data: enrollments, isLoading } = trpc.lms.dashboard.enrolledCourses.useQuery(enrollmentQueryInput, {
+  const { data: enrollments, isLoading, error, refetch } = trpc.lms.dashboard.schoolCourses.useQuery(enrollmentQueryInput, {
     enabled: !!user,
   });
 
@@ -115,7 +115,12 @@ export default function SchoolMyCoursesPage() {
         </div>
 
         {/* Course grid */}
-        {isLoading ? (
+        {error ? (
+          <div role="alert" className="rounded-xl border border-border p-6 space-y-3">
+            <p className="text-sm">Your courses could not be loaded. {error.message}</p>
+            <Button variant="outline" size="sm" onClick={() => { void refetch(); }}>Retry</Button>
+          </div>
+        ) : isLoading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {[...Array(6)].map((_, i) => (
               <div key={i} className="rounded-xl border border-border overflow-hidden">
@@ -153,12 +158,10 @@ export default function SchoolMyCoursesPage() {
               const pct = enrollment.progressPct ?? 0;
               const isCompleted = !!enrollment.completedAt;
               const isStarted = !!enrollment.lastAccessedAt;
-              const continueUrl = enrollment.lastLessonId
-                ? `/learn/${enrollment.courseId}/lesson/${enrollment.lastLessonId}`
-                : `/learn/${enrollment.courseId}`;
+              const continueUrl = enrollment.continueUrl;
               return (
                 <Card
-                  key={enrollment.enrollmentId}
+                  key={`${enrollment.model}:${enrollment.enrollmentId}`}
                   className="shadow-sm border-border/60 overflow-hidden hover:shadow-md transition-shadow cursor-pointer group"
                   onClick={() => setLocation(continueUrl)}
                 >

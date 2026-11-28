@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { COURSE360_PRICES, course360StripeCents } from "../shared/course360Pricing";
+import * as paymentTables from "./lib/course360PaymentTables";
+import { verifyCourse360PaymentBootstrap, COURSE360_VERIFIED_PAYMENT_IDENTITY } from "./lib/course360PaymentBootstrap";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 
 const state = vi.hoisted(() => ({
+  bootstrapState: "not_started",
   activeOrgId: 42,
   role: "org_admin",
   orgActive: true,
@@ -13,6 +17,7 @@ const state = vi.hoisted(() => ({
   getSubscription: vi.fn(),
   upsert: vi.fn(),
   checkout: vi.fn(),
+  checkoutRetrieve: vi.fn(),
   portal: vi.fn(),
   retrieve: vi.fn(),
   update: vi.fn(),
@@ -21,35 +26,39 @@ const state = vi.hoisted(() => ({
   scheduleRelease: vi.fn(),
   scheduleRetrieve: vi.fn(),
 }));
+vi.mock("./lib/course360CrossToolOnboardingReadiness", async original => {
+  const module = await original<typeof import("./lib/course360CrossToolOnboardingReadiness")>();
+  return { ...module, isCourse360LaunchOnboardingConfigured: () => module.isCourse360LaunchOnboardingConfigured({ SENDGRID_API_KEY: "synthetic-transport-not-a-credential", SENDGRID_FROM_EMAIL: "noreply@course360.app" }) };
+});
+vi.mock("./lib/course360PaymentBootstrap", async original => ({ ...await original<typeof import("./lib/course360PaymentBootstrap")>(), getCourse360PaymentBootstrapStatus: () => ({ state: state.bootstrapState, verifiedAt: state.bootstrapState === "ready" ? "synthetic-verified" : null, reason: null }) }));
 vi.mock("./_core/env", () => ({
   ENV: { stripeSecretKey: "", isProduction: false },
 }));
-vi.mock("./db", () => ({
-  getOrgIdForUserWithFallback: vi.fn(async () => state.activeOrgId),
-  getDb: vi.fn(async () => ({
-    select: () => ({
-      from: () => ({
-        innerJoin: () => ({
-          where: (condition: any) => ({
-            limit: async () => {
-              const query = new MySqlDialect().sqlToQuery(condition);
-              state.queries.push(query);
-              return state.orgActive
-                ? state.rows
-                    .filter(
-                      row =>
-                        query.params.includes(row.orgId) &&
-                        row.orgId === state.activeOrgId
-                    )
-                    .map(row => ({ ...row, role: state.role }))
-                : [];
-            },
-          }),
-        }),
-      }),
-    }),
-  })),
-}));
+import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
+import { configureCourse360AppCapabilityLedger } from "./lib/course360AppCapabilities";
+import { organizations, orgMembers, userActiveOrg, users } from "../drizzle/schema";
+let syntheticDb: ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
+const checkoutSessions = new Map<string, any>();
+function currentDb() {
+  syntheticDb.seed(organizations, state.rows.map(row => ({ id: row.orgId, name: row.orgName, slug: row.orgSlug, customDomain: row.customDomain, domainVerificationStatus: row.domainVerificationStatus, isActive: state.orgActive })));
+  syntheticDb.seed(orgMembers, state.rows.map((row, i) => ({ id: i + 1, orgId: row.orgId, userId: 7, role: row.orgId === state.activeOrgId ? state.role : row.role })));
+  syntheticDb.seed(userActiveOrg, [{ userId: 7, orgId: state.activeOrgId }]);
+  syntheticDb.seed(users, [{ id: 7, role: "user", email: "owner@example.test", creatorAccess: "none", studioAccess: "none", quizCreatorAccess: "none" }]);
+  return syntheticDb;
+}
+vi.mock("./db", async () => {
+  const { course360LaunchCorrectiveDbExports } = await import("./course360LaunchCorrectiveRegressionFixtures");
+  return { ...course360LaunchCorrectiveDbExports(currentDb), getDb: async () => {
+    const db = currentDb();
+    return { ...db, select: (projection?: any) => {
+      const chain = db.select(projection); let joined = false;
+      const join = chain.innerJoin, where = chain.where;
+      chain.innerJoin = (table: any, condition: any) => { joined = table === organizations; return join(table, condition); };
+      chain.where = (condition: any) => { if (joined) state.queries.push(new MySqlDialect().sqlToQuery(condition)); return where(condition); };
+      return chain;
+    } };
+  } };
+});
 vi.mock("./lmsDb", () => ({
   getOrgSubscription: state.getSubscription,
   upsertOrgSubscription: state.upsert,
@@ -57,7 +66,7 @@ vi.mock("./lmsDb", () => ({
 vi.mock("./stripePlans", () => ({
   getPlatformStripeSecretKey: () => "mock-configured",
   getPlatformStripePublishableKey: () => "",
-  getPlatformPaymentReadiness: () => ({ ready: false, secretMode: "missing" }),
+  getPlatformPaymentReadiness: () => ({ ready: true, secretMode: "live", publishableMode: "live", webhookConfigured: true }),
   PLAN_LIMITS: { free: {}, starter: {}, builder: {}, pro: {}, enterprise: {} },
   STRIPE_PRICE_IDS: Object.fromEntries(
     [
@@ -81,7 +90,13 @@ vi.mock("./stripePlans", () => ({
     )
   ),
   getStripe: () => ({
-    checkout: { sessions: { create: state.checkout } },
+    checkout: { sessions: { create: state.checkout, retrieve: state.checkoutRetrieve } },
+    prices: { retrieve: async (id: string) => {
+      const match = /^price_(starter|builder|pro)_(monthly|annual)$/.exec(id);
+      if (!match) throw new Error("Unapproved synthetic catalog price");
+      const plan = match[1] as "starter" | "builder" | "pro", interval = match[2] as "monthly" | "annual";
+      return { id, active: true, livemode: false, currency: "usd", type: "recurring", unit_amount: course360StripeCents(COURSE360_PRICES[plan][interval]), billing_scheme: "per_unit", recurring: { interval: interval === "annual" ? "year" : "month", interval_count: 1, usage_type: "licensed" }, metadata: { course360_tier: plan }, product: { id: "prod_synthetic_school", active: true } };
+    } },
     billingPortal: { sessions: { create: state.portal } },
     subscriptions: { retrieve: state.retrieve, update: state.update },
     subscriptionSchedules: {
@@ -141,8 +156,18 @@ const subscription = (status = "active", tier = "pro", interval = "month") => ({
     ],
   },
 });
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
+  syntheticDb = course360LaunchCorrectiveRegressionDb();
+  checkoutSessions.clear();
+  state.bootstrapState = "not_started";
+  await verifyCourse360PaymentBootstrap({ readiness: { ready: true, secretMode: "live", publishableMode: "live", webhookConfigured: true },
+    retrieveOwnAccount: async () => ({ id: COURSE360_VERIFIED_PAYMENT_IDENTITY.accountId, charges_enabled: true }),
+    retrieveEndpoint: async id => { if (id !== COURSE360_VERIFIED_PAYMENT_IDENTITY.endpointId) throw new Error("Unknown synthetic endpoint"); return { id, url: COURSE360_VERIFIED_PAYMENT_IDENTITY.endpointUrl, status: "enabled", livemode: true, enabled_events: ["*"] }; },
+    probeSchema: async () => { for (const table of Object.values(paymentTables)) await syntheticDb.select().from(table).limit(0); },
+    configure: identity => { if (identity !== COURSE360_VERIFIED_PAYMENT_IDENTITY) throw new Error("Unexpected synthetic bootstrap identity"); state.bootstrapState = "ready"; },
+  });
+  configureCourse360AppCapabilityLedger({ getDb: async () => currentDb(), accountId: "acct_correctiveSynthetic", livemode: false });
   state.activeOrgId = 42;
   state.role = "org_admin";
   state.orgActive = true;
@@ -177,9 +202,11 @@ beforeEach(() => {
   state.getSubscription.mockImplementation(async () => state.sub);
   state.retrieve.mockImplementation(async () => state.live);
   state.update.mockImplementation(async () => state.updated);
-  state.checkout.mockResolvedValue({
-    url: "https://checkout.example.test/session",
+  state.checkout.mockImplementation(async (params: any) => {
+    const session = { id: `cs_corrective_${checkoutSessions.size + 1}`, livemode: false, status: "open", url: "https://checkout.example.test/session", metadata: params.metadata };
+    checkoutSessions.set(session.id, session); return session;
   });
+  state.checkoutRetrieve.mockImplementation(async (id: string) => { const session = checkoutSessions.get(id); if (!session) throw new Error("Unknown synthetic checkout session"); return session; });
   state.portal.mockResolvedValue({ url: "https://billing.example.test" });
   state.scheduleCreate.mockImplementation(async () => ({
     id: "sched_B",

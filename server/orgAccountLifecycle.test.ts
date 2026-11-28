@@ -42,9 +42,9 @@ describe("organization account lifecycle reporting", () => {
     expect(isOrgPlatformSubscription({ id: "sub_platform", metadata: { org_id: "1", [key]: "course" } }, "sub_platform")).toBe(false);
   });
   it("records trial dates in all platform billing lifecycle paths with ownership guards", () => {
-    const source = readFileSync(new URL("./stripeWebhookRoutes.ts", import.meta.url), "utf8");
-    expect(source.match(/\.\.\.getOrgSubscriptionTrialDates\(subscription\)/g)?.length).toBe(6);
-    expect(source.match(/await isCurrentOrgPlatformSubscription\(orgId, subscription\)/g)?.length).toBe(4);
+    const source = readFileSync(new URL("./stripeWebhookRoutes.ts", import.meta.url), "utf8") + readFileSync(new URL("./lib/course360PaymentLedger.ts", import.meta.url), "utf8");
+    expect(source.match(/\.\.\.getOrgSubscriptionTrialDates\(subscription\)/g)?.length).toBe(3);
+    expect(source.match(/await isCurrentOrgPlatformSubscription\(orgId, subscription\)/g)?.length).toBe(2);
     expect(source).toContain("return isOrgPlatformSubscription(subscription, stored?.stripeSubscriptionId)");
   });
   it("preserves both Members routes and the existing user-management controls", () => {

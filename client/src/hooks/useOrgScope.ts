@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { getSubdomain } from "@/hooks/useSubdomain";
@@ -16,8 +16,17 @@ export function useOrgScope() {
   const { user } = useAuth();
   const isPlatformAdmin = user?.role === "site_owner" || user?.role === "site_admin";
   const [selectedOrgId, setSelectedOrgIdState] = useState<number | null>(null);
+  const selectionLock = useRef(false);
+  const mounted = useRef(false);
+  const currentUserId = useRef(user?.id);
+  currentUserId.current = user?.id;
   const setActiveOrg = trpc.orgs.setActiveOrg.useMutation();
   const utils = trpc.useUtils();
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   // Detect subdomain slug (e.g. "sona-medical-solutions" from sona-medical-solutions.teachific.app)
   const subdomainSlug = getSubdomain();
@@ -34,7 +43,7 @@ export function useOrgScope() {
   });
 
   // Org admins: only orgs where user has admin-level role
-  const { data: myAdminOrgs } = trpc.orgs.myAdminOrgs.useQuery(undefined, {
+  const { data: myAdminOrgs, isLoading: adminOrgsLoading } = trpc.orgs.myAdminOrgs.useQuery(undefined, {
     enabled: !!user && !isPlatformAdmin,
   });
 
@@ -44,7 +53,7 @@ export function useOrgScope() {
   });
 
   // Active org preference from server (only used when NOT on a subdomain)
-  const { data: activeOrgPref } = trpc.orgs.getActiveOrg.useQuery(undefined, {
+  const { data: activeOrgPref, isLoading: activeOrgLoading } = trpc.orgs.getActiveOrg.useQuery(undefined, {
     enabled: !!user && !subdomainSlug,
   });
 
@@ -57,7 +66,7 @@ export function useOrgScope() {
   const { data: linkedOrgsData } = trpc.orgs.link.list.useQuery(
     { orgId: linkedOrgsQueryId! },
     {
-      enabled: !!linkedOrgsQueryId && (isPlatformAdmin || !!(myAdminOrgs && myAdminOrgs.length > 0)),
+      enabled: !!user && !!linkedOrgsQueryId && (isPlatformAdmin || !!myAdminOrgs?.some((org: any) => org.id === linkedOrgsQueryId)),
     }
   );
 
@@ -75,19 +84,21 @@ export function useOrgScope() {
     if (linkedOrgsData && linkedOrgsData.length > 0) {
       const existingIds = new Set(baseAdminOrgs.map((o: any) => o.id));
       linkedOrgsData
+        .filter((l: any) => !!l.linkedOrg)
         .map((l: any) => ({ ...l.linkedOrg, isLinked: true }))
         .filter((o: any) => o && !existingIds.has(o.id))
         .forEach((o: any) => extras.push(o));
     }
-    // Also include subdomainOrg if it's not already in the list
-    if (subdomainOrg) {
+    // A host lookup is branding/context, not membership or switch authority.
+    // Platform support may see it; regular users need the authorized admin list.
+    if (subdomainOrg && isPlatformAdmin) {
       const allIds = new Set([...baseAdminOrgs.map((o: any) => o.id), ...extras.map((o: any) => o.id)]);
       if (!allIds.has(subdomainOrg.id)) {
         extras.push({ ...subdomainOrg, isLinked: true });
       }
     }
     return [...baseAdminOrgs, ...extras];
-  }, [baseAdminOrgs, linkedOrgsData, subdomainOrg]);
+  }, [baseAdminOrgs, linkedOrgsData, subdomainOrg, isPlatformAdmin]);
 
   // ── Subdomain override (highest priority) ──
   // When on an org subdomain, always force selectedOrgId to that org's ID.
@@ -100,6 +111,7 @@ export function useOrgScope() {
   // ── Auto-select for platform admins (no subdomain) ──
   useEffect(() => {
     if (subdomainSlug) return; // subdomain takes priority
+    if (activeOrgLoading) return; // Do not outrun the persisted server preference.
     if (!isPlatformAdmin || !allOrgs || allOrgs.length === 0) return;
     if (selectedOrgId !== null) return;
     if (activeOrgPref?.orgId) {
@@ -108,38 +120,57 @@ export function useOrgScope() {
     }
     const primary = (allOrgs as any[]).find((o: any) => o.isPrimary);
     setSelectedOrgIdState(primary ? primary.id : (allOrgs as any[])[0].id);
-  }, [isPlatformAdmin, allOrgs, selectedOrgId, activeOrgPref, adminOrgs, subdomainSlug]);
+  }, [isPlatformAdmin, allOrgs, selectedOrgId, activeOrgPref, adminOrgs, subdomainSlug, activeOrgLoading]);
 
   // ── Auto-select for org admins (no subdomain) ──
   useEffect(() => {
     if (subdomainSlug) return; // subdomain takes priority
+    if (activeOrgLoading) return;
     if (isPlatformAdmin || !myAdminOrgs || myAdminOrgs.length === 0) return;
     if (selectedOrgId !== null) return;
     if (activeOrgPref?.orgId) {
-      const saved = adminOrgs.find((o: any) => o.id === activeOrgPref.orgId);
+      // Owning another school must not silently replace an existing learner's
+      // saved school. Only an explicit successful switch persists a new one.
+      const saved = adminOrgs.find((o: any) => o.id === activeOrgPref.orgId) ?? myOrgs?.find((o: any) => o.id === activeOrgPref.orgId);
       if (saved) { setSelectedOrgIdState(saved.id); return; }
+      if (!myOrgs) return; // Wait for the exact saved membership lookup.
     }
     setSelectedOrgIdState((myAdminOrgs as any[])[0].id);
-  }, [isPlatformAdmin, myAdminOrgs, selectedOrgId, activeOrgPref, adminOrgs, subdomainSlug]);
+  }, [isPlatformAdmin, myAdminOrgs, myOrgs, selectedOrgId, activeOrgPref, adminOrgs, subdomainSlug, activeOrgLoading]);
 
   // ── Fallback for regular members (no subdomain) ──
   useEffect(() => {
     if (subdomainSlug) return; // subdomain takes priority
     if (isPlatformAdmin) return;
+    if (adminOrgsLoading || activeOrgLoading) return;
     if (myAdminOrgs && myAdminOrgs.length > 0) return;
     if (!myOrgs || myOrgs.length === 0) return;
     if (selectedOrgId !== null) return;
     setSelectedOrgIdState((myOrgs as any[])[0].id);
-  }, [isPlatformAdmin, myAdminOrgs, myOrgs, selectedOrgId, subdomainSlug]);
+  }, [isPlatformAdmin, myAdminOrgs, myOrgs, selectedOrgId, subdomainSlug, adminOrgsLoading, activeOrgLoading]);
 
   const setSelectedOrgId = async (orgId: number) => {
-    setSelectedOrgIdState(orgId);
-    if (isOrgAdmin) {
-      try {
-        await setActiveOrg.mutateAsync({ orgId });
-        utils.orgs.getActiveOrg.invalidate();
-        utils.orgs.link.list.invalidate({ orgId });
-      } catch { /* non-critical */ }
+    if (!user || !isOrgAdmin || !Number.isSafeInteger(orgId) || orgId <= 0 || !adminOrgs.some((org: any) => org.id === orgId)) {
+      throw new Error("Choose an organization you administer. Ask its owner to grant access if needed.");
+    }
+    if (selectionLock.current) throw new Error("An organization switch is already in progress. Please wait.");
+    selectionLock.current = true;
+    const requestedBy = user.id;
+    try {
+      // Persist even when this is the locally displayed default. Local/host
+      // context is not proof that the capability service has a saved selection.
+      const result = await setActiveOrg.mutateAsync({ orgId });
+      if (!result?.ok) throw new Error("The organization selection was not confirmed. Please retry.");
+      if (!mounted.current || currentUserId.current !== requestedBy) throw new Error("Your sign-in changed. Sign in again before switching organizations.");
+      setSelectedOrgIdState(orgId);
+      // A cache refresh failure must not disguise a successful persisted switch.
+      await Promise.allSettled([
+        utils.orgs.getActiveOrg.invalidate(),
+        utils.orgs.link.list.invalidate({ orgId }),
+      ]);
+      if (!mounted.current || currentUserId.current !== requestedBy) throw new Error("Your sign-in changed. Sign in again before switching organizations.");
+    } finally {
+      selectionLock.current = false;
     }
   };
 

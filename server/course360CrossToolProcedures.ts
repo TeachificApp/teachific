@@ -179,7 +179,7 @@ export function course360CrossToolProcedures(origins: {
             },
             getStripe()
           );
-          return { url: session.url! };
+          return { url: session.url!, billingDisclosure: session.course360BillingDisclosure };
         } catch (error) {
           if (
             error instanceof Error &&

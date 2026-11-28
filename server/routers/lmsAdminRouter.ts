@@ -6,7 +6,7 @@ import { getDb, getOrgIdForUser, getOrgIdForUserWithFallback, requireOrgAdmin } 
 import { lmsCourseBuilderRouter } from "./lmsCourseBuilderRouter";
 import { lmsEnrollmentAdminRouter } from "./lmsEnrollmentAdminRouter";
 import { lmsCohortAdminRouter } from "./lmsCohortAdminRouter";
-import { lmsLandingPageRouter } from "./lmsQuizLandingRouter";
+import { lmsLandingPageRouter, course360LaunchLmsLessonQuizRouter } from "./lmsQuizLandingRouter";
 import { assertCourseOwnership } from "./lmsHelpers";
 import { assertCourse360BuilderCourse } from "../lib/course360BuilderSchoolScope";
 import {
@@ -83,7 +83,7 @@ async function assertCertificateAttributionEntitlement(
   // opt-out is gated, so a downgrade never silently rewrites saved content.
   if (showPlatformAttribution !== false || existingShowPlatformAttribution === false) return;
   const subscription = await getOrgSubscription(orgId);
-  const plan = getEffectiveSubscriptionPlan(subscription?.plan, subscription?.status);
+  const plan = getEffectiveSubscriptionPlan(subscription?.plan, subscription?.status, subscription ?? null);
   if (plan !== "pro" && plan !== "enterprise") {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -551,5 +551,6 @@ export const lmsAdminRouter = router({
   ...lmsEnrollmentAdminRouter._def.procedures,
   ...lmsCohortAdminRouter._def.procedures,
   ...lmsLandingPageRouter._def.procedures,
+  ...course360LaunchLmsLessonQuizRouter._def.procedures,
   ..._lmsCertificateTemplatesRouter._def.procedures,
 });

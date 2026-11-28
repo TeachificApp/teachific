@@ -15,7 +15,7 @@ import {
   type BookvaultCreateOrderPayload,
 } from "../bookvault";
 
-type Db = NonNullable<Awaited<ReturnType<typeof import("../db").getDb>>>;
+type Db = import("drizzle-orm/mysql2").MySql2Database<any>;
 
 export interface FulfillBookvaultOrderResult {
   submitted: boolean;

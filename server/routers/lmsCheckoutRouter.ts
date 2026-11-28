@@ -43,6 +43,7 @@ import {
   webinarRegistrations,
   coupons,
   orgPaymentSettings,
+  orgSubscriptions,
 } from "../../drizzle/schema";
 import { assertAdmin } from "./lmsHelpers";
 import { couponIsRedeemableForCheckout } from "../lib/couponTargeting";
@@ -58,6 +59,7 @@ import {
 
 import { resolveProtectedCourse360PurchaseGateway } from "../lib/course360SchoolStripeGateway";
 import { hasCourse360SourceEntitlement } from "../lib/course360HostedCheckoutEntitlements";
+import { assertCourse360LaunchSchoolCommerceHost, requireCourse360LaunchSchoolCommerceLearner } from "../lib/course360LaunchSchoolCommerce";
 // ─── Shared Types ─────────────────────────────────────────────────────────────
 
 export const CONTENT_TYPES = ["course", "download", "physical_product", "webinar", "membership", "membership_plan", "workshop", "bundle"] as const;
@@ -399,6 +401,7 @@ export const lmsCheckoutPublicRouter = router({
       const content = await resolveContentBySlug(db, input.contentType, input.slug);
       if (!content) throw new TRPCError({ code: "NOT_FOUND", message: "Content not found" });
       if (!content.isAvailable) throw new TRPCError({ code: "NOT_FOUND", message: "Content not available" });
+      await assertCourse360LaunchSchoolCommerceHost(db, ctx.req, content.orgId);
 
       // Fetch org
             const [org] = await db.select().from(organizations)
@@ -495,6 +498,20 @@ export const lmsCheckoutPublicRouter = router({
 // ─── Learner Router ───────────────────────────────────────────────────────────
 
 export const lmsCheckoutLearnerRouter = router({
+  /** Retained checkout-first guest UI must not establish a global identity from
+   * name/email. Until its durable payment-to-proof adapter is integrated, give
+   * actionable recovery without setting a cookie, verifying email or attaching accounts.
+   */
+  course360LaunchSchoolCommerceGuestCheckout: publicProcedure
+    .input(z.object({ courseSlug: z.string().min(1), name: z.string().min(1), email: z.string().email(), pricingOptionId: z.number().int().positive().optional(), orderBumpId: z.number().int().positive().optional(), promoCode: z.string().optional(), origin: z.string() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "School checkout is temporarily unavailable." });
+      const content = await resolveContentBySlug(db, "course", input.courseSlug);
+      if (!content?.isAvailable) throw new TRPCError({ code: "NOT_FOUND", message: "Course not available." });
+      await assertCourse360LaunchSchoolCommerceHost(db, ctx.req, content.orgId);
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Guest checkout needs a secure payment-to-email-proof recovery link. No account or payment has been created. You can sign in to purchase, or contact the school owner for checkout-first assistance." });
+    }),
   /** Create a Stripe Checkout Session for any content type.
    *  Supports: seat count (team pricing), order bump add-ons (multi-line-item).
    */
@@ -505,6 +522,7 @@ export const lmsCheckoutLearnerRouter = router({
       pricingOptionId: z.number().int().positive().optional(),
       origin: z.string(),
       promoCode: z.string().optional(),
+      affiliateCode: z.string().max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
       // Team / group purchase
       seatCount: z.number().int().min(1).max(500).optional(),
       // Order bump add-ons: array of bump IDs the user opted into
@@ -519,6 +537,7 @@ export const lmsCheckoutLearnerRouter = router({
       if (!content.isAvailable) throw new TRPCError({ code: "NOT_FOUND", message: "Content not available" });
       const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
       if (!activeOrgId || activeOrgId !== content.orgId) throw new TRPCError({ code: "FORBIDDEN", message: "This item is not in the active school." });
+      await requireCourse360LaunchSchoolCommerceLearner(db, ctx, content.orgId);
       await assertHostedIncludedContentScope(db, input.contentType, content);
       if (content.enrollmentClosed) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment is closed for this item." });
@@ -595,9 +614,12 @@ export const lmsCheckoutLearnerRouter = router({
       }
       const gateway = await resolveCourse360HostedGateway(organization, ENV.stripeSecretKey, db);
       const { stripe, requestOptions } = gateway;
+      const [schoolPlan] = await db.select().from(orgSubscriptions).where(eq(orgSubscriptions.orgId, content.orgId)).limit(1);
+      const { PLAN_LIMITS } = await import("../stripePlans");
+      const feePercent = gateway.gateway === "connect" ? (PLAN_LIMITS[schoolPlan?.plan as keyof typeof PLAN_LIMITS] ?? PLAN_LIMITS.free).teachificPayFeePercent : 0;
       const successUrl = `${organizationBaseUrl}/checkout/complete?session_id={CHECKOUT_SESSION_ID}&content_type=${input.contentType}&slug=${encodeURIComponent(content.slug)}`;
       const cancelUrl = `${organizationBaseUrl}/checkout/${input.contentType}/${encodeURIComponent(content.slug)}`;
-      let commonMeta: Record<string, string> = {};
+      let commonMeta: Record<string, string> = input.affiliateCode ? { affiliate_code: input.affiliateCode } : {};
       // Coupon codes are organization-owned. Global Stripe promotion codes are
       // intentionally not accepted here because they bypass content targeting.
       let discounts: Array<{ coupon: string }> | undefined;
@@ -716,8 +738,8 @@ export const lmsCheckoutLearnerRouter = router({
         // which user/course the subscription belongs to and grant/revoke access accordingly.
         const subscriptionMeta = { ...commonMeta };
         const trialOpts = effectiveTrialDays && effectiveTrialDays > 0
-          ? { subscription_data: { trial_period_days: effectiveTrialDays, metadata: subscriptionMeta } }
-          : { subscription_data: { metadata: subscriptionMeta } };
+          ? { subscription_data: { trial_period_days: effectiveTrialDays, metadata: subscriptionMeta, ...(feePercent > 0 ? { application_fee_percent: feePercent } : {}) } }
+          : { subscription_data: { metadata: subscriptionMeta, ...(feePercent > 0 ? { application_fee_percent: feePercent } : {}) } };
         session = await stripe.checkout.sessions.create({
           mode: "subscription",
           customer_email: ctx.user.email ?? undefined,
@@ -732,6 +754,7 @@ export const lmsCheckoutLearnerRouter = router({
       } else {
         session = await stripe.checkout.sessions.create({
           mode: "payment",
+          ...(feePercent > 0 ? { payment_intent_data: { application_fee_amount: Math.round(lineItems.reduce((sum, item) => sum + (item.price_data?.unit_amount ?? 0) * (item.quantity ?? 1), 0) * feePercent / 100) } } : {}),
           customer_email: ctx.user.email ?? undefined,
           ...promoOpts,
           line_items: lineItems,
@@ -763,13 +786,15 @@ export const lmsCheckoutLearnerRouter = router({
       if (!content) throw new TRPCError({ code: "NOT_FOUND" });
       const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
       if (!activeOrgId || activeOrgId !== content.orgId) throw new TRPCError({ code: "FORBIDDEN", message: "This item is not in the active school." });
+      await requireCourse360LaunchSchoolCommerceLearner(db, ctx, content.orgId);
       const [organization] = await db.select().from(organizations).where(eq(organizations.id, content.orgId)).limit(1);
       const savedPurchases = await db.select().from(course360HostedCheckoutPurchases).where(and(
         eq(course360HostedCheckoutPurchases.stripeSessionId, input.sessionId), eq(course360HostedCheckoutPurchases.orgId, activeOrgId),
         eq(course360HostedCheckoutPurchases.userId, ctx.user.id), eq(course360HostedCheckoutPurchases.contentType, input.contentType), eq(course360HostedCheckoutPurchases.contentId, content.id),
       ));
       if (savedPurchases.length !== 1) throw new TRPCError({ code: "FORBIDDEN", message: "Hosted session does not match the authenticated school purchase." });
-      const gateway = await resolveProtectedCourse360PurchaseGateway(db, savedPurchases[0]) ?? await resolveCourse360HostedGateway(organization, ENV.stripeSecretKey, db);
+      const gateway = await resolveProtectedCourse360PurchaseGateway(db, savedPurchases[0]);
+      if (!gateway) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The original payment account needs owner-mediated recovery. No replacement charge was created." });
       const session = await gateway.stripe.checkout.sessions.retrieve(input.sessionId, { expand: ["subscription", "payment_intent"] }, gateway.requestOptions);
       const result = await reconcileCourse360HostedSignedSession({
         db, signedSession: session, verifiedAccountId: gateway.accountId, gateway,

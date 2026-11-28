@@ -19,6 +19,11 @@ import { protectedProcedure, router } from "./_core/trpc";
 import { getStripe, PLAN_LIMITS, PlanTier } from "./stripePlans";
 import { getOrgSubscription } from "./lmsDb";
 import { getDb, requireOrgAdmin } from "./db";
+import { protectCourse360LaunchSchoolCommerceSetting, openCourse360LaunchSchoolCommerceSetting, course360LaunchSchoolCommerceGatewayStatus } from "./lib/course360LaunchSchoolCommerceGateway";
+import { provisionCourse360SchoolStripeEndpoint } from "./lib/course360SchoolStripeGateway";
+import Stripe from "stripe";
+import { lmsCheckoutLearnerRouter } from "./routers/lmsCheckoutRouter";
+import { lmsCourses } from "../drizzle/schema";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -53,6 +58,30 @@ async function requireOrgAccess(
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 export const teachificPayRouter = router({
+  /** Register a separately owner-created signed endpoint. No provider endpoint
+   * creation here, on startup, or during settings rendering. Merchant verification
+   * is read-only; signing delivery must be certified separately before launch.
+   */
+  course360LaunchSchoolCommerceRegisterEndpoint: protectedProcedure
+    .input(z.object({ orgId: z.number().int().positive(), accountId: z.string().regex(/^acct_[A-Za-z0-9]+$/), livemode: z.boolean(), signingSecret: z.string().regex(/^whsec_[A-Za-z0-9]+$/) }))
+    .mutation(async ({ ctx, input }) => {
+      const { org, limits } = await getOrgWithPlan(input.orgId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
+      const gateway = org.paymentGateway === "own_gateway" ? "own_gateway" : "connect";
+      if (gateway === "own_gateway" && !limits.customGateway) throw new TRPCError({ code: "FORBIDDEN", message: "Your plan does not support a custom gateway." });
+      if (gateway === "connect" && (org.stripeConnectStatus !== "active" || org.stripeConnectAccountId !== input.accountId)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The school must select its verified active connected account first." });
+      const merchantApiKey = gateway === "own_gateway" ? openCourse360LaunchSchoolCommerceSetting(input.orgId, org.ownStripeSecretKeyEncrypted ?? "") : undefined;
+      if (merchantApiKey && !new RegExp(`^(sk|rk)_${input.livemode ? "live" : "test"}_`).test(merchantApiKey)) throw new TRPCError({ code: "BAD_REQUEST", message: "Merchant key and endpoint mode must match." });
+      const stripe = merchantApiKey ? new Stripe(merchantApiKey, { apiVersion: "2024-06-20" as any }) : getStripe();
+      let account: any;
+      try { account = await stripe.accounts.retrieve(input.accountId); }
+      catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Could not verify the selected school's merchant. No endpoint was changed." }); }
+      if (account.id !== input.accountId || !account.charges_enabled || !account.payouts_enabled) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This merchant is not ready for charges and payouts." });
+      const connection = await getDb();
+      if (!connection) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Protected school registry is unavailable." });
+      const registered = await provisionCourse360SchoolStripeEndpoint(connection, { ...input, gateway, merchantApiKey });
+      return { ...registered, path: `/api/webhooks/stripe/school/${registered.endpointId}`, deliveryVerified: false, recovery: "Configure this exact URL in the already selected merchant, then verify signed delivery. Preserve the encryption key and old-account records." };
+    }),
   /**
    * Get TeachificPay status for an org (gateway, connect status, fees).
    * Accessible by org owner, org admins, and site admins.
@@ -61,7 +90,9 @@ export const teachificPayRouter = router({
     .input(z.object({ orgId: z.number() }))
     .query(async ({ ctx, input }) => {
       const { org, tier, limits } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
+      const connection = await getDb();
+      const schoolCommerce = connection ? await course360LaunchSchoolCommerceGatewayStatus(connection, org) : { ready: false, recovery: "School payment storage is unavailable." };
 
       return {
         orgId: org.id,
@@ -73,6 +104,7 @@ export const teachificPayRouter = router({
         canUseOwnGateway: limits.customGateway,
         teachificPayFeePercent: limits.teachificPayFeePercent,
         hasOwnGateway: !!org.ownStripePublishableKey,
+        schoolCommerce,
       };
     }),
 
@@ -90,7 +122,7 @@ export const teachificPayRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const { org, tier } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
 
       const stripe = getStripe();
 
@@ -141,7 +173,7 @@ export const teachificPayRouter = router({
     .input(z.object({ orgId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const { org } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
 
       if (!org.stripeConnectAccountId) {
         return { status: "not_connected" as const };
@@ -182,7 +214,7 @@ export const teachificPayRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const { org, limits } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
 
       if (input.gateway === "own_gateway" && !limits.customGateway) {
         throw new TRPCError({
@@ -199,9 +231,10 @@ export const teachificPayRouter = router({
         if (input.ownStripePublishableKey) {
           updates.ownStripePublishableKey = input.ownStripePublishableKey;
         }
-        // In production, encrypt the secret key before storing
+        // Protect only explicitly supplied settings; never rewrite existing keys or
+        // infer merchant ownership. Endpoint registration remains a separate owner action.
         if (input.ownStripeSecretKey) {
-          updates.ownStripeSecretKeyEncrypted = input.ownStripeSecretKey;
+          updates.ownStripeSecretKeyEncrypted = protectCourse360LaunchSchoolCommerceSetting(input.orgId, input.ownStripeSecretKey, input.ownStripePublishableKey ?? org.ownStripePublishableKey ?? undefined);
         }
       }
 
@@ -231,71 +264,15 @@ export const teachificPayRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const { org, tier, limits } = await getOrgWithPlan(input.orgId);
+      const connection = await getDb();
+      if (!connection) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "School checkout is unavailable." });
+      const [course] = await connection.select().from(lmsCourses).where(and(eq(lmsCourses.id, input.courseId), eq(lmsCourses.orgId, input.orgId))).limit(1);
+      if (!course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found in this school." });
+      if (input.groupSize > 1) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Choose the school-owned team pricing tier on the course checkout page to preserve seat limits and pricing." });
+      const { org, limits } = await getOrgWithPlan(input.orgId);
+      const result = await lmsCheckoutLearnerRouter.createCaller(ctx).createHostedCheckoutSession({ contentType: "course", slug: course.slug, origin: input.successUrl, seatCount: input.groupSize });
+      return { checkoutUrl: result.type === "redirect" ? result.checkoutUrl : null, sessionId: result.type === "redirect" ? result.sessionId : null, platformFeeAmount: 0, useTeachificPay: org.paymentGateway !== "own_gateway", free: result.type === "free" };
 
-      const stripe = getStripe();
-      const useTeachificPay =
-        !limits.customGateway || // Free/Starter/Builder must use TeachificPay
-        org.paymentGateway === "teachific_pay"; // Pro/Enterprise opted into TeachificPay
-
-      if (!useTeachificPay && !org.stripeConnectAccountId) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Own gateway selected but Stripe Connect account not configured.",
-        });
-      }
-
-      const feePercent = limits.teachificPayFeePercent;
-      const platformFeeAmount = useTeachificPay
-        ? Math.round(input.priceInCents * (feePercent / 100))
-        : 0;
-
-      const sessionParams: Parameters<typeof stripe.checkout.sessions.create>[0] = {
-        payment_method_types: ["card"],
-        line_items: [
-          {
-            price_data: {
-              currency: "usd",
-              product_data: {
-                name: input.courseName,
-                metadata: { orgId: String(input.orgId), courseId: String(input.courseId) },
-              },
-              unit_amount: input.priceInCents,
-            },
-            quantity: input.groupSize,
-          },
-        ],
-        mode: "payment",
-        success_url: input.successUrl,
-        cancel_url: input.cancelUrl,
-        allow_promotion_codes: true,
-        client_reference_id: String(ctx.user.id),
-        customer_email: ctx.user.email ?? undefined,
-        metadata: {
-          user_id: String(ctx.user.id),
-          org_id: String(input.orgId),
-          course_id: String(input.courseId),
-          is_group_registration: String(input.isGroupRegistration),
-          group_size: String(input.groupSize),
-          gateway: useTeachificPay ? "teachific_pay" : "own_gateway",
-          platform_fee_percent: String(feePercent),
-        },
-      };
-
-      // Add platform fee and transfer for TeachificPay.
-      // transfer_data MUST always be set so funds route to the connected account.
-      // application_fee_amount is only set when there is actually a fee to collect.
-      if (useTeachificPay && org.stripeConnectAccountId) {
-        sessionParams.payment_intent_data = {
-          ...(platformFeeAmount > 0 ? { application_fee_amount: platformFeeAmount } : {}),
-          transfer_data: {
-            destination: org.stripeConnectAccountId,
-          },
-        };
-      }
-
-      const session = await stripe.checkout.sessions.create(sessionParams);
-      return { checkoutUrl: session.url, sessionId: session.id, platformFeeAmount, useTeachificPay };
     }),
 
   /**
@@ -305,7 +282,7 @@ export const teachificPayRouter = router({
     .input(z.object({ orgId: z.number() }))
     .query(async ({ ctx, input }) => {
       const { org } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
 
       if (!org.stripeConnectAccountId) {
         return {
@@ -446,7 +423,7 @@ export const teachificPayRouter = router({
     .input(z.object({ orgId: z.number() }))
     .query(async ({ ctx, input }) => {
       const { org } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const rows = await db.select()
@@ -471,7 +448,7 @@ export const teachificPayRouter = router({
     }))
     .mutation(async ({ ctx, input }) => {
       const { org } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
       const stripe = getStripe();
       const evidence: Record<string, string> = {};
       if (input.productDescription) evidence.product_description = input.productDescription;
@@ -496,7 +473,7 @@ export const teachificPayRouter = router({
     .input(z.object({ orgId: z.number(), limit: z.number().min(1).max(200).default(50) }))
     .query(async ({ ctx, input }) => {
       const { org } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const rows = await db.select()
@@ -519,7 +496,7 @@ export const teachificPayRouter = router({
     }))
     .mutation(async ({ ctx, input }) => {
       const { org } = await getOrgWithPlan(input.orgId);
-      requireOrgAccess(ctx, input.orgId, org.ownerId);
+      await requireOrgAccess(ctx, input.orgId, org.ownerId);
       // Verify the charge belongs to this org
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });

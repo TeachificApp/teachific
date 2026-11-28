@@ -2,53 +2,15 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
-// Mock the database module
-vi.mock("./db", () => {
-  // In-memory store for quizzes
-  let quizIdCounter = 0;
-  const quizzesStore: any[] = [];
-
-  return {
-    requireOrgAdmin: () => Promise.resolve(1),
-    getDb: () => {
-      // Return a mock db object with chainable query methods
-      const mockDb = {
-        select: () => ({
-          from: (table: any) => ({
-            where: (condition: any) => ({
-              orderBy: (order: any) => {
-                // listQuizzes: return quizzes for user
-                return Promise.resolve(quizzesStore.filter((q) => !q._deleted));
-              },
-              // For single select (getQuiz, etc.)
-              then: undefined,
-            }),
-            orderBy: (order: any) => Promise.resolve(quizzesStore.filter((q) => !q._deleted)),
-          }),
-        }),
-        insert: (table: any) => ({
-          values: (data: any) => {
-            quizIdCounter++;
-            const row = { ...data, id: quizIdCounter };
-            quizzesStore.push(row);
-            return Promise.resolve([{ insertId: quizIdCounter }]);
-          },
-        }),
-        update: (table: any) => ({
-          set: (data: any) => ({
-            where: (condition: any) => {
-              // Simple mock update
-              return Promise.resolve([{ affectedRows: 1 }]);
-            },
-          }),
-        }),
-        delete: (table: any) => ({
-          where: (condition: any) => Promise.resolve([{ affectedRows: 1 }]),
-        }),
-      };
-      return mockDb;
-    },
-  };
+import { configureCourse360AppCapabilityLedger } from "./lib/course360AppCapabilities";
+import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
+import { course360LaunchCorrectiveSeedAuthor } from "./course360LaunchCorrectiveRegressionFixtures";
+let syntheticDb: ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
+vi.mock("./db", async () => { const { course360LaunchCorrectiveDbExports } = await import("./course360LaunchCorrectiveRegressionFixtures"); return course360LaunchCorrectiveDbExports(() => syntheticDb); });
+beforeEach(() => {
+  syntheticDb = course360LaunchCorrectiveRegressionDb();
+  course360LaunchCorrectiveSeedAuthor(syntheticDb, 1, 1);
+  configureCourse360AppCapabilityLedger({ getDb: async () => syntheticDb, accountId: "acct_correctiveSynthetic", livemode: false });
 });
 
 type AuthenticatedUser = NonNullable<TrpcContext["user"]>;

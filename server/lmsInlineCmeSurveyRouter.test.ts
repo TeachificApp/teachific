@@ -74,12 +74,13 @@ function createDb({
     execute: async () => [],
     select: () => ({
       from: (table: unknown) => ({
+      innerJoin: () => ({ where: () => ({ limit: async () => [{ id: 14, orgId: 1, courseId: 7, userId: 44, status: "active", enrollmentType: "full" }] }) }),
         where: () => ({
           limit: async () => {
             if (table === lmsCourses) return [{ id: 7, orgId: 1 }];
             if (table === organizations) return [{ cmeEnabled }];
             if (table === lmsEnrollments) return [{ id: 14, orgId: 1, courseId: 7 }];
-            if (table === lmsLessons) return [{ id: 21, courseId: 7, sectionId: null, contentBlocks }];
+            if (table === lmsLessons) return [{ id: 21, orgId: 1, courseId: 7, sectionId: null, lessonStatus: "published", contentBlocks }];
             return [];
           },
         }),
@@ -100,12 +101,13 @@ function createDb({
   // weakening the submission-path mocks above.
   (db.select as any) = () => ({
     from: (table: unknown) => ({
+      innerJoin: () => ({ where: () => ({ limit: async () => [{ id: 14, orgId: 1, courseId: 7, userId: 44, status: "active", enrollmentType: "full" }] }) }),
       where: () => ({
         limit: async () => {
           if (table === lmsCourses) return [{ id: 7, orgId: 1 }];
           if (table === organizations) return [{ cmeEnabled }];
           if (table === lmsEnrollments) return [{ id: 14, orgId: 1, courseId: 7 }];
-          if (table === lmsLessons) return [{ id: 21, courseId: 7, sectionId: null, contentBlocks }];
+          if (table === lmsLessons) return [{ id: 21, orgId: 1, courseId: 7, sectionId: null, lessonStatus: "published", contentBlocks }];
           return [];
         },
         then: undefined,
@@ -116,13 +118,14 @@ function createDb({
   const originalSelect = db.select;
   (db.select as any) = () => ({
     from: (table: unknown) => ({
+      innerJoin: () => ({ where: () => ({ limit: async () => [{ id: 14, orgId: 1, courseId: 7, userId: 44, status: "active", enrollmentType: "full" }] }) }),
       where: () => {
         const result: any = {
           limit: async () => {
             if (table === lmsCourses) return [{ id: 7, orgId: 1 }];
             if (table === organizations) return [{ cmeEnabled }];
             if (table === lmsEnrollments) return [{ id: 14, orgId: 1, courseId: 7 }];
-            if (table === lmsLessons) return [{ id: 21, courseId: 7, sectionId: null, contentBlocks }];
+            if (table === lmsLessons) return [{ id: 21, orgId: 1, courseId: 7, sectionId: null, lessonStatus: "published", contentBlocks }];
             return [];
           },
         };
@@ -205,7 +208,7 @@ describe("Course360 inline CME survey learner procedures", () => {
     mockState.db = fixture.db;
     const caller = lmsLearnerRouter.createCaller(createContext());
     await expect(caller.markLessonComplete({ courseSlug: "course-a", lessonId: 21 }))
-      .rejects.toMatchObject({ message: "Please complete the required survey before marking this lesson complete" });
+      .rejects.toMatchObject({ message: "Complete each required lesson assessment and CME survey before course completion or a new certificate." });
   });
 
   it("rejects direct lesson completion when an active-organization graded inline quiz has not passed", async () => {
@@ -215,7 +218,7 @@ describe("Course360 inline CME survey learner procedures", () => {
     await expect(caller.markLessonComplete({ courseSlug: "course-a", lessonId: 21 }))
       .rejects.toMatchObject({
         code: "PRECONDITION_FAILED",
-        message: "Pass each required lesson quiz before marking this lesson complete.",
+        message: "Complete each required lesson assessment and CME survey before course completion or a new certificate.",
       });
   });
 
@@ -231,6 +234,7 @@ describe("Course360 inline CME survey learner procedures", () => {
       courseSlug: "course-a", lessonId: 21, quizBlockId: "feedback-block",
     })).resolves.toEqual({
       attempt: expect.objectContaining({ id: 91, passed: true, score: 0 }),
+      feedback: [{ questionKey: "recommend" }],
       responses: [{ questionKey: "recommend", questionType: "survey_choice", answerValue: "Yes" }],
     });
   });

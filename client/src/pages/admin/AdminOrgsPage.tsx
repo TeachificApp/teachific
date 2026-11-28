@@ -57,7 +57,8 @@ export default function AdminOrgsPage() {
     { orgId: membersOrgId! },
     { enabled: !!membersOrgId }
   );
-  const { data: allUsers } = trpc.users.list.useQuery(undefined, { enabled: !!membersOrgId });
+  const { data: allUserRows } = trpc.users.list.useQuery(undefined, { enabled: !!membersOrgId });
+  const allUsers = allUserRows?.filter((user): user is NonNullable<typeof user> => user !== null);
 
   const addMember = trpc.orgs.members.add.useMutation({
     onSuccess: () => { toast.success("Member added"); refetchMembers(); setAddUserId(""); }

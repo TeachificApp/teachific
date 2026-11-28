@@ -529,9 +529,10 @@ describe("same email, exact school separation and subscription overlap", () => {
     );
     expect(db.rows().course360_payment_checkouts[0].state).toBe("completed");
     expect(db.rows().course360_payment_app_subscriptions).toHaveLength(1);
-    expect(db.rows().platform_trial_signup_fulfillments[0].errorMessage).toBe(
-      "cross_tool_email_pending:existing"
+    expect(JSON.parse(db.rows().platform_trial_signup_fulfillments[0].errorMessage).kind).toBe(
+      "course360_onboarding"
     );
+    expect(JSON.parse(db.rows().platform_trial_signup_fulfillments[0].errorMessage).account).toBe("existing");
     await deliverCourse360CrossToolOnboarding(evt());
     expect(db.rows().organizations).toHaveLength(3);
     expect(

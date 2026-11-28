@@ -1,3 +1,4 @@
+import { course360LaunchCorrectiveCalledHelper } from "./course360LaunchCorrectiveRegressionSource";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,9 +25,7 @@ describe("required inline lesson quiz completion", () => {
   });
 
   it("keeps completion authorization server-owned and scoped to the active course enrollment", () => {
-    const completionStart = routerSource.indexOf("markLessonComplete: protectedProcedure");
-    const completionEnd = routerSource.indexOf("/** Submit quiz answers */", completionStart);
-    const completionSource = routerSource.slice(completionStart, completionEnd);
+    const completionSource = course360LaunchCorrectiveCalledHelper(routerSource, "markLessonComplete", "course360LaunchLmsCompleteLesson");
     expect(completionSource).toContain("getRequiredGradedInlineQuizBlockIds(lesson.contentBlocks)");
     expect(completionSource).toContain("eq(lmsInlineQuizAttempts.orgId, course.orgId)");
     expect(completionSource).toContain("eq(lmsInlineQuizAttempts.enrollmentId, enrollment.id)");

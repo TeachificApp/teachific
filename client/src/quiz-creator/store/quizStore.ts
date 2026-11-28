@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { v4 as uuidv4 } from "uuid";
+import { course360LaunchPaidToolsQuizQuestionLimit, type Course360LaunchPaidToolsQuizAuthority } from "../lib/course360LaunchPaidToolsLicense";
 import type {
   QuizFile,
   QuizQuestion,
@@ -172,6 +173,8 @@ interface QuizStore {
 
   // License
   license: LicenseState;
+  course360LaunchPaidToolsAuthority: Course360LaunchPaidToolsQuizAuthority | null;
+  setCourse360LaunchPaidToolsAuthority: (authority: Course360LaunchPaidToolsQuizAuthority | null) => void;
 
   // Recent quizzes list (stored in localStorage)
   recentQuizzes: { id: string; title: string; updatedAt: string }[];
@@ -207,6 +210,8 @@ export const useQuizStore = create<QuizStore>((set, get) => ({
   activeQuestionId: null,
   isDirty: false,
   savedFilename: null,
+  course360LaunchPaidToolsAuthority: null,
+  setCourse360LaunchPaidToolsAuthority: (authority) => set({ course360LaunchPaidToolsAuthority: authority }),
   license: (() => {
     try {
       const stored = localStorage.getItem("teachific_quiz_license");
@@ -250,10 +255,10 @@ export const useQuizStore = create<QuizStore>((set, get) => ({
     })),
 
   addQuestion: (type) => {
-    const { quiz, license } = get();
-    const FREE_LIMIT = 10;
-    if (license.tier === "free" && quiz.questions.length >= FREE_LIMIT) {
-      alert(`Free tier is limited to ${FREE_LIMIT} questions per quiz. Upgrade to Pro for unlimited questions.`);
+    const { quiz, course360LaunchPaidToolsAuthority } = get();
+    const FREE_LIMIT = course360LaunchPaidToolsQuizQuestionLimit(course360LaunchPaidToolsAuthority);
+    if (quiz.questions.length >= FREE_LIMIT) {
+      alert(`This current Web access permits ${FREE_LIMIT} questions per quiz. Refresh paid access or review the selected school and app mode. Existing questions and files are retained.`);
       return;
     }
     const q = newQuestion(type, quiz.questions.length + 1);
@@ -266,6 +271,11 @@ export const useQuizStore = create<QuizStore>((set, get) => ({
 
   appendQuestions: (questions) => {
     if (questions.length === 0) return;
+    const current = get();
+    if (current.quiz.questions.length + questions.length > course360LaunchPaidToolsQuizQuestionLimit(current.course360LaunchPaidToolsAuthority)) {
+      alert("These questions exceed the current Web question limit. Existing questions are retained; refresh access or review app billing.");
+      return;
+    }
     set((s) => {
       const appended = questions.map((question, index) => ({
         ...question,
@@ -281,7 +291,11 @@ export const useQuizStore = create<QuizStore>((set, get) => ({
   },
 
   duplicateQuestion: (id) => {
-    const { quiz } = get();
+    const { quiz, course360LaunchPaidToolsAuthority } = get();
+    if (quiz.questions.length >= course360LaunchPaidToolsQuizQuestionLimit(course360LaunchPaidToolsAuthority)) {
+      alert("The current Web question limit has been reached. Existing questions are retained.");
+      return;
+    }
     const src = quiz.questions.find((q) => q.id === id);
     if (!src) return;
     const dup: QuizQuestion = {

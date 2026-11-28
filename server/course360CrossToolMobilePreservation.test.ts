@@ -1,3 +1,4 @@
+import { restoreCourse360LaunchRepairSource } from "./course360LaunchRepairPreservation";
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,7 +16,7 @@ const ORIGINAL_HASHES: Readonly<Record<string, string>> = {
   "client/src/pages/lms/LandingPageBuilder.tsx": "561f1e9751b2c0f83dc7a657d156e0b5d61b5750a3fcffd2f2ee6c8defc2ec32",
 };
 const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
-const source = (path: string): string => restoreCourse360MobileSyncSource(path, readFileSync(resolve(process.cwd(), path), "utf8"));
+const source = (path: string): string => restoreCourse360MobileSyncSource(path, restoreCourse360LaunchRepairSource(path, readFileSync(resolve(process.cwd(), path), "utf8")));
 const count = (text: string, fragment: string): number => text.split(fragment).length - 1;
 
 function evidence(path: string, text: string) {

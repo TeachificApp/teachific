@@ -92,7 +92,7 @@ import {
   searchUsersByQuery,
 } from "./db";
 import { courseEnrollments, organizations, orgMembers, orgLandingPages, users, orgLinks, userActiveOrg } from "../drizzle/schema";
-import { eq, sql, and, or, ne } from "drizzle-orm";
+import { eq, sql, and, or, ne, gt } from "drizzle-orm";
 import {
   getOrgSubscription,
   upsertOrgSubscription,
@@ -123,7 +123,9 @@ import {
 } from "./quizDb";
 import { invokeLLM } from "./_core/llm";
 import { storagePut } from "./storage";
-import { getSessionCookieOptions } from "./_core/cookies";
+import { getSessionCookieOptions, clearCourse360SessionCookies } from "./_core/cookies";
+import { revokeCourse360UserSessionsInTransaction, issueCourse360AuthToken, issueCourse360AuthTokenInTransaction, lockCourse360AuthUser } from "./lib/course360LaunchAuth";
+import { course360LaunchPaidToolsQuizLicenseProcedures } from "./lib/course360LaunchPaidToolsLicense";
 import { sdk } from "./_core/sdk";
 import { systemRouter } from "./_core/systemRouter";
 import { lmsRouter } from "./lmsRouter";
@@ -187,6 +189,10 @@ import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ENV } from "./_core/env";
 import { issueEmbedToken, verifyEmbedToken } from "./embedToken";
 
+import { course360LaunchTenantOrgDto, course360LaunchTenantUserDto, course360LaunchTenantSubscriptionDto, course360LaunchTenantReadOrg, course360LaunchTenantPlatform, course360LaunchTenantExactAdmin, course360LaunchTenantIdentityGuard, course360LaunchTenantOwnerGuard, course360LaunchTenantLinkToken, course360LaunchTenantLinkRecipient, course360LaunchTenantRecipientAdmin } from "./lib/course360LaunchTenantSecurity";
+import { course360LaunchCorrectiveLockUsers, course360LaunchCorrectivePlatformTarget, course360LaunchCorrectiveIdentityGuard, course360LaunchCorrectiveSchoolAuthority, course360LaunchCorrectiveAcceptLink } from "./lib/course360LaunchCorrectiveSecurity";
+import { course360LaunchTenantInviteExisting, course360LaunchTenantAcceptInvitation, course360LaunchTenantReviewInvitation } from "./lib/course360LaunchTenantInvitations";
+
 // ─── SSL check helper ────────────────────────────────────────────────────────
 // Attempts an HTTPS HEAD request to the custom domain and returns 'active' if
 // the TLS handshake succeeds, 'error' on cert/connection failure, or 'pending'
@@ -221,10 +227,9 @@ const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
 });
 
 // org_admin / org_super_admin can manage their own org; site_admin + site_owner can manage any org
-const orgAdminProcedure = protectedProcedure.use(({ ctx, next }) => {
-  if (!(["site_owner", "site_admin", "org_super_admin", "org_admin"] as string[]).includes(ctx.user.role)) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "Organization admin access required" });
-  }
+const orgAdminProcedure = protectedProcedure.use(async ({ ctx, next }) => {
+  // Persisted membership, not a globally promoted user role, grants school authority.
+  await requireOrgAdmin(ctx.user.id, ctx.user.role);
   return next({ ctx });
 });
 
@@ -640,10 +645,9 @@ export const appRouter = router({
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   auth: router({
-    me: publicProcedure.query((opts) => opts.ctx.user),
-    logout: publicProcedure.mutation(({ ctx }) => {
-      const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+    me: publicProcedure.query((opts) => course360LaunchTenantUserDto(opts.ctx.user ?? undefined)),
+    logout: publicProcedure.mutation(async ({ ctx }) => {
+      await clearCourse360SessionCookies(ctx.req, ctx.res);
       return { success: true } as const;
     }),
     // Upload a media file (image/video) from a base64 data URI for use in page builders
@@ -691,7 +695,7 @@ export const appRouter = router({
         if (input.timezone !== undefined) updateData.timezone = input.timezone || null;
         await db2.update(usersTable).set(updateData).where(eq(usersTable.id, ctx.user.id));
         const updated = await db2.select().from(usersTable).where(eq(usersTable.id, ctx.user.id)).limit(1);
-        return updated[0];
+        return course360LaunchTenantUserDto(updated[0]);
       }),
   }),
 
@@ -796,7 +800,7 @@ export const appRouter = router({
 
   // ── Users (admin) ─────────────────────────────────────────────────────────
   users: router({
-    list: adminProcedure.query(() => getAllUsers()),
+    list: adminProcedure.query(async () => (await getAllUsers()).map(course360LaunchTenantUserDto)),
     // Returns users with their primary org name — for platform admin search/filter
     listWithOrg: adminProcedure.query(async () => {
       const db = await getDb();
@@ -811,12 +815,12 @@ export const appRouter = router({
         if (!orgByUser.has(m.userId)) orgByUser.set(m.userId, { orgName: m.orgName, orgId: m.orgId });
       }
       return allUsers.map((u) => ({
-        ...u,
+        ...course360LaunchTenantUserDto(u),
         orgName: orgByUser.get(u.id)?.orgName ?? null,
         orgId: orgByUser.get(u.id)?.orgId ?? null,
       }));
     }),
-    get: adminProcedure.input(z.object({ id: z.number() })).query(({ input }) => getUserById(input.id)),
+    get: adminProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => course360LaunchTenantUserDto(await getUserById(input.id))),
     // Create a new user manually (platform admin)
     create: adminProcedure
       .input(z.object({
@@ -852,7 +856,7 @@ export const appRouter = router({
             }
           }
         }
-        return newUser;
+        return course360LaunchTenantUserDto(newUser);
       }),
     // Assign a user to an org (platform admin only)
     assignToOrg: adminProcedure
@@ -885,7 +889,12 @@ export const appRouter = router({
       }),
     updateRole: ownerProcedure
       .input(z.object({ userId: z.number(), role: z.enum(["site_owner", "site_admin", "org_super_admin", "org_admin", "member"]) }))
-      .mutation(({ input }) => updateUserRole(input.userId, input.role)),
+      .mutation(({ input, ctx }) => updateUserRole(input.userId, input.role, async tx => {
+        const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+        const actor = locked.get(ctx.user.id)!;
+        if (actor.role !== "site_owner") throw new TRPCError({ code: "FORBIDDEN", message: "Only the site owner can change this role." });
+        course360LaunchCorrectivePlatformTarget(actor, locked.get(input.userId)!, input.role);
+      })),
     update: adminProcedure
       .input(z.object({
         userId: z.number(),
@@ -893,7 +902,16 @@ export const appRouter = router({
         email: z.string().email().optional(),
         role: z.enum(["site_owner", "site_admin", "org_super_admin", "org_admin", "member"]).optional(),
       }))
-      .mutation(({ input }) => { const { userId, ...data } = input; return updateUser(userId, data); }),
+      .mutation(async ({ input, ctx }) => {
+        const target = await getUserById(input.userId);
+        if (!target) throw new TRPCError({ code: "NOT_FOUND" });
+        course360LaunchTenantOwnerGuard(ctx.user, target.role, input.role);
+        const { userId, ...data } = input;
+        return updateUser(userId, data, async tx => {
+          const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, userId]);
+          course360LaunchCorrectivePlatformTarget(locked.get(ctx.user.id)!, locked.get(userId)!, data.role);
+        });
+      }),
     delete: ownerProcedure
       .input(z.object({ userId: z.number() }))
       .mutation(({ input }) => deleteUser(input.userId)),
@@ -917,13 +935,21 @@ export const appRouter = router({
         userId: z.number(),
         newPassword: z.string().min(6, "Password must be at least 6 characters"),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        const target = await getUserById(input.userId);
+        if (!target) throw new TRPCError({ code: "NOT_FOUND" });
+        course360LaunchTenantOwnerGuard(ctx.user, target.role);
         const bcrypt = await import("bcryptjs");
         const passwordHash = await bcrypt.default.hash(input.newPassword, 10);
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
         const { users: usersTable } = await import("../drizzle/schema");
-        await db.update(usersTable).set({ passwordHash }).where(eq(usersTable.id, input.userId));
+        await db.transaction(async tx => {
+            const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+            course360LaunchCorrectivePlatformTarget(locked.get(ctx.user.id)!, locked.get(input.userId)!);
+            await revokeCourse360UserSessionsInTransaction(tx, input.userId);
+            await tx.update(usersTable).set({ passwordHash, resetToken: null, resetTokenExpiry: null }).where(eq(usersTable.id, input.userId));
+          });
         return { success: true };
       }),
     // Get the org subscription for a specific user (via their org membership)
@@ -979,26 +1005,40 @@ export const appRouter = router({
         orgId: z.number().optional(),
         orgRole: z.enum(["org_super_admin", "org_admin", "member"]).optional(),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
-        const { users: usersTable } = await import("../drizzle/schema");
-        let updated = 0;
-        for (const userId of input.userIds) {
-          if (input.role) {
-            await db.update(usersTable).set({ role: input.role }).where(eq(usersTable.id, userId));
-          }
-          if (input.orgId) {
-            const orgRole = input.orgRole ?? "member";
-            const existing = await getOrgMember(input.orgId, userId);
-            if (existing) {
-              await updateOrgMemberRole(input.orgId, userId, orgRole);
-            } else {
-              await addOrgMember(input.orgId, userId, orgRole);
+        const addedMembers: number[] = [];
+        await db.transaction(async tx => {
+          const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, ...input.userIds]);
+          const actor = locked.get(ctx.user.id)!;
+          // Validate the whole exact-target batch before any credential write.
+          for (const userId of input.userIds) course360LaunchCorrectivePlatformTarget(actor, locked.get(userId)!, input.role);
+          if (input.orgId) await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, input.orgId)).limit(1).for("update");
+          for (const userId of [...new Set(input.userIds)].sort((a, b) => a - b)) {
+            const target = locked.get(userId)!;
+            if (input.orgId) {
+              const orgRole = input.orgRole ?? "member";
+              const existing = await tx.select({ id: orgMembers.id }).from(orgMembers).where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, userId))).for("update");
+              if (existing.length) await tx.update(orgMembers).set({ role: orgRole }).where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, userId)));
+              else {
+                await tx.insert(orgMembers).values({ orgId: input.orgId, userId, role: orgRole, memberSubRole: "basic_member" });
+                addedMembers.push(userId);
+              }
+            }
+            if (input.role && target.role !== input.role) {
+              await revokeCourse360UserSessionsInTransaction(tx, userId);
+              await tx.update(users).set({ role: input.role }).where(eq(users.id, userId));
             }
           }
-          updated++;
+        });
+        if (input.orgId && addedMembers.length) {
+          const orgId = input.orgId;
+          import("./zapierRouter").then(({ dispatchZapierEvent }) => {
+            for (const userId of addedMembers) dispatchZapierEvent(orgId, "new_member", { user_id: userId, org_id: orgId, role: input.orgRole ?? "member", member_sub_role: "basic_member", joined_at: new Date().toISOString() });
+          }).catch(() => {});
         }
+        const updated = input.userIds.length;
         return { updated };
       }),
     // Bulk enroll multiple users in a course
@@ -1022,7 +1062,7 @@ export const appRouter = router({
   // ── Organizationss ─────────────────────────────────────────────────────────
   orgs: router({
     list: adminProcedure.query(() => getAllOrgs()),
-    myOrgs: protectedProcedure.query(({ ctx }) => getOrgsByUserId(ctx.user.id)),
+    myOrgs: protectedProcedure.query(async ({ ctx }) => Promise.all((await getOrgsByUserId(ctx.user.id)).filter(org => org.isActive).map(org => course360LaunchTenantReadOrg(ctx.user, org)))),
     // Returns the user's primary org + their role in it (auto-detected, no manual selection needed)
     // Priority: highest role first (org_super_admin > org_admin > member), then isPrimary as tiebreaker
     myContext: protectedProcedure
@@ -1034,7 +1074,7 @@ export const appRouter = router({
         .select({ org: organizations, role: orgMembers.role })
         .from(orgMembers)
         .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
-        .where(eq(orgMembers.userId, ctx.user.id));
+        .where(and(eq(orgMembers.userId, ctx.user.id), eq(organizations.isActive, true)));
       if (rows.length === 0) return null;
       // If a subdomain is provided (user is on an org subdomain), scope to that org
       const subdomain = input?.subdomain;
@@ -1043,10 +1083,11 @@ export const appRouter = router({
         if (match) {
           const subscription = await getOrgSubscription(match.org.id);
           return {
-            org: match.org,
+            org: course360LaunchTenantOrgDto(match.org, match.role),
+            cmeEnabled: Boolean(match.org.cmeEnabled),
             role: match.role as "org_super_admin" | "org_admin" | "site_owner" | "site_admin" | "sub_admin" | "instructor" | "member" | "user",
             subscription: subscription
-              ? { ...subscription, effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status) }
+              ? { ...course360LaunchTenantSubscriptionDto(subscription), effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null) }
               : null,
           };
         }
@@ -1075,24 +1116,18 @@ export const appRouter = router({
               )
               .limit(1);
             if (linkedRow.length > 0) {
-              // Use the user's highest role from their own orgs
-              const ROLE_PRIORITY_LINK: Record<string, number> = {
-                org_super_admin: 100, org_admin: 90, sub_admin: 70,
-                instructor: 60, group_manager: 50, group_member: 40, member: 20, user: 10,
-              };
-              const sortedRows = [...rows].sort((a, b) => (ROLE_PRIORITY_LINK[b.role] ?? 0) - (ROLE_PRIORITY_LINK[a.role] ?? 0));
-              const userRole = sortedRows[0]?.role ?? "org_admin";
-              const subscription = await getOrgSubscription(subdomainOrgData.id);
+              // A link is a relationship, not foreign membership, paid access, or an admin grant.
               return {
-                org: subdomainOrgData,
-                role: userRole as "org_super_admin" | "org_admin" | "site_owner" | "site_admin" | "sub_admin" | "instructor" | "member" | "user",
-                subscription: subscription
-                  ? { ...subscription, effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status) }
-                  : null,
+                org: course360LaunchTenantOrgDto(subdomainOrgData, "member"),
+                role: "member" as const,
+                subscription: null,
+                linkedContext: true,
+                permissions: { branding: true, administer: false, contentAccess: false },
               };
             }
           }
         }
+        return null; // Never fall back to a different school for an explicit foreign slug.
       }
       // Role priority: org_super_admin > org_admin > sub_admin > instructor > member/user
       const ROLE_PRIORITY: Record<string, number> = {
@@ -1108,13 +1143,14 @@ export const appRouter = router({
         const bIsPrimary = b.org.isPrimary ? 1 : 0;
         return aIsPrimary - bIsPrimary;
       });
-      const best = sorted[0];
+      const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+      const best = rows.find(r => r.org.id === activeOrgId) ?? sorted[0];
       const subscription = await getOrgSubscription(best.org.id);
       return {
-        org: best.org,
+        org: course360LaunchTenantOrgDto(best.org, best.role),
         role: best.role as "org_super_admin" | "org_admin" | "site_owner" | "site_admin" | "sub_admin" | "instructor" | "member" | "user",
         subscription: subscription
-          ? { ...subscription, effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status) }
+          ? { ...course360LaunchTenantSubscriptionDto(subscription), effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null) }
           : null,
       };
     }),
@@ -1134,6 +1170,7 @@ export const appRouter = router({
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
         if (!activeOrgId) throw new TRPCError({ code: "NOT_FOUND", message: "No active organization found" });
+        await course360LaunchTenantExactAdmin(ctx.user, activeOrgId);
         const rows = await db
           .select({ org: organizations, role: orgMembers.role })
           .from(orgMembers)
@@ -1206,7 +1243,7 @@ export const appRouter = router({
     // Auto-provision a default org for users who have none (e.g. existing users pre-dating auto-creation)
     ensureDefault: protectedProcedure.mutation(async ({ ctx }) => {
       const existing = await getOrgsByUserId(ctx.user.id);
-      if (existing.length > 0) return existing[0];
+      if (existing.length > 0) return course360LaunchTenantReadOrg(ctx.user, existing[0]);
       const base = (ctx.user.name || ctx.user.email || "personal")
         .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
       const slug = `${base}-workspace`;
@@ -1219,7 +1256,7 @@ export const appRouter = router({
         await addOrgMember(newOrg.id, ctx.user.id, "org_super_admin");
         await grantTeachificSchoolAccess(ctx.user.id);
       }
-      return newOrg;
+      return newOrg ? course360LaunchTenantReadOrg(ctx.user, newOrg) : null;
     }),
     // Upload org logo to S3 and save URL
     uploadLogo: protectedProcedure
@@ -1227,11 +1264,14 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+        if (!activeOrgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select an authorized school." });
+        await course360LaunchTenantExactAdmin(ctx.user, activeOrgId);
         const rows = await db
           .select({ org: organizations, role: orgMembers.role })
           .from(orgMembers)
           .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
-          .where(eq(orgMembers.userId, ctx.user.id))
+          .where(and(eq(orgMembers.userId, ctx.user.id), eq(orgMembers.orgId, activeOrgId)))
           .limit(1);
         if (!rows[0]) throw new TRPCError({ code: "NOT_FOUND", message: "No organization found" });
         if (rows[0].role !== "org_admin" && rows[0].role !== "org_super_admin" && ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin" && ctx.user.role !== "org_super_admin") {
@@ -1249,11 +1289,14 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+        if (!activeOrgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select an authorized school." });
+        await course360LaunchTenantExactAdmin(ctx.user, activeOrgId);
         const rows = await db
           .select({ org: organizations, role: orgMembers.role })
           .from(orgMembers)
           .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
-          .where(eq(orgMembers.userId, ctx.user.id))
+          .where(and(eq(orgMembers.userId, ctx.user.id), eq(orgMembers.orgId, activeOrgId)))
           .limit(1);
         if (!rows[0]) throw new TRPCError({ code: "NOT_FOUND" });
         const fileUrl = input.fileUrl;
@@ -1273,11 +1316,14 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+        if (!activeOrgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select an authorized school." });
+        await course360LaunchTenantExactAdmin(ctx.user, activeOrgId);
         const rows = await db
           .select({ org: organizations, role: orgMembers.role })
           .from(orgMembers)
           .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
-          .where(eq(orgMembers.userId, ctx.user.id))
+          .where(and(eq(orgMembers.userId, ctx.user.id), eq(orgMembers.orgId, activeOrgId)))
           .limit(1);
         if (!rows[0]) throw new TRPCError({ code: "NOT_FOUND" });
         const fileUrl = input.fileUrl;
@@ -1291,8 +1337,8 @@ export const appRouter = router({
         }
         return { fileUrl };
       }),
-    get: protectedProcedure.input(z.object({ id: z.number() })).query(({ input }) => getOrgById(input.id)),
-    getBySlug: protectedProcedure.input(z.object({ slug: z.string() })).query(({ input }) => getOrgBySlug(input.slug)),
+    get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input, ctx }) => course360LaunchTenantReadOrg(ctx.user, await getOrgById(input.id))),
+    getBySlug: protectedProcedure.input(z.object({ slug: z.string() })).query(async ({ input, ctx }) => course360LaunchTenantReadOrg(ctx.user, await getOrgBySlug(input.slug))),
     // Real-time subdomain availability check (public so it works on registration too)
     checkSubdomain: publicProcedure
       .input(z.object({ subdomain: z.string().min(1), currentOrgId: z.number().optional() }))
@@ -1315,6 +1361,9 @@ export const appRouter = router({
     getDomainStatus: orgAdminProcedure.query(async ({ ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+      if (!activeOrgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select an authorized school." });
+      await course360LaunchTenantExactAdmin(ctx.user, activeOrgId);
       const rows = await db
         .select({
           org: organizations,
@@ -1322,7 +1371,7 @@ export const appRouter = router({
         })
         .from(orgMembers)
         .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
-        .where(eq(orgMembers.userId, ctx.user.id))
+        .where(and(eq(orgMembers.userId, ctx.user.id), eq(orgMembers.orgId, activeOrgId)))
         .limit(1);
       if (!rows[0]) throw new TRPCError({ code: "NOT_FOUND" });
       const org = rows[0].org;
@@ -1346,11 +1395,14 @@ export const appRouter = router({
     verifyDomain: orgAdminProcedure.mutation(async ({ ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+      if (!activeOrgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select an authorized school." });
+      await course360LaunchTenantExactAdmin(ctx.user, activeOrgId);
       const rows = await db
         .select({ org: organizations, role: orgMembers.role })
         .from(orgMembers)
         .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
-        .where(eq(orgMembers.userId, ctx.user.id))
+        .where(and(eq(orgMembers.userId, ctx.user.id), eq(orgMembers.orgId, activeOrgId)))
         .limit(1);
       if (!rows[0]) throw new TRPCError({ code: "NOT_FOUND" });
       const org = rows[0].org;
@@ -1407,11 +1459,12 @@ export const appRouter = router({
         seoRobotsIndex: z.boolean().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         // Verify the user has access to this org
         const member = await db.select().from(orgMembers)
-          .where(eq(orgMembers.orgId, input.orgId))
+          .where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, ctx.user.id)))
           .limit(1);
         const isSiteAdmin = ctx.user.role === "site_owner" || ctx.user.role === "site_admin";
         if (!isSiteAdmin && !member.find((m) => m.userId === ctx.user.id)) {
@@ -1432,12 +1485,13 @@ export const appRouter = router({
     uploadSeoOgImage: orgAdminProcedure
       .input(z.object({ orgId: z.number(), base64: z.string(), mimeType: z.string() }))
       .mutation(async ({ ctx, input }) => {
+        await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const isSiteAdmin = ctx.user.role === "site_owner" || ctx.user.role === "site_admin";
         if (!isSiteAdmin) {
           const member = await db.select().from(orgMembers)
-            .where(eq(orgMembers.orgId, input.orgId)).limit(1);
+            .where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, ctx.user.id))).limit(1);
           if (!member.find((m) => m.userId === ctx.user.id)) throw new TRPCError({ code: "FORBIDDEN" });
         }
         const buffer = Buffer.from(input.base64, "base64");
@@ -1451,12 +1505,13 @@ export const appRouter = router({
     updateCustomCss: orgAdminProcedure
       .input(z.object({ orgId: z.number(), customCss: z.string().max(50000) }))
       .mutation(async ({ ctx, input }) => {
+        await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const isSiteAdmin = ctx.user.role === "site_owner" || ctx.user.role === "site_admin";
         if (!isSiteAdmin) {
           const member = await db.select().from(orgMembers)
-            .where(eq(orgMembers.orgId, input.orgId)).limit(1);
+            .where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, ctx.user.id))).limit(1);
           if (!member.find((m) => m.userId === ctx.user.id)) throw new TRPCError({ code: "FORBIDDEN" });
         }
         await db.update(organizations)
@@ -1479,7 +1534,7 @@ export const appRouter = router({
           .from(orgLandingPages)
           .where(eq(orgLandingPages.orgId, org.id))
           .limit(1);
-        return rows[0] ? { ...rows[0], org } : null;
+        return rows[0] ? { ...rows[0], org: course360LaunchTenantOrgDto(org, "member") } : null;
       }),
 
     // Save / update landing page (org admin only)
@@ -1663,7 +1718,7 @@ export const appRouter = router({
             }).onDuplicateKeyUpdate({ set: { updatedAt: new Date() } });
           }
         }
-        return org;
+        return org ? course360LaunchTenantOrgDto(org, ctx.user.role) : null;
       }),
 
     update: adminProcedure
@@ -1695,7 +1750,7 @@ export const appRouter = router({
         if (!db) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR' });
         const rows = await db.select({ org: organizations, role: orgMembers.role })
           .from(orgMembers).innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
-          .where(eq(orgMembers.userId, ctx.user.id)).limit(1);
+          .where(and(eq(orgMembers.userId, ctx.user.id), eq(orgMembers.orgId, input.orgId))).limit(1);
         const org = rows.find(r => r.org.id === input.orgId)?.org;
         if (!org && ctx.user.role !== 'site_owner' && ctx.user.role !== 'site_admin') {
           throw new TRPCError({ code: 'FORBIDDEN' });
@@ -1706,11 +1761,12 @@ export const appRouter = router({
     updateLegalDocs: protectedProcedure
       .input(z.object({ orgId: z.number(), termsOfService: z.string().optional(), privacyPolicy: z.string().optional(), requireTermsAgreement: z.boolean().optional(), footerLinks: z.string().optional() }))
       .mutation(async ({ input, ctx }) => {
+        await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
         const db = await getDb();
         if (!db) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR' });
         const rows = await db.select({ org: organizations, role: orgMembers.role })
           .from(orgMembers).innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
-          .where(eq(orgMembers.userId, ctx.user.id)).limit(1);
+          .where(and(eq(orgMembers.userId, ctx.user.id), eq(orgMembers.orgId, input.orgId))).limit(1);
         const row = rows.find(r => r.org.id === input.orgId);
         if (!row && ctx.user.role !== 'site_owner' && ctx.user.role !== 'site_admin') {
           throw new TRPCError({ code: 'FORBIDDEN' });
@@ -1759,9 +1815,10 @@ export const appRouter = router({
       }),
     members: router({
       list: protectedProcedure.input(z.object({ orgId: z.number() })).query(async ({ input, ctx }) => {
+        await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
         const members = await getOrgMembers(input.orgId);
         const users = await Promise.all(members.map((m) => getUserById(m.userId)));
-        return members.map((m, i) => ({ ...m, user: users[i] }));
+        return members.map((m, i) => ({ ...m, user: course360LaunchTenantUserDto(users[i]) }));
       }),
       add: adminProcedure
         .input(z.object({ orgId: z.number(), userId: z.number(), role: z.enum(["org_admin", "user"]) }))
@@ -1769,6 +1826,15 @@ export const appRouter = router({
           await addOrgMember(input.orgId, input.userId, input.role, ctx.user.id);
           if (input.role === "org_admin") await grantTeachificSchoolAccess(input.userId);
         }),
+      inviteExisting: orgAdminProcedure
+        .input(z.object({ orgId: z.number().int().positive(), userId: z.number().int().positive(), role: z.enum(["org_super_admin", "org_admin", "member", "user"]).default("member"), memberSubRole: z.enum(["basic_member", "instructor", "group_manager", "group_member"]).optional() }))
+        .mutation(({ ctx, input }) => course360LaunchTenantInviteExisting(ctx.user, input)),
+      reviewInvitation: protectedProcedure
+        .input(z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) }))
+        .query(({ ctx, input }) => course360LaunchTenantReviewInvitation(ctx.user, input.token)),
+      acceptInvitation: protectedProcedure
+        .input(z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) }))
+        .mutation(({ ctx, input }) => course360LaunchTenantAcceptInvitation(ctx.user, input.token)),
       remove: adminProcedure
         .input(z.object({ orgId: z.number(), userId: z.number() }))
         .mutation(({ input }) => removeOrgMember(input.orgId, input.userId)),
@@ -1787,6 +1853,7 @@ export const appRouter = router({
           memberSubRole: z.enum(["basic_member", "instructor", "group_manager", "group_member"]).optional(),
         }))
         .mutation(async ({ input, ctx }) => {
+          await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
           if (ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin") {
             const membership = await getOrgMember(input.orgId, ctx.user.id);
             if (!membership || (membership.role !== "org_admin" && membership.role !== "org_super_admin")) {
@@ -1795,13 +1862,19 @@ export const appRouter = router({
             if (input.role === "org_super_admin" && membership.role !== "org_super_admin") {
               throw new TRPCError({ code: "FORBIDDEN", message: "Only org super admins can assign the org_super_admin role" });
             }
+            const targetMembership = await getOrgMember(input.orgId, input.userId);
+            if (targetMembership?.role === "org_super_admin" && membership.role !== "org_super_admin") throw new TRPCError({ code: "FORBIDDEN", message: "Only a school super admin can change another super admin's membership." });
           }
           const db2 = await getDb();
           if (!db2) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-          const { and: andOp } = await import("drizzle-orm");
-          await db2.update(orgMembers).set({ role: input.role, ...(input.memberSubRole !== undefined ? { memberSubRole: input.memberSubRole } : {}) }).where(
-            andOp(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, input.userId))
-          );
+          await db2.transaction(async tx => {
+            const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+            const actor = locked.get(ctx.user.id)!;
+            const authority = await course360LaunchCorrectiveSchoolAuthority(tx, actor, input.orgId, input.userId);
+            const targetMembership = authority.targetMemberships.find(row => row.orgId === input.orgId);
+            if (!course360LaunchTenantPlatform(actor.role) && (input.role === "org_super_admin" || targetMembership?.role === "org_super_admin") && authority.callerMembership?.role !== "org_super_admin") throw new TRPCError({ code: "FORBIDDEN", message: "Only a school super admin can change super admin membership." });
+            await tx.update(orgMembers).set({ role: input.role, ...(input.memberSubRole !== undefined ? { memberSubRole: input.memberSubRole } : {}) }).where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, input.userId)));
+          });
           if (input.role === "org_admin" || input.role === "org_super_admin") {
             await grantTeachificSchoolAccess(input.userId);
           }
@@ -1811,13 +1884,25 @@ export const appRouter = router({
       removeMember: orgAdminProcedure
         .input(z.object({ orgId: z.number(), userId: z.number() }))
         .mutation(async ({ input, ctx }) => {
+          await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
           if (ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin") {
             const membership = await getOrgMember(input.orgId, ctx.user.id);
             if (!membership || (membership.role !== "org_admin" && membership.role !== "org_super_admin")) {
               throw new TRPCError({ code: "FORBIDDEN" });
             }
+            const targetMembership = await getOrgMember(input.orgId, input.userId);
+            if (targetMembership?.role === "org_super_admin" && membership.role !== "org_super_admin") throw new TRPCError({ code: "FORBIDDEN", message: "Only a school super admin can remove another super admin's membership." });
           }
-          await removeOrgMember(input.orgId, input.userId);
+          const db2 = await getDb();
+          if (!db2) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+          await db2.transaction(async tx => {
+            const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+            const actor = locked.get(ctx.user.id)!;
+            const authority = await course360LaunchCorrectiveSchoolAuthority(tx, actor, input.orgId, input.userId);
+            const targetMembership = authority.targetMemberships.find(row => row.orgId === input.orgId);
+            if (!course360LaunchTenantPlatform(actor.role) && targetMembership?.role === "org_super_admin" && authority.callerMembership?.role !== "org_super_admin") throw new TRPCError({ code: "FORBIDDEN", message: "Only a school super admin can remove another super admin's membership." });
+            await tx.delete(orgMembers).where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, input.userId)));
+          });
           return { success: true };
         }),
 
@@ -1840,6 +1925,7 @@ export const appRouter = router({
       listWithEnrollments: orgAdminProcedure
         .input(z.object({ orgId: z.number() }))
         .query(async ({ input, ctx }) => {
+          await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
           if (ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin") {
             const membership = await getOrgMember(input.orgId, ctx.user.id);
             if (!membership) throw new TRPCError({ code: "FORBIDDEN" });
@@ -1904,43 +1990,38 @@ export const appRouter = router({
           courseIds: z.array(z.number()).optional(),
         }))
         .mutation(async ({ input, ctx }) => {
-          console.log("[createAndAdd] START", { orgId: input.orgId, email: input.email, name: input.name, role: input.role, callerRole: ctx.user.role, callerId: ctx.user.id });
+          await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
           if (ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin") {
             const membership = await getOrgMember(input.orgId, ctx.user.id);
-            if (!membership) { console.log("[createAndAdd] FORBIDDEN: caller not member of org"); throw new TRPCError({ code: "FORBIDDEN" }); }
+            if (!membership) throw new TRPCError({ code: "FORBIDDEN" });
             // Only site owners/admins or existing org_super_admins can assign org_super_admin
             if (input.role === "org_super_admin" && membership.role !== "org_super_admin") {
-              console.log("[createAndAdd] FORBIDDEN: cannot assign org_super_admin");
               throw new TRPCError({ code: "FORBIDDEN", message: "Only super admins can assign the super admin role" });
             }
           }
-          const existing = await getUserByEmail(input.email);
-          console.log("[createAndAdd] existing user?", existing ? `yes id=${existing.id}` : "no");
+          const email = input.email.trim().toLowerCase();
+          const existing = await getUserByEmail(email);
+          if (input.courseIds?.length) {
+            const schoolCourses = await getCoursesByOrg(input.orgId);
+            if (input.courseIds.some(id => !schoolCourses.some(course => course.id === id))) throw new TRPCError({ code: "FORBIDDEN", message: "A selected course does not belong to this organization." });
+          }
           let userId: number;
           if (existing) {
             userId = existing.id;
             const existingMember = await getOrgMember(input.orgId, existing.id);
             if (!existingMember) {
-              const orgRole = input.role === "org_super_admin" ? "org_super_admin" : input.role === "org_admin" ? "org_admin" : "member";
-              await addOrgMember(input.orgId, existing.id, orgRole, ctx.user.id, input.memberSubRole);
-              if (orgRole === "org_admin" || orgRole === "org_super_admin") await grantTeachificSchoolAccess(existing.id);
-            } else {
-              console.log("[createAndAdd] user already a member, skipping addOrgMember");
+              throw new TRPCError({ code: "CONFLICT", message: "This email belongs to an existing identity. Ask the identity owner to accept a school invitation; do not choose a password or attach the identity by email. Platform support can assist with a consent-verified invitation." });
             }
           } else {
-            console.log("[createAndAdd] creating new user...");
             const bcrypt = await import("bcryptjs");
             const passwordHash = await bcrypt.default.hash(input.password, 10);
             const openId = `manual_${nanoid(20)}`;
-            await createManualUser({ openId, name: input.name, email: input.email, loginMethod: "email", role: "user", passwordHash });
-            const newUser = await getUserByEmail(input.email);
-            console.log("[createAndAdd] newUser after createManualUser:", newUser ? `id=${newUser.id}` : "NOT FOUND");
-            if (!newUser) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to create user" });
+            await createManualUser({ openId, name: input.name, email, loginMethod: "email", role: "user", passwordHash, emailVerified: false });
+            const newUser = await getUserByEmail(email);
+            if (!newUser || newUser.openId !== openId) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to create user" });
             userId = newUser.id;
             const orgRole = input.role === "org_super_admin" ? "org_super_admin" : input.role === "org_admin" ? "org_admin" : "member";
-            console.log("[createAndAdd] calling addOrgMember", { orgId: input.orgId, userId, orgRole });
             await addOrgMember(input.orgId, userId, orgRole, ctx.user.id, input.memberSubRole);
-            console.log("[createAndAdd] addOrgMember done");
             if (orgRole === "org_admin" || orgRole === "org_super_admin") await grantTeachificSchoolAccess(userId);
           }
           if (input.courseIds?.length) {
@@ -1961,10 +2042,14 @@ export const appRouter = router({
           courseId: z.number(),
         }))
         .mutation(async ({ input, ctx }) => {
+          await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
           if (ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin") {
             const membership = await getOrgMember(input.orgId, ctx.user.id);
             if (!membership) throw new TRPCError({ code: "FORBIDDEN" });
           }
+          if (!await getOrgMember(input.orgId, input.userId)) throw new TRPCError({ code: "FORBIDDEN", message: "The user must be a member of this organization." });
+          const schoolCourses = await getCoursesByOrg(input.orgId);
+          if (!schoolCourses.some(course => course.id === input.courseId)) throw new TRPCError({ code: "FORBIDDEN", message: "The course must belong to this organization." });
           const { getEnrollment: getEnr } = await import("./lmsDb");
           const existing = await getEnr(input.courseId, input.userId);
           if (existing) {
@@ -1991,6 +2076,7 @@ export const appRouter = router({
           })),
         }))
         .mutation(async ({ input, ctx }) => {
+          await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
           if (ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin") {
             const membership = await getOrgMember(input.orgId, ctx.user.id);
             if (!membership) throw new TRPCError({ code: "FORBIDDEN" });
@@ -2007,7 +2093,7 @@ export const appRouter = router({
           const organizationBaseUrl = getOrgBaseUrl(
             organization.slug,
             organization.customDomain,
-            organization.domainStatus,
+            organization.domainVerificationStatus,
           );
           for (const u of input.users) {
             try {
@@ -2015,17 +2101,15 @@ export const appRouter = router({
               if (existing) {
                 const existingMember = await getOrgMember(input.orgId, existing.id);
                 const orgRole = u.role === "org_admin" ? "org_admin" : "member";
-                if (!existingMember) await addOrgMember(input.orgId, existing.id, orgRole, ctx.user.id, u.memberSubRole);
+                if (!existingMember) throw new Error("Existing identity requires owner-accepted invitation; no automatic attachment by email.");
                 if (orgRole === "org_admin") await grantTeachificSchoolAccess(existing.id);
                 updated++;
                 importedMembers.push({ name: u.name, email: u.email, role: existingMember?.role ?? orgRole, memberSubRole: existingMember?.memberSubRole ?? u.memberSubRole, status: "updated" });
               } else {
                 const requiresPasswordSetup = !u.password;
                 const password = u.password || nanoid(48);
-                const resetToken = requiresPasswordSetup ? nanoid(48) : undefined;
-                const resetTokenExpiry = requiresPasswordSetup
-                  ? new Date(Date.now() + 24 * 60 * 60 * 1000)
-                  : undefined;
+                // Raw setup credentials are delivered only, never stored on users.
+                let resetToken: string | undefined;
                 const passwordHash = await bcrypt.default.hash(password, 10);
                 const openId = `manual_${nanoid(20)}`;
                 await createManualUser({
@@ -2035,21 +2119,20 @@ export const appRouter = router({
                   loginMethod: "email",
                   role: "user",
                   passwordHash,
-                  emailVerified: !requiresPasswordSetup,
-                  resetToken,
-                  resetTokenExpiry,
+                  emailVerified: false,
                 });
                 const newUser = await getUserByEmail(u.email);
-                if (!newUser) throw new Error("Failed to create user");
+                if (!newUser || newUser.openId !== openId) throw new Error("Failed to safely create user");
                 const orgRole = u.role === "org_admin" ? "org_admin" : "member";
                 await addOrgMember(input.orgId, newUser.id, orgRole, ctx.user.id, u.memberSubRole);
                 if (orgRole === "org_admin") await grantTeachificSchoolAccess(newUser.id);
+                if (requiresPasswordSetup) resetToken = await issueCourse360AuthToken({ userId: newUser.id, purpose: "setup_password", ttlMs: 86400000 });
                 if (requiresPasswordSetup && resetToken) {
                   const setupUrl = `${organizationBaseUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
                   const wasSent = await sendEmailViaOrg({
                     to: { name: u.name, email: u.email },
                     subject: `Set up your ${organization.name} account`,
-                    html: resetPasswordHtml(u.name, setupUrl),
+                    htmlBody: resetPasswordHtml(u.name, setupUrl),
                   }, input.orgId);
                   if (wasSent) setupEmailsSent++;
                   else {
@@ -2072,6 +2155,7 @@ export const appRouter = router({
           newPassword: z.string().min(6, "Password must be at least 6 characters"),
         }))
         .mutation(async ({ input, ctx }) => {
+          await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
           // Verify caller is an admin of this org (or a platform admin)
           if (ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin") {
             const membership = await getOrgMember(input.orgId, ctx.user.id);
@@ -2082,11 +2166,16 @@ export const appRouter = router({
             const targetMembership = await getOrgMember(input.orgId, input.userId);
             if (!targetMembership) throw new TRPCError({ code: "NOT_FOUND", message: "User is not a member of this organization" });
           }
+          await course360LaunchTenantIdentityGuard(ctx.user, input.userId, input.orgId, "password");
           const bcrypt = await import("bcryptjs");
           const passwordHash = await bcrypt.default.hash(input.newPassword, 10);
           const db2 = await getDb();
           if (!db2) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-          await db2.update(users).set({ passwordHash, emailVerified: true }).where(eq(users.id, input.userId));
+          await db2.transaction(async tx => {
+            await course360LaunchCorrectiveIdentityGuard(tx, ctx.user.id, input.userId, input.orgId, "password", false);
+            await revokeCourse360UserSessionsInTransaction(tx, input.userId);
+            await tx.update(users).set({ passwordHash, resetToken: null, resetTokenExpiry: null }).where(eq(users.id, input.userId));
+          });
           return { success: true };
         }),
     }),
@@ -2106,7 +2195,7 @@ export const appRouter = router({
         const org = rows[0].org;
         const subscription = await getOrgSubscription(org.id);
         const canWhiteLabel = getLimits(
-          subscription ? getEffectiveSubscriptionPlan(subscription.plan, subscription.status) : "free",
+          subscription ? getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null) : "free",
         ).whiteLabel;
         return {
           allowedDomains: org.embedAllowedDomains ? (JSON.parse(org.embedAllowedDomains) as string[]) : [],
@@ -2125,6 +2214,7 @@ export const appRouter = router({
         hideTeachificBranding: z.boolean().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
+        await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const rows = await db
@@ -2139,7 +2229,7 @@ export const appRouter = router({
         }
         const subscription = await getOrgSubscription(input.orgId);
         const canWhiteLabel = getLimits(
-          subscription ? getEffectiveSubscriptionPlan(subscription.plan, subscription.status) : "free",
+          subscription ? getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null) : "free",
         ).whiteLabel;
         if (input.hideTeachificBranding === true && !canWhiteLabel) {
           throw new TRPCError({
@@ -2200,8 +2290,8 @@ export const appRouter = router({
         const owned = await db
           .select({ org: organizations })
           .from(organizations)
-          .where(eq(organizations.ownerId, ctx.user.id));
-        return owned.map(r => ({ ...r.org, memberRole: "site_owner" as string }));
+          .where(and(eq(organizations.ownerId, ctx.user.id), eq(organizations.isActive, true)));
+        return owned.map(r => ({ ...course360LaunchTenantOrgDto(r.org, ctx.user.role), memberRole: "site_owner" as string }));
       }
       // For org admins: only return orgs where they have admin-level role
       const rows = await db
@@ -2211,13 +2301,14 @@ export const appRouter = router({
         .where(
           and(
             eq(orgMembers.userId, ctx.user.id),
+            eq(organizations.isActive, true),
             or(
               eq(orgMembers.role, "org_super_admin"),
               eq(orgMembers.role, "org_admin")
             )
           )
         );
-      return rows.map(r => ({ ...r.org, memberRole: r.role as string }));
+      return rows.map(r => ({ ...course360LaunchTenantOrgDto(r.org, r.role), memberRole: r.role as string }));
     }),
 
     // Get/set the user's active org preference (admin-only)
@@ -2237,6 +2328,7 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
         // Verify the user has admin-level access to the target org
         const isSiteAdmin = ctx.user.role === "site_owner" || ctx.user.role === "site_admin";
         if (!isSiteAdmin) {
@@ -2297,6 +2389,7 @@ export const appRouter = router({
         .mutation(async ({ ctx, input }) => {
           const db = await getDb();
           if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+          await course360LaunchTenantExactAdmin(ctx.user, input.primaryOrgId);
           // Verify caller is admin of primaryOrg
           const primaryOrg = await getOrgById(input.primaryOrgId);
           if (!primaryOrg) throw new TRPCError({ code: "NOT_FOUND", message: "Primary org not found" });
@@ -2344,6 +2437,8 @@ export const appRouter = router({
           if (!linkedOrg) {
             throw new TRPCError({ code: "NOT_FOUND", message: "That user is not an admin of any organization" });
           }
+          await course360LaunchTenantRecipientAdmin(targetUser.id, linkedOrg.id);
+          if (linkedOrg.id === input.primaryOrgId) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a different school to link." });
           // Check not already linked
           const existing = await db
             .select()
@@ -2361,13 +2456,13 @@ export const appRouter = router({
           if (existing[0]) {
             throw new TRPCError({ code: "CONFLICT", message: "These organizations are already linked or have a pending link" });
           }
-          const token = nanoid(48);
+          const token = `${nanoid(48)}.r${targetUser.id}`;
           const expiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
           await db.insert(orgLinks).values({
             primaryOrgId: input.primaryOrgId,
             linkedOrgId: linkedOrg.id,
             initiatedByUserId: ctx.user.id,
-            inviteToken: token,
+            inviteToken: course360LaunchTenantLinkToken(token),
             inviteTokenExpiry: expiry,
             status: "pending",
           });
@@ -2390,33 +2485,25 @@ export const appRouter = router({
           const links = await db
             .select()
             .from(orgLinks)
-            .where(and(eq(orgLinks.inviteToken, input.token), eq(orgLinks.status, "pending")))
+            .where(and(eq(orgLinks.inviteToken, course360LaunchTenantLinkToken(input.token)), eq(orgLinks.status, "pending")))
             .limit(1);
           const link = links[0];
           if (!link) throw new TRPCError({ code: "NOT_FOUND", message: "Invalid or expired link invitation" });
           if (new Date() > link.inviteTokenExpiry) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "This link invitation has expired" });
           }
-          // Verify the accepting user is an admin of the linked org
-          const membership = await db
-            .select({ role: orgMembers.role })
-            .from(orgMembers)
-            .where(and(eq(orgMembers.orgId, link.linkedOrgId), eq(orgMembers.userId, ctx.user.id)))
-            .limit(1);
-          const role = membership[0]?.role;
-          const isSiteAdmin = ctx.user.role === "site_owner" || ctx.user.role === "site_admin";
-          if (!isSiteAdmin && role !== "org_admin" && role !== "org_super_admin") {
-            throw new TRPCError({ code: "FORBIDDEN", message: "You must be an admin of the linked organization to accept" });
-          }
-          await db
-            .update(orgLinks)
-            .set({ status: "accepted", acceptedByUserId: ctx.user.id })
-                        .where(eq(orgLinks.id, link.id));
-          return { ok: true };
+          const recipientId = course360LaunchTenantLinkRecipient(link.inviteToken);
+          if (recipientId !== null && recipientId !== ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Sign in as the invitation recipient to accept this link." });
+          await course360LaunchTenantRecipientAdmin(ctx.user.id, link.linkedOrgId);
+          const initiator = await getUserById(link.initiatedByUserId);
+          if (!initiator) throw new TRPCError({ code: "FORBIDDEN", message: "The source administrator is no longer available." });
+          await course360LaunchTenantExactAdmin(initiator, link.primaryOrgId);
+          return db.transaction(tx => course360LaunchCorrectiveAcceptLink(tx, ctx.user.id, link));
         }),
       listPending: orgAdminProcedure
         .input(z.object({ orgId: z.number() }))
         .query(async ({ ctx, input }) => {
+          await course360LaunchTenantExactAdmin(ctx.user, input.orgId);
           const db = await getDb();
           if (!db) return [];
           const rows = await db
@@ -3674,7 +3761,7 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
       }),
 
     // All users across the platform
-    listUsers: adminProcedure.query(() => getAllUsers()),
+    listUsers: adminProcedure.query(async () => (await getAllUsers()).map(course360LaunchTenantUserDto)),
     updateUser: adminProcedure
       .input(z.object({
         userId: z.number(),
@@ -3686,9 +3773,15 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
         memberSubRole: z.enum(["basic_member", "instructor", "group_manager", "group_member"]).optional(),
         groupId: z.number().optional(),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        const target = await getUserById(input.userId);
+        if (!target) throw new TRPCError({ code: "NOT_FOUND" });
+        course360LaunchTenantOwnerGuard(ctx.user, target.role, input.role);
         const { userId, orgId, orgRole, memberSubRole, groupId, ...data } = input;
-        await updateUser(userId, data);
+        await updateUser(userId, data, async tx => {
+          const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, userId]);
+          course360LaunchCorrectivePlatformTarget(locked.get(ctx.user.id)!, locked.get(userId)!, data.role);
+        });
         if (orgId && orgRole) {
           const existing = await getOrgMember(orgId, userId);
           if (existing) {
@@ -3853,6 +3946,7 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
         const members = await db2.select().from(usersTable).where(inArray(usersTable.id, memberIds));
         const orgAdmin = members.find(u => u.role === "org_admin") ?? members[0];
         if (!orgAdmin) throw new TRPCError({ code: "NOT_FOUND", message: "No user found for this organization" });
+        if ((orgAdmin.role === "site_owner" || orgAdmin.role === "site_admin") && ctx.user.role !== "site_owner") throw new TRPCError({ code: "FORBIDDEN", message: "Cannot impersonate another admin" });
         // Store current admin session as the original session cookie
         const cookieHeader = ctx.req.headers.cookie ?? "";
         const currentSessionCookie = cookieHeader.split(";").find(c => c.trim().startsWith(COOKIE_NAME + "="))?.split("=").slice(1).join("=");
@@ -3925,10 +4019,7 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
         let adminUserId: number;
         if (existingUsers.length) {
           adminUserId = existingUsers[0].id;
-          // Upgrade to org super admin if needed
-          if (existingUsers[0].role === "user") {
-            await db2.update(usersTable).set({ role: "org_super_admin", name: input.adminName }).where(eqOp(usersTable.id, adminUserId));
-          }
+          throw new TRPCError({ code: "CONFLICT", message: "Existing identities must consent to school ownership. Use the verified school claim flow or a consent-verified platform support process; email alone cannot establish ownership." });
         } else {
           const { nanoid } = await import("nanoid");
           const openId = `manual_${nanoid(16)}`;
@@ -4157,7 +4248,7 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
         const userList = await Promise.all(members.map((m) => getUserById(m.userId)));
         return members.map((m, i) => ({
           ...m,
-          user: userList[i] ?? null,
+          user: course360LaunchTenantUserDto(userList[i]),
         }));
       }),
 
@@ -4219,10 +4310,11 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
 
   // ─── QuizMaker Product ──────────────────────────────────────────────────────
   quizCreator: router({
+    ...course360LaunchPaidToolsQuizLicenseProcedures,
     /** Get the current user's QuizMaker role */
     getMyRole: protectedProcedure.query(async ({ ctx }) => {
       const status = await getCourse360AppCapabilityStatus(ctx.user.id, "quiz_creator", "web");
-      return { ...status.access, role: status.access.tier, orgId: status.orgId, platformSupport: status.platformSupport, reason: status.reason };
+      return { ...status.access, userId: ctx.user.id, role: status.access.tier, orgId: status.orgId, platformSupport: status.platformSupport, reason: status.reason };
     }),
 
     /** Admin: set a scoped manual role, retaining historical global fields. */

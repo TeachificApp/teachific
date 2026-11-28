@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type Stripe from "stripe";
 import {
@@ -37,9 +37,7 @@ import {
 } from "./course360WebhookLifecycle";
 import { course360AppSubscriptionTier } from "./course360WebhookAppEntitlement";
 import { generateUniqueOrgSlug } from "../../shared/slugUtils";
-import { sendEmail } from "../sendgrid";
-import { accountSetupHtml, trialActivatedHtml } from "../emailTemplates";
-import { getCourse360PlatformAppUrl } from "../../shared/brands";
+import { course360LaunchOnboardingPending, deliverCourse360LaunchOnboarding } from "./course360LaunchOnboarding";
 
 type Reservation = typeof checkouts.$inferSelect;
 function packageSpec(record: Reservation) {
@@ -188,9 +186,7 @@ async function newSchool(
     .where(eq(users.email, email))
     .limit(1);
   const existing = !!user;
-  let setupToken: string | null = null;
   if (!user) {
-    setupToken = randomBytes(32).toString("hex");
     await db
       .insert(users)
       .values({
@@ -200,8 +196,6 @@ async function newSchool(
         role: "user",
         loginMethod: "email",
         emailVerified: false,
-        resetToken: setupToken,
-        resetTokenExpiry: new Date(Date.now() + 7 * 86400000),
       });
     [user] = await db
       .select()
@@ -265,14 +259,12 @@ async function newSchool(
       orgId: school.id,
       userId: user.id,
       status: "completed",
-      errorMessage: existing
-        ? "cross_tool_email_pending:existing"
-        : "cross_tool_email_pending:new",
+      errorMessage: course360LaunchOnboardingPending(existing),
     });
   return {
     orgId: school.id,
     userId: user.id,
-    notify: { email, name: user.name || spec.metadata.signup_name, setupToken },
+    notify: { email, name: user.name || spec.metadata.signup_name, setupToken: null },
   };
 }
 function appState(sub: Stripe.Subscription) {
@@ -359,7 +351,8 @@ async function project(
 /** ONLY called from signature-verified durable Inbox work; requires its InnoDB transaction/lock context. */
 export async function dispatchCourse360CrossToolVerifiedEvent(
   event: Stripe.Event,
-  stripe: Stripe
+  stripe: Stripe,
+  currentReads?: Map<string, Stripe.Subscription>
 ): Promise<boolean> {
   const db = currentCourse360PaymentTransaction();
   // Non-package unrelated events retain all legacy behavior and do not require extra configuration.
@@ -450,6 +443,8 @@ export async function dispatchCourse360CrossToolVerifiedEvent(
         );
       if (event.type.startsWith("invoice.")) {
         const current = await stripe.subscriptions.retrieve(subscriptionId!);
+        if (current.id !== subscriptionId || current.livemode !== event.livemode) throw new Error("Current invoice subscription identity/mode mismatch");
+        currentReads?.set(subscriptionId!, current);
         if (current.metadata?.type === COURSE360_CROSS_TOOL_FAMILY)
           throw new Error(
             "Package Checkout must complete before invoice reconciliation"
@@ -629,68 +624,8 @@ export async function dispatchCourse360CrossToolVerifiedEvent(
 export async function deliverCourse360CrossToolOnboarding(
   event: Stripe.Event
 ): Promise<void> {
-  const object: any = event.data.object;
-  if (
-    !event.type.startsWith("checkout.session.") ||
-    object.metadata?.type !== COURSE360_CROSS_TOOL_FAMILY
-  )
-    return;
-  const db = await getCourse360PaymentDb();
-  const [marker] = await db
-    .select()
-    .from(platformTrialSignupFulfillments)
-    .where(
-      eq(platformTrialSignupFulfillments.stripeCheckoutSessionId, object.id)
-    )
-    .limit(1);
-  if (
-    !marker?.errorMessage?.startsWith("cross_tool_email_pending:") ||
-    marker.status !== "completed"
-  )
-    return;
-  const [record] = await db
-    .select()
-    .from(checkouts)
-    .where(eq(checkouts.sessionId, object.id))
-    .limit(1);
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, marker.userId!))
-    .limit(1);
-  if (!record || record.state !== "completed" || !user?.email)
-    throw new Error("Package onboarding committed identity unavailable");
-  const spec = packageSpec(record);
-  if (
-    user.email.trim().toLowerCase() !== spec.spec.metadata.signup_email ||
-    marker.stripeSubscriptionId !== record.subscriptionId
-  )
-    throw new Error("Package onboarding identity mismatch");
-  // Existing accounts only get login/claim instructions; their reset/password state is never exposed or changed.
-  const setupToken =
-    marker.errorMessage === "cross_tool_email_pending:new"
-      ? user.resetToken
-      : null;
-  const url = setupToken
-    ? `${getCourse360PlatformAppUrl()}/reset-password?token=${setupToken}`
-    : `${getCourse360PlatformAppUrl()}/login`;
-  const sent = await sendEmail({
-    to: user.email,
-    subject: setupToken
-      ? "Set up your Course360™ account"
-      : "Your Course360™ school is ready",
-    html: setupToken
-      ? accountSetupHtml(user.name ?? "", url, record.selection)
-      : trialActivatedHtml(user.name ?? "", url, record.selection),
-  });
-  if (!sent)
-    throw new Error(
-      "Package onboarding delivery must retry; paid grant is safely committed"
-    );
-  await db
-    .update(platformTrialSignupFulfillments)
-    .set({ errorMessage: null })
-    .where(eq(platformTrialSignupFulfillments.id, marker.id));
+  if ((event.data.object as Stripe.Checkout.Session).metadata?.type !== COURSE360_CROSS_TOOL_FAMILY) return;
+  await deliverCourse360LaunchOnboarding(event);
 }
 
 /** Used only after exact-school authenticated app recovery has resolved the durable source. */

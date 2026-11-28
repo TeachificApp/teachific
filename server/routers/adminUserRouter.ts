@@ -23,6 +23,7 @@
  */
 
 import { z } from "zod";
+import { revokeCourse360UserSessionsInTransaction, issueCourse360AuthToken, lockCourse360AuthUser } from "../lib/course360LaunchAuth";
 import { TRPCError } from "@trpc/server";
 import { eq, and, desc, asc, or, like, sql, gte, lte } from "drizzle-orm";
 import { randomBytes } from "crypto";
@@ -63,6 +64,8 @@ import { getOrgBaseUrl } from "../lib/orgUrl";
 import { stripePeriodEnd } from "../../shared/customerSubscriptionBilling";
 import { requireCustomerAdminScope, loadCustomerBillingSnapshots, scheduleCustomerCancellation, findCustomerSubscriptionOwner, getCustomerStripe, assertCustomerBillingOwner } from "../lib/customerSubscriptionBilling";
 import { getCustomerAccountSubscriptions } from "../lib/customerAccountSubscriptions";
+import { course360LaunchTenantIdentityGuard, course360LaunchTenantOwnerGuard } from "../lib/course360LaunchTenantSecurity";
+import { course360LaunchCorrectiveLockUsers, course360LaunchCorrectivePlatformTarget, course360LaunchCorrectiveIdentityGuard, course360LaunchCorrectiveSchoolAuthority } from "../lib/course360LaunchCorrectiveSecurity";
 const BCRYPT_ROUNDS = 12;
 /** Verify the caller is a platform admin or org admin */
 async function assertAdmin(ctx: { user: { id: number; role: string } }) {
@@ -86,6 +89,13 @@ async function requireActiveOrgUserMembership(ctx: { user: { id: number; role: s
 }
 
 /** Verify the caller is a platform admin (site_owner or site_admin) */
+async function course360LaunchTenantAdminTarget(ctx: { user: { id: number; role: string } }, userId: number, nextRole?: string) {
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+  const [target] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
+  course360LaunchTenantOwnerGuard(ctx.user, target.role, nextRole);
+}
 function assertPlatformAdmin(role: string) {
   if (role !== "site_owner" && role !== "site_admin") {
     throw new TRPCError({ code: "FORBIDDEN", message: "Platform admin access required" });
@@ -398,11 +408,16 @@ export const adminUserRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
       assertPlatformAdmin(ctx.user.role);
+      await course360LaunchTenantAdminTarget(ctx, input.userId, input.role);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       // Handle special additive roles
       if (input.role === "premium_user") {
-        await db.update(users).set({ isPremium: true }).where(eq(users.id, input.userId));
+        await db.transaction(async tx => {
+          const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+          course360LaunchCorrectivePlatformTarget(locked.get(ctx.user.id)!, locked.get(input.userId)!);
+          await tx.update(users).set({ isPremium: true }).where(eq(users.id, input.userId));
+        });
         return { success: true };
       }
       // Validate role is a valid enum value
@@ -410,7 +425,13 @@ export const adminUserRouter = router({
       if (!validRoles.includes(input.role)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid role" });
       }
-      await db.update(users).set({ role: input.role as any }).where(eq(users.id, input.userId));
+      await db.transaction(async tx => {
+        const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+        const current = locked.get(input.userId)!;
+        course360LaunchCorrectivePlatformTarget(locked.get(ctx.user.id)!, current, input.role);
+        if (current.role !== input.role) await revokeCourse360UserSessionsInTransaction(tx, input.userId);
+        await tx.update(users).set({ role: input.role as any }).where(eq(users.id, input.userId));
+      });
       return { success: true };
     }),
 
@@ -419,14 +440,25 @@ export const adminUserRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
       assertPlatformAdmin(ctx.user.role);
+      await course360LaunchTenantAdminTarget(ctx, input.userId, "member");
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       if (input.role === "premium_user") {
-        await db.update(users).set({ isPremium: false }).where(eq(users.id, input.userId));
+        await db.transaction(async tx => {
+          const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+          course360LaunchCorrectivePlatformTarget(locked.get(ctx.user.id)!, locked.get(input.userId)!);
+          await tx.update(users).set({ isPremium: false }).where(eq(users.id, input.userId));
+        });
         return { success: true };
       }
-      // Revert to base member role
-      await db.update(users).set({ role: "member" }).where(eq(users.id, input.userId));
+      // Revert to base member role; unchanged roles preserve every session/link.
+      await db.transaction(async tx => {
+        const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+        const current = locked.get(input.userId)!;
+        course360LaunchCorrectivePlatformTarget(locked.get(ctx.user.id)!, current, "member");
+        if (current.role !== "member") await revokeCourse360UserSessionsInTransaction(tx, input.userId);
+        await tx.update(users).set({ role: "member" }).where(eq(users.id, input.userId));
+      });
       return { success: true };
     }),
 
@@ -437,13 +469,20 @@ export const adminUserRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
       assertPlatformAdmin(ctx.user.role);
+      await course360LaunchTenantAdminTarget(ctx, input.userId, input.role);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const validRoles = ["site_owner", "site_admin", "org_super_admin", "org_admin", "instructor", "affiliate", "member", "user"];
       if (!validRoles.includes(input.role)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid role" });
       }
-      await db.update(users).set({ role: input.role as any }).where(eq(users.id, input.userId));
+      await db.transaction(async tx => {
+        const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.userId]);
+        const current = locked.get(input.userId)!;
+        course360LaunchCorrectivePlatformTarget(locked.get(ctx.user.id)!, current, input.role);
+        if (current.role !== input.role) await revokeCourse360UserSessionsInTransaction(tx, input.userId);
+        await tx.update(users).set({ role: input.role as any }).where(eq(users.id, input.userId));
+      });
       return { success: true };
     }),
 
@@ -465,12 +504,27 @@ export const adminUserRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
       const { userId, ...fields } = input;
-      const { db } = await requireActiveOrgUserMembership(ctx, userId);
+      const { db, orgId } = await requireActiveOrgUserMembership(ctx, userId);
+      await course360LaunchTenantIdentityGuard(ctx.user, userId, orgId, "profile");
+      if (fields.email !== undefined) {
+        const [current] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+        if (fields.email.trim().toLowerCase() !== current?.email?.trim().toLowerCase()) {
+          await course360LaunchTenantIdentityGuard(ctx.user, userId, orgId, "email");
+          fields.email = fields.email.trim().toLowerCase();
+        } else delete fields.email;
+      }
       const updateData: Record<string, any> = {};
       if (fields.displayName !== undefined) updateData.displayName = fields.displayName;
       if (fields.firstName !== undefined) updateData.firstName = fields.firstName;
       if (fields.lastName !== undefined) updateData.lastName = fields.lastName;
-      if (fields.email !== undefined) updateData.email = fields.email;
+      if (fields.email !== undefined) {
+        updateData.email = fields.email;
+        updateData.emailVerified = false;
+        updateData.emailVerificationToken = null;
+        updateData.emailVerificationExpiry = null;
+        updateData.resetToken = null;
+        updateData.resetTokenExpiry = null;
+      }
       if (fields.bio !== undefined) updateData.bio = fields.bio;
       if (fields.specialty !== undefined) updateData.specialty = fields.specialty;
       if (fields.credentials !== undefined) updateData.credentials = fields.credentials;
@@ -478,7 +532,21 @@ export const adminUserRouter = router({
       if (fields.website !== undefined) updateData.website = fields.website;
       if (fields.timezone !== undefined) updateData.timezone = fields.timezone;
       if (fields.avatarUrl !== undefined) updateData.avatarUrl = fields.avatarUrl;
-      await db.update(users).set(updateData).where(eq(users.id, userId));
+      await db.transaction(async tx => {
+        const { target } = await course360LaunchCorrectiveIdentityGuard(tx, ctx.user.id, userId, orgId, "profile");
+        if (updateData.email !== undefined && updateData.email === target.email?.trim().toLowerCase()) {
+          delete updateData.email;
+          delete updateData.emailVerified;
+          delete updateData.emailVerificationToken;
+          delete updateData.emailVerificationExpiry;
+          delete updateData.resetToken;
+          delete updateData.resetTokenExpiry;
+        } else if (updateData.email !== undefined) {
+          await course360LaunchCorrectiveIdentityGuard(tx, ctx.user.id, userId, orgId, "email");
+        }
+        if (updateData.email !== undefined) await revokeCourse360UserSessionsInTransaction(tx, userId);
+        await tx.update(users).set(updateData).where(eq(users.id, userId));
+      });
       return { success: true };
     }),
 
@@ -490,9 +558,7 @@ export const adminUserRouter = router({
       const [user] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
       if (!user) throw new TRPCError({ code: "NOT_FOUND" });
       if (!user.email) throw new TRPCError({ code: "BAD_REQUEST", message: "User has no email address" });
-      const resetToken = randomBytes(32).toString("hex");
-      const resetExpiry = new Date(Date.now() + 3600_000); // 1 hour
-      await db.update(users).set({ resetToken, resetTokenExpiry: resetExpiry }).where(eq(users.id, user.id));
+      const resetToken = await issueCourse360AuthToken({ userId: user.id, purpose: "reset_password", ttlMs: 3600_000 });
       const [organization] = await db
         .select({
           slug: organizations.slug,
@@ -512,11 +578,12 @@ export const adminUserRouter = router({
         firstName: user.firstName || user.name || "there",
         resetUrl,
       });
-      await sendEmailViaOrg({
+      const sent = await sendEmailViaOrg({
         to: { name: user.firstName || user.name || "User", email: user.email },
         subject,
         htmlBody,
       }, orgId);
+      if (!sent) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The recovery message could not be delivered. Check this school's email configuration and retry; do not replace a shared identity's password." });
       return { success: true, email: user.email };
     }),
 
@@ -524,11 +591,16 @@ export const adminUserRouter = router({
     .input(z.object({ userId: z.number(), newPassword: z.string().min(8) }))
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
-      const { db } = await requireActiveOrgUserMembership(ctx, input.userId);
+      const { db, orgId } = await requireActiveOrgUserMembership(ctx, input.userId);
+      await course360LaunchTenantIdentityGuard(ctx.user, input.userId, orgId, "password");
       const [user] = await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.id, input.userId)).limit(1);
       if (!user) throw new TRPCError({ code: "NOT_FOUND" });
       const passwordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
-      await db.update(users).set({ passwordHash, emailVerified: true, resetToken: null, resetTokenExpiry: null }).where(eq(users.id, input.userId));
+      await db.transaction(async tx => {
+        await course360LaunchCorrectiveIdentityGuard(tx, ctx.user.id, input.userId, orgId, "password");
+        await revokeCourse360UserSessionsInTransaction(tx, input.userId);
+        await tx.update(users).set({ passwordHash, resetToken: null, resetTokenExpiry: null }).where(eq(users.id, input.userId));
+      });
       return { success: true, email: user.email };
     }),
 
@@ -1137,12 +1209,16 @@ export const adminUserRouter = router({
     .input(z.object({ userId: z.number(), email: z.string().email(), label: z.string().optional() }))
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
-      const { db } = await requireActiveOrgUserMembership(ctx, input.userId);
-      await db.insert(userEmailAliases).values({
-        userId: input.userId,
-        email: input.email,
-        label: input.label,
-        source: "admin_added",
+      const { db, orgId } = await requireActiveOrgUserMembership(ctx, input.userId);
+      await course360LaunchTenantIdentityGuard(ctx.user, input.userId, orgId, "email");
+      await db.transaction(async tx => {
+        await course360LaunchCorrectiveIdentityGuard(tx, ctx.user.id, input.userId, orgId, "email");
+        await tx.insert(userEmailAliases).values({
+          userId: input.userId,
+          email: input.email,
+          label: input.label,
+          source: "admin_added",
+        });
       });
       return { success: true };
     }),
@@ -1155,8 +1231,12 @@ export const adminUserRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const [alias] = await db.select({ userId: userEmailAliases.userId }).from(userEmailAliases).where(eq(userEmailAliases.id, input.aliasId)).limit(1);
       if (!alias) throw new TRPCError({ code: "NOT_FOUND", message: "Email alias not found." });
-      await requireActiveOrgUserMembership(ctx, alias.userId);
-      await db.delete(userEmailAliases).where(eq(userEmailAliases.id, input.aliasId));
+      const { orgId } = await requireActiveOrgUserMembership(ctx, alias.userId);
+      await course360LaunchTenantIdentityGuard(ctx.user, alias.userId, orgId, "email");
+      await db.transaction(async tx => {
+        await course360LaunchCorrectiveIdentityGuard(tx, ctx.user.id, alias.userId, orgId, "email");
+        await tx.delete(userEmailAliases).where(and(eq(userEmailAliases.id, input.aliasId), eq(userEmailAliases.userId, alias.userId)));
+      });
       return { success: true };
     }),
 
@@ -1198,6 +1278,8 @@ export const adminUserRouter = router({
       if (input.primaryUserId === input.secondaryUserId) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Cannot merge a user with themselves" });
       }
+      await course360LaunchTenantAdminTarget(ctx, input.primaryUserId);
+      await course360LaunchTenantAdminTarget(ctx, input.secondaryUserId);
       const { orgId } = await requireActiveOrgUserMembership(ctx, input.primaryUserId);
       await requireActiveOrgUserMembership(ctx, input.secondaryUserId);
       const mergeMemberships = await db.select({ orgId: orgMembers.orgId }).from(orgMembers)
@@ -1213,42 +1295,57 @@ export const adminUserRouter = router({
       if ([...foreignEnrollments, ...foreignCertificates].some(row => row.orgId !== orgId)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Cross-school account data cannot be merged." });
       }
-      // Transfer enrollments from secondary to primary
-      await db.update(lmsEnrollments).set({ userId: input.primaryUserId }).where(and(eq(lmsEnrollments.userId, input.secondaryUserId), eq(lmsEnrollments.orgId, orgId)));
-      // Transfer certificates
-      await db.update(lmsCertificates).set({ userId: input.primaryUserId }).where(and(eq(lmsCertificates.userId, input.secondaryUserId), eq(lmsCertificates.orgId, orgId)));
-      // Transfer org memberships (skip duplicates)
-      const primaryOrgs = await db.select({ orgId: orgMembers.orgId }).from(orgMembers).where(eq(orgMembers.userId, input.primaryUserId));
-      const primaryOrgIds = new Set(primaryOrgs.map(o => o.orgId));
-      const secondaryOrgs = await db.select().from(orgMembers).where(eq(orgMembers.userId, input.secondaryUserId));
-      for (const om of secondaryOrgs) {
-        if (!primaryOrgIds.has(om.orgId)) {
-          await db.update(orgMembers).set({ userId: input.primaryUserId }).where(eq(orgMembers.id, om.id));
-        } else {
-          await db.delete(orgMembers).where(eq(orgMembers.id, om.id));
+      await db.transaction(async tx => {
+        const locked = await course360LaunchCorrectiveLockUsers(tx, [ctx.user.id, input.primaryUserId, input.secondaryUserId]);
+        const actor = locked.get(ctx.user.id)!;
+        course360LaunchCorrectivePlatformTarget(actor, locked.get(input.primaryUserId)!);
+        course360LaunchCorrectivePlatformTarget(actor, locked.get(input.secondaryUserId)!);
+        // Lock both identities before school/membership checks. A concurrent
+        // second-school attach or target elevation must not race this transfer.
+        await course360LaunchCorrectiveSchoolAuthority(tx, actor, orgId, input.primaryUserId);
+        const currentMemberships = await tx.select({ orgId: orgMembers.orgId, userId: orgMembers.userId }).from(orgMembers).where(or(eq(orgMembers.userId, input.primaryUserId), eq(orgMembers.userId, input.secondaryUserId))).for("update");
+        if (currentMemberships.some(row => row.orgId !== orgId) || ![input.primaryUserId, input.secondaryUserId].every(id => currentMemberships.some(row => row.userId === id && row.orgId === orgId))) throw new TRPCError({ code: "FORBIDDEN", message: "Accounts shared with another school cannot be merged here." });
+        const currentEnrollments = await tx.select({ orgId: lmsEnrollments.orgId }).from(lmsEnrollments).where(or(eq(lmsEnrollments.userId, input.primaryUserId), eq(lmsEnrollments.userId, input.secondaryUserId))).for("update");
+        const currentCertificates = await tx.select({ orgId: lmsCertificates.orgId }).from(lmsCertificates).where(or(eq(lmsCertificates.userId, input.primaryUserId), eq(lmsCertificates.userId, input.secondaryUserId))).for("update");
+        if ([...currentEnrollments, ...currentCertificates].some(row => row.orgId !== orgId)) throw new TRPCError({ code: "FORBIDDEN", message: "Cross-school account data cannot be merged." });
+        await revokeCourse360UserSessionsInTransaction(tx, input.secondaryUserId);
+        // Transfer enrollments from secondary to primary
+        await tx.update(lmsEnrollments).set({ userId: input.primaryUserId }).where(and(eq(lmsEnrollments.userId, input.secondaryUserId), eq(lmsEnrollments.orgId, orgId)));
+        // Transfer certificates
+        await tx.update(lmsCertificates).set({ userId: input.primaryUserId }).where(and(eq(lmsCertificates.userId, input.secondaryUserId), eq(lmsCertificates.orgId, orgId)));
+        // Transfer org memberships (skip duplicates)
+        const primaryOrgs = await tx.select({ orgId: orgMembers.orgId }).from(orgMembers).where(eq(orgMembers.userId, input.primaryUserId));
+        const primaryOrgIds = new Set(primaryOrgs.map(o => o.orgId));
+        const secondaryOrgs = await tx.select().from(orgMembers).where(eq(orgMembers.userId, input.secondaryUserId));
+        for (const om of secondaryOrgs) {
+          if (!primaryOrgIds.has(om.orgId)) {
+            await tx.update(orgMembers).set({ userId: input.primaryUserId }).where(eq(orgMembers.id, om.id));
+          } else {
+            await tx.delete(orgMembers).where(eq(orgMembers.id, om.id));
+          }
         }
-      }
-      // Add secondary email as alias
-      const [secondary] = await db.select({ email: users.email }).from(users).where(eq(users.id, input.secondaryUserId)).limit(1);
-      if (secondary?.email) {
-        const [existingAlias] = await db.select({ id: userEmailAliases.id }).from(userEmailAliases)
-          .where(and(eq(userEmailAliases.userId, input.primaryUserId), eq(userEmailAliases.email, secondary.email)))
-          .limit(1);
-        if (!existingAlias) {
-          await db.insert(userEmailAliases).values({
-            userId: input.primaryUserId,
-            email: secondary.email,
-            source: "account_merge",
-          });
+        // Add secondary email as alias
+        const [secondary] = await tx.select({ email: users.email }).from(users).where(eq(users.id, input.secondaryUserId)).limit(1);
+        if (secondary?.email) {
+          const [existingAlias] = await tx.select({ id: userEmailAliases.id }).from(userEmailAliases)
+            .where(and(eq(userEmailAliases.userId, input.primaryUserId), eq(userEmailAliases.email, secondary.email)))
+            .limit(1);
+          if (!existingAlias) {
+            await tx.insert(userEmailAliases).values({
+              userId: input.primaryUserId,
+              email: secondary.email,
+              source: "account_merge",
+            });
+          }
         }
-      }
-      // Soft-delete secondary user by clearing sensitive fields
-      await db.update(users).set({
-        email: `merged-${input.secondaryUserId}@deleted.invalid`,
-        name: `[Merged into ${input.primaryUserId}]`,
-        passwordHash: null,
-        resetToken: null,
-      } as any).where(eq(users.id, input.secondaryUserId));
+        // Soft-delete secondary user by clearing sensitive fields
+        await tx.update(users).set({
+          email: `merged-${input.secondaryUserId}@deleted.invalid`,
+          name: `[Merged into ${input.primaryUserId}]`,
+          passwordHash: null,
+          resetToken: null,
+        } as any).where(eq(users.id, input.secondaryUserId));
+      });
       return { success: true };
     }),
 

@@ -60,3 +60,36 @@ export function getSessionCookieOptions(
     ...(domain ? { domain } : {}),
   };
 }
+
+/** Main auth.logout must await this helper; cookie clearing alone is not revocation. */
+export async function clearCourse360SessionCookies(req: Request, res: import("express").Response): Promise<void> {
+  const names = ["teachific_session", "teachific_session_lax", "teachific_session_host", "app_session_id", "app_original_session_id"];
+  try {
+    const { course360SessionCookieValues, verifySessionToken } = await import("./context");
+    const { revokeCourse360SessionToken } = await import("../lib/course360LaunchAuth");
+    for (const token of course360SessionCookieValues(req.headers.cookie)) {
+      const legacy = token.startsWith("c360s1.") ? undefined : verifySessionToken(token) ?? undefined;
+      if (token.startsWith("c360s1.") || legacy) await revokeCourse360SessionToken(token, legacy);
+    }
+    // SDK-issued local/legacy sessions and the stored impersonation original are
+    // revoked as well. This does not invoke OAuth or operational provider APIs.
+    const { sdk } = await import("./sdk");
+    const { getUserByOpenId } = await import("../db");
+    for (const part of (req.headers.cookie ?? "").split(";")) {
+      const index = part.indexOf("=");
+      if (!["app_session_id", "app_original_session_id"].includes(part.slice(0, index).trim())) continue;
+      let token: string;
+      try { token = decodeURIComponent(part.slice(index + 1).trim()); } catch { continue; }
+      const session = await sdk.verifySession(token);
+      if (!session || session.openId.startsWith("cron_")) continue;
+      const user = await getUserByOpenId(session.openId);
+      if (user) await revokeCourse360SessionToken(token, { userId: user.id, ts: session.issuedAt, expiresAt: session.expiresAt });
+    }
+  } finally {
+    const { domain, ...hostOptions } = getSessionCookieOptions(req);
+    for (const name of names) {
+      res.clearCookie(name, { ...hostOptions, maxAge: -1 });
+      if (domain) res.clearCookie(name, { ...hostOptions, domain, maxAge: -1 });
+    }
+  }
+}

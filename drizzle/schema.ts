@@ -6677,3 +6677,9 @@ export { course360RecurringBindings, course360EntitlementTargets, course360Entit
 export { course360BuilderTemplateOwnership } from "../server/lib/course360BuilderTemplateOwnership";
 // Additive durable platform checkout, app access and verified webhook inbox (0109).
 export * from "../server/lib/course360PaymentTables";
+// Additive revocable authentication infrastructure (0110; no existing-account backfill).
+export * from "../server/lib/course360LaunchAuthTables";
+
+// Additive launch tables; SQL is authored only and requires reviewed installation.
+export { course360LaunchPaidToolsQuizKeys } from "../server/lib/course360LaunchRepairTables";
+export { course360LaunchPaidToolsDeliveries } from "../server/lib/course360LaunchRepairTables";

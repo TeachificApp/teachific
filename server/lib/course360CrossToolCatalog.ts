@@ -6,7 +6,7 @@ import {
 } from "../../shared/course360CrossToolOffers";
 import { course360StripeCents } from "../../shared/course360Pricing";
 import { getStripe, getPlatformPaymentReadiness } from "../stripePlans";
-import { course360PaymentLedgerReady } from "./course360PaymentLedger";
+import { course360PaymentLedgerReady, getCourse360PaymentVerifiedIdentity } from "./course360PaymentLedger";
 import { getCourse360PaymentBootstrapStatus } from "./course360PaymentBootstrap";
 import { course360CrossToolPriceId } from "./course360CrossToolVerifiedCatalog";
 import { isCourse360CrossToolOnboardingConfigured } from "./course360CrossToolOnboardingReadiness";
@@ -81,7 +81,7 @@ export async function getCourse360CrossToolCatalog() {
       reason: "Package account setup email is not configured.",
     };
   const ids = crossToolPriceIds();
-  const fingerprint = JSON.stringify(ids);
+  const fingerprint = JSON.stringify({ ids, identity: getCourse360PaymentVerifiedIdentity() });
   if (
     Object.values(ids).some(id => !/^price_[A-Za-z0-9_]+$/.test(id)) ||
     new Set(Object.values(ids)).size !== 4

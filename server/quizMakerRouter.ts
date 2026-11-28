@@ -3,6 +3,7 @@ import { router, protectedProcedure, publicProcedure } from "./_core/trpc";
 import { getDb } from "./db";
 import { requireSelectedQuizLearnerSchool } from "./lib/quizLearnerSelectedSchoolRuntime";
 import { randomBytes } from "node:crypto";
+import { course360LaunchCorrectiveQuestionBankReview } from "./lib/course360LaunchCorrectiveQuestionBank";
 import { requireCourse360AppCapability, requireCourse360AppOrganization } from "./lib/course360AppCapabilities";
 import { nativeQuizSaveFields, readNativeQuizConfig, nativeQuizPlayerSettings, nativeQuizRevision, redactNativeQuizQuestions } from "./lib/quizNativeConfigRuntime";
 import { TRPCError } from "@trpc/server";
@@ -38,14 +39,14 @@ async function getMockExamAvailability(
   orgId: number,
 ) {
   const [subscription] = await db
-    .select({ plan: orgSubscriptions.plan, status: orgSubscriptions.status })
+    .select()
     .from(orgSubscriptions)
     .where(eq(orgSubscriptions.orgId, orgId))
     .limit(1);
   if (!subscription) return { plan: "free", canUseMockExams: false };
   return {
     plan: subscription.plan,
-    canUseMockExams: canUseMockExamSubscription(subscription.plan, subscription.status),
+    canUseMockExams: canUseMockExamSubscription(subscription.plan, subscription.status, subscription ?? null),
   };
 }
 
@@ -169,7 +170,7 @@ type SerializedQuizQuestion = {
   data?: Record<string, any>;
 };
 
-function mapQuestionBankType(question: SerializedQuizQuestion) {
+function mapQuestionBankType(question: SerializedQuizQuestion): NonNullable<typeof quizBankQuestions.$inferInsert["questionType"]> {
   const type = question.type;
   const data = question.data ?? {};
   if (type === "mcq") return data.multiSelect ? "ms" : "mc";
@@ -1482,6 +1483,8 @@ export const quizMakerRouter = router({
     .input(z.object({
       quizId: z.number(),
       targetBankId: z.number(),
+      previewMerge: z.boolean().optional(),
+      mergeApprovals: z.array(z.object({ questionId: z.string(), reviewHash: z.string().regex(/^[a-f0-9]{64}$/) })).optional(),
       folderId: z.number().nullable().optional(),
       questionIds: z.array(z.string()).optional(),
       tagIds: z.array(z.number()).default([]),
@@ -1535,13 +1538,28 @@ export const quizMakerRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "Image-labeling and image-comparison questions are delivered in Quiz Creator and cannot be exported to the Question Bank." });
       }
 
-      const existingCopies = await db.select({ id: quizBankQuestions.id }).from(quizBankQuestions).where(and(eq(quizBankQuestions.orgId, quiz.orgId), eq(quizBankQuestions.bankId, bank.id), eq(quizBankQuestions.sourceQuizId, quiz.id), inArray(quizBankQuestions.sourceQuestionId, selectedQuestions.map(q => String(q.id)))));
-      if (existingCopies.length) throw new TRPCError({ code: "CONFLICT", message: "Existing Question Bank content is retained; preview and approve a merge before resynchronizing these questions." });
+      return db.transaction(async tx => {
+      // Serialize canonical source writers and pin review to the saved current quiz and bank.
+      const [lockedBank] = await tx.select().from(quizBanks).where(and(eq(quizBanks.id, bank.id), eq(quizBanks.orgId, quiz.orgId))).limit(1).for("update");
+      const [lockedQuiz] = await tx.select().from(quizzes).where(and(eq(quizzes.id, quiz.id), eq(quizzes.orgId, quiz.orgId))).limit(1).for("update");
+      if (!lockedBank || !lockedQuiz || lockedQuiz.instructions !== quiz.instructions) throw new TRPCError({ code: "CONFLICT", message: "Saved quiz or bank changed; reopen the merge preview." });
+      const reviews = [];
+      for (const question of selectedQuestions) {
+        const [existing] = await tx.select().from(quizBankQuestions).where(and(eq(quizBankQuestions.orgId, quiz.orgId), eq(quizBankQuestions.bankId, bank.id), eq(quizBankQuestions.sourceQuizId, quiz.id), eq(quizBankQuestions.sourceQuestionId, String(question.id)))).limit(1).for("update");
+        if (!existing) continue;
+        const choices = await tx.select().from(quizAnswerChoices).where(eq(quizAnswerChoices.questionId, existing.id)).orderBy(asc(quizAnswerChoices.id)).for("update");
+        const tags = await tx.select().from(quizQuestionTags).where(eq(quizQuestionTags.questionId, existing.id)).orderBy(asc(quizQuestionTags.tagId)).for("update");
+        const reviewHash = course360LaunchCorrectiveQuestionBankReview({ quizId: quiz.id, bankId: bank.id, question, existing, choices, tags, folderId: input.folderId ?? null, tagIds: input.tagIds });
+        reviews.push({ questionId: String(question.id), reviewHash, existing, choices, tags, proposed: question });
+        if (!input.previewMerge && !input.mergeApprovals?.some(approval => approval.questionId === String(question.id) && approval.reviewHash === reviewHash)) throw new TRPCError({ code: "CONFLICT", message: "Existing Question Bank content is retained; previewMerge and explicitly approve its exact reviewHash before resynchronizing." });
+      }
+      if (input.previewMerge) return { exportedCount: 0, updatedCount: 0, bankId: bank.id, mergeReview: reviews };
+
       let exportedCount = 0;
       let updatedCount = 0;
       for (const question of selectedQuestions) {
         const data = question.data ?? {};
-        const values = {
+        const values: typeof quizBankQuestions.$inferInsert = {
           orgId: quiz.orgId,
           bankId: bank.id,
           folderId: input.folderId ?? null,
@@ -1566,37 +1584,37 @@ export const quizMakerRouter = router({
           importSource: "quiz_creator",
         };
 
-        const [existingQuestion] = question.id
-          ? await db.select({ id: quizBankQuestions.id })
-            .from(quizBankQuestions)
-            .where(and(
-              eq(quizBankQuestions.orgId, quiz.orgId),
-              eq(quizBankQuestions.bankId, bank.id),
-              eq(quizBankQuestions.sourceQuizId, quiz.id),
-              eq(quizBankQuestions.sourceQuestionId, question.id),
-            ))
-            .limit(1)
-          : [];
-        if (existingQuestion) throw new TRPCError({ code: "CONFLICT", message: "This Question Bank already contains a copy of this native question. Existing bank edits, choices and tags are retained. A reviewed merge is required before resynchronizing." });
-        const questionId = existingQuestion?.id ?? (await db.insert(quizBankQuestions).values(values)).insertId;
-
-        exportedCount++;
+        const existingQuestion = reviews.find(review => review.questionId === String(question.id))?.existing;
+        let questionId: number;
+        if (existingQuestion) {
+          questionId = existingQuestion.id;
+          await tx.update(quizBankQuestions).set(values).where(and(eq(quizBankQuestions.id, questionId), eq(quizBankQuestions.orgId, quiz.orgId), eq(quizBankQuestions.bankId, bank.id)));
+          await tx.delete(quizAnswerChoices).where(eq(quizAnswerChoices.questionId, questionId));
+          await tx.delete(quizQuestionTags).where(eq(quizQuestionTags.questionId, questionId));
+          updatedCount++;
+        } else {
+          const [header] = await tx.insert(quizBankQuestions).values(values);
+          questionId = Number(header.insertId);
+          if (!Number.isSafeInteger(questionId) || questionId < 1) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Question Bank insert did not return its canonical identity." });
+          exportedCount++;
+        }
         const choices = quizMakerChoicesForBank(question);
         if (choices.length > 0) {
-          await db.insert(quizAnswerChoices).values(choices.map((choice) => ({ ...choice, questionId })));
+          await tx.insert(quizAnswerChoices).values(choices.map((choice) => ({ ...choice, questionId })));
         }
         if (input.tagIds.length > 0) {
-          await db.insert(quizQuestionTags).values(input.tagIds.map((tagId) => ({ questionId, tagId })));
+          await tx.insert(quizQuestionTags).values(input.tagIds.map((tagId) => ({ questionId, tagId })));
         }
       }
 
       if (exportedCount > 0) {
-        await db.update(quizBanks)
+        await tx.update(quizBanks)
           .set({ questionCount: sql`${quizBanks.questionCount} + ${exportedCount}` })
           .where(eq(quizBanks.id, bank.id));
       }
 
       return { exportedCount, updatedCount, bankId: bank.id };
+      });
     }),
 
   /** Get question-level analytics for an authorized organization quiz */

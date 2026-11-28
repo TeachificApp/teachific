@@ -1,15 +1,22 @@
 /**
  * LMS Router Integration Tests
- * Tests the actual procedures available in lmsRouter using the real DB.
+ * Tests the actual procedures available in lmsRouter using a strict synthetic MySQL-shaped DB (never the project DB).
  * Procedure names match the current router structure.
  */
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { lmsRouter } from "./lmsRouter";
 import { getDb } from "./db";
 
-// Mock context — user id 1 is the platform owner
+import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
+import { course360LaunchCorrectiveSeedAuthor } from "./course360LaunchCorrectiveRegressionFixtures";
+import { organizations, orgMembers, userActiveOrg, coursePricing } from "../drizzle/schema";
+let syntheticDb: ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
+vi.mock("./db", async () => { const { course360LaunchCorrectiveDbExports } = await import("./course360LaunchCorrectiveRegressionFixtures"); return course360LaunchCorrectiveDbExports(() => syntheticDb); });
+vi.mock("drizzle-orm/mysql2", async importOriginal => ({ ...await importOriginal<typeof import("drizzle-orm/mysql2")>(), drizzle: () => syntheticDb }));
+vi.mock("./zapierRouter", () => ({ dispatchZapierEvent: (orgId: number, type: string, payload: any) => { if (orgId !== 1 || type !== "new_enrollment" || payload.user_id !== 1) throw new Error("Unexpected synthetic external event"); syntheticDb.journal.push({ syntheticExternalEvent: type, orgId, payload }); return Promise.resolve(); } }));
+// Persisted school administrator fixture; browser global role grants no authority.
 const mockCtx = {
-  user: { id: 1, email: "test@example.com", role: "admin" },
+  user: { id: 1, email: "test@example.com", role: "user" },
   req: { headers: { origin: "http://localhost:3000" } },
 };
 
@@ -19,6 +26,10 @@ describe("LMS Router", () => {
   let courseId: number;
 
   beforeAll(async () => {
+    syntheticDb = course360LaunchCorrectiveRegressionDb();
+    course360LaunchCorrectiveSeedAuthor(syntheticDb, 1, 1);
+    syntheticDb.rows(organizations).push({ id: 999, slug: "other", isActive: true });
+    syntheticDb.rows(orgMembers).push({ id: 2, userId: 1, orgId: 999, role: "org_admin" });
     db = await getDb();
   });
 
@@ -40,6 +51,7 @@ describe("LMS Router", () => {
       expect(result.status).toBe("draft");
 
       courseId = result.id;
+      syntheticDb.seed(coursePricing, [{ id: 1, courseId, isActive: true, pricingType: "free", price: "0" }]);
     });
 
     it("should list courses for an organization", async () => {
@@ -239,6 +251,8 @@ describe("LMS Router", () => {
     it("should only return courses for the specified org", async () => {
       const caller = lmsRouter.createCaller(mockCtx);
 
+      // Explicitly switch a persisted authorized identity before creating in the other school.
+      syntheticDb.rows(userActiveOrg)[0].orgId = 999;
       // Create a course for a different org
       await caller.courses.create({
         orgId: 999,
@@ -246,6 +260,7 @@ describe("LMS Router", () => {
         description: "Course for another org",
       });
 
+      syntheticDb.rows(userActiveOrg)[0].orgId = testOrgId;
       // List courses for testOrgId
       const testOrgCourses = await caller.courses.list({ orgId: testOrgId });
 

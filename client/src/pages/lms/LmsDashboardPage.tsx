@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { getSubdomain } from "@/hooks/useSubdomain";
+import { course360LaunchOwnerCanManageSchool } from "@/lib/course360LaunchOwnerNavigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,37 +86,33 @@ export default function LmsDashboardPage() {
   );
 
   const orgId = orgCtx?.org?.id;
+  const canManageSchool = !!user && course360LaunchOwnerCanManageSchool(user.role, orgCtx?.role);
 
   // Redirect regular members (non-admins) to their courses page
   useEffect(() => {
     if (!orgLoading && orgCtx) {
-      const isAdmin =
-        user?.role === "site_owner" ||
-        user?.role === "site_admin" ||
-        user?.role === "org_super_admin" ||
-        orgCtx.role === "org_admin";
-      if (!isAdmin) setLocation("/lms/my-courses");
+      if (!canManageSchool) setLocation("/lms/my-courses");
     }
-  }, [orgCtx, orgLoading, user, setLocation]);
+  }, [orgCtx, orgLoading, canManageSchool, setLocation]);
 
   const { data: metrics, isLoading: metricsLoading } = trpc.lms.dashboard.metrics.useQuery(
     { orgId: orgId!, days },
-    { enabled: !!orgId }
+    { enabled: !!orgId && !orgLoading && canManageSchool }
   );
 
   const { data: chartData, isLoading: chartLoading } = trpc.lms.dashboard.chartData.useQuery(
     { orgId: orgId!, days, groupBy: "day" },
-    { enabled: !!orgId }
+    { enabled: !!orgId && !orgLoading && canManageSchool }
   );
 
   const { data: recentActivity, isLoading: activityLoading } = trpc.lms.dashboard.recentActivity.useQuery(
     { orgId: orgId!, limit: 8 },
-    { enabled: !!orgId }
+    { enabled: !!orgId && !orgLoading && canManageSchool }
   );
 
   const { data: recentCourses, isLoading: coursesLoading } = trpc.lms.dashboard.recentCourses.useQuery(
     { orgId: orgId!, limit: 6 },
-    { enabled: !!orgId }
+    { enabled: !!orgId && !orgLoading && canManageSchool }
   );
 
   const chartDataTyped = useMemo(
@@ -141,6 +138,9 @@ export default function LmsDashboardPage() {
       </div>
     );
   }
+
+  // Never flash cached administrator metrics while a learner redirect resolves.
+  if (!canManageSchool) return null;
 
   const org = orgCtx?.org;
 

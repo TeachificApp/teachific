@@ -1,3 +1,4 @@
+import { course360LaunchCorrectiveCalledHelper } from "./course360LaunchCorrectiveRegressionSource";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { resolve } from "node:path";
@@ -28,10 +29,7 @@ describe("Course360 lesson progress concurrency", () => {
   });
 
   it("keeps the first completion timestamp and atomically increments quiz attempts", () => {
-    const completionSlice = routerSource.slice(
-      routerSource.indexOf("markLessonComplete: protectedProcedure"),
-      routerSource.indexOf("/** Submit quiz answers */"),
-    );
+    const completionSlice = course360LaunchCorrectiveCalledHelper(routerSource, "markLessonComplete", "course360LaunchLmsCompleteLesson");
     const quizSlice = routerSource.slice(
       routerSource.indexOf("submitQuiz: protectedProcedure"),
       routerSource.indexOf("/** Enroll in a free course */"),

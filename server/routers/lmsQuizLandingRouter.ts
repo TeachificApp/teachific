@@ -17,6 +17,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { course360LaunchLmsQuestionType } from "../lib/course360LaunchLms";
 import { z } from "zod";
 import { and, desc, eq, isNull, sql, asc, isNotNull, max, inArray, or } from "drizzle-orm";
 import { randomBytes } from "crypto";
@@ -87,20 +88,21 @@ import { assertAdmin, assertCourseOwnership, generateSlug, uniqueSlug, recalcPro
 async function requireLessonQuizOwnership(ctx: any, lessonId: number): Promise<{ courseId: number }> {
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-  const [lesson] = await db.select({ courseId: lmsLessons.courseId })
+  const [lesson] = await db.select({ courseId: lmsLessons.courseId, sectionId: lmsLessons.sectionId })
     .from(lmsLessons)
     .where(eq(lmsLessons.id, lessonId))
     .limit(1);
   if (!lesson) throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found." });
-  if (lesson.courseId == null) throw new TRPCError({ code: "BAD_REQUEST", message: "Lesson is not associated with a course." });
-  await assertCourseOwnership(ctx, lesson.courseId);
-  return { courseId: lesson.courseId };
+  const courseId = lesson.courseId ?? (lesson.sectionId ? (await db.select({ courseId: lmsSections.courseId }).from(lmsSections).where(eq(lmsSections.id, lesson.sectionId)).limit(1))[0]?.courseId : null);
+  if (!courseId) throw new TRPCError({ code: "BAD_REQUEST", message: "Lesson is not associated with a course." });
+  await assertCourseOwnership(ctx, courseId);
+  return { courseId };
 }
 
 async function requireLegacyQuizOwnership(ctx: any, quizId: number) {
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-  const [quiz] = await db.select({ id: lmsQuizzes.id, courseId: lmsQuizzes.courseId, lessonId: lmsQuizzes.lessonId })
+  const [quiz] = await db.select({ id: lmsQuizzes.id, orgId: lmsQuizzes.orgId, courseId: lmsQuizzes.courseId, lessonId: lmsQuizzes.lessonId })
     .from(lmsQuizzes)
     .where(eq(lmsQuizzes.id, quizId))
     .limit(1);
@@ -207,6 +209,7 @@ export const lmsQuizLandingRouter = router({
       allowRetakes: z.boolean().optional(),
       showCorrectAnswers: z.boolean().optional(),
       requirePassingToProgress: z.boolean().optional(),
+      attemptsAllowed: z.number().int().min(0).max(100).optional(),
       randomizeQuestions: z.boolean().optional(),
       randomizeAnswers: z.boolean().optional(),
       showGroupNames: z.boolean().optional(),
@@ -242,12 +245,14 @@ export const lmsQuizLandingRouter = router({
     }))
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
-      await requireLegacyQuizOwnership(ctx, input.quizId);
+      const ownedQuiz = await requireLegacyQuizOwnership(ctx, input.quizId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const { options, correctAnswers, ...rest } = input;
       const [result] = await db.insert(lmsQuizQuestions).values({
         ...rest,
+        orgId: ownedQuiz.orgId,
+        type: course360LaunchLmsQuestionType(rest.type),
         correctAnswer: rest.correctAnswer ?? "",
         options: options ? JSON.stringify(options) : null,
         correctAnswers: correctAnswers ? JSON.stringify(correctAnswers) : null,
@@ -280,6 +285,7 @@ export const lmsQuizLandingRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const { id, options, correctAnswers, ...rest } = input;
       const updates: Record<string, unknown> = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+      if (rest.type !== undefined) updates.type = course360LaunchLmsQuestionType(rest.type);
       if (options !== undefined) updates.options = JSON.stringify(options);
       if (correctAnswers !== undefined) updates.correctAnswers = correctAnswers ? JSON.stringify(correctAnswers) : null;
       if (Object.keys(updates).length > 0) await db.update(lmsQuizQuestions).set(updates as any).where(eq(lmsQuizQuestions.id, id));
@@ -389,8 +395,9 @@ export const lmsQuizLandingRouter = router({
             courseContext = `\n\nCourse context for question generation:\nCourse: "${course.title}"\nDescription: ${course.description ?? "N/A"}\nModules: ${sections.map(s => s.title).join(", ") || "N/A"}\nLessons: ${lessons.map(l => l.title).join(", ") || "N/A"}\n\nUse this course content to make questions directly relevant to what students are learning.`;
           }
         }
-      } catch {
-        // Ignore context fetch errors — proceed without course context
+      } catch (error) {
+        if (error instanceof TRPCError) throw error;
+        // Provider context may be unavailable; never swallow an ownership denial.
       }
 
       const typeInstruction =
@@ -494,7 +501,7 @@ Rules:
     }))
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
-      await requireLegacyQuizOwnership(ctx, input.quizId);
+      const ownedQuiz = await requireLegacyQuizOwnership(ctx, input.quizId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -511,6 +518,8 @@ Rules:
         await db.insert(lmsQuizQuestions).values({
           quizId: input.quizId,
           ...rest,
+          orgId: ownedQuiz.orgId,
+          type: course360LaunchLmsQuestionType(rest.type),
           correctAnswer: rest.correctAnswer ?? "",
           options: options ? JSON.stringify(options) : null,
           correctAnswers: correctAnswers ? JSON.stringify(correctAnswers) : null,
@@ -908,7 +917,7 @@ Make ALL content specific and compelling based only on the course title, descrip
     .input(z.object({ quizId: z.number(), useQuestionGroups: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
-      await requireLegacyQuizOwnership(ctx, input.quizId);
+      const ownedQuiz = await requireLegacyQuizOwnership(ctx, input.quizId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await db.update(lmsQuizzes).set({ useQuestionGroups: input.useQuestionGroups }).where(eq(lmsQuizzes.id, input.quizId));
@@ -919,7 +928,7 @@ Make ALL content specific and compelling based only on the course title, descrip
     .input(z.object({ quizId: z.number() }))
     .query(async ({ ctx, input }) => {
       await assertAdmin(ctx);
-      await requireLegacyQuizOwnership(ctx, input.quizId);
+      const ownedQuiz = await requireLegacyQuizOwnership(ctx, input.quizId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const groups = await db.select().from(lmsQuizQuestionGroups)
@@ -943,7 +952,7 @@ Make ALL content specific and compelling based only on the course title, descrip
     }))
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
-      await requireLegacyQuizOwnership(ctx, input.quizId);
+      const ownedQuiz = await requireLegacyQuizOwnership(ctx, input.quizId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const result = await db.insert(lmsQuizQuestionGroups).values({
@@ -1055,4 +1064,15 @@ export const lmsLandingPageRouter = router({
   saveLandingPageBlocks: lmsQuizLandingRouter._def.procedures.saveLandingPageBlocks,
   saveLandingPageSeo: lmsQuizLandingRouter._def.procedures.saveLandingPageSeo,
   aiGenerateLandingPage: lmsQuizLandingRouter._def.procedures.aiGenerateLandingPage,
+});
+
+/** Mounted compatibility API for the retained lesson quiz editor, separate from native Quiz Creator. */
+export const course360LaunchLmsLessonQuizRouter = router({
+  getQuiz: lmsQuizLandingRouter._def.procedures.getQuiz,
+  updateQuiz: lmsQuizLandingRouter._def.procedures.updateQuiz,
+  addQuestion: lmsQuizLandingRouter._def.procedures.addQuestion,
+  updateQuestion: lmsQuizLandingRouter._def.procedures.updateQuestion,
+  deleteQuestion: lmsQuizLandingRouter._def.procedures.deleteQuestion,
+  aiGenerateQuizQuestions: lmsQuizLandingRouter._def.procedures.aiGenerateQuizQuestions,
+  bulkInsertQuizQuestions: lmsQuizLandingRouter._def.procedures.bulkInsertQuizQuestions,
 });

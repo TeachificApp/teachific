@@ -5,6 +5,7 @@ import { TRPCError } from "@trpc/server";
 import Stripe from "stripe";
 import { course360RecurringBindings, course360EntitlementTargets, course360EntitlementSources } from "./course360HostedCheckoutTables";
 import { resolveProtectedCourse360CheckoutGateway } from "./course360SchoolStripeGateway";
+import { openCourse360LaunchSchoolCommerceSetting } from "./course360LaunchSchoolCommerceGateway";
 
 export const COURSE360_HOSTED_CHECKOUT_FAMILY = "course360_hosted_checkout_v1";
 export const HOSTED_CONTENT_TYPES = ["course", "download", "physical_product", "webinar", "membership", "membership_plan", "workshop", "bundle"] as const;
@@ -48,10 +49,17 @@ export async function resolveCourse360HostedGateway(org: any, platformSecretKey:
     const protectedGateway = await resolveProtectedCourse360CheckoutGateway(db, org);
     if (protectedGateway) return protectedGateway;
   }
+  // A raw legacy key is not evidence of a signed lifecycle endpoint. Never create
+  // a new charge until the exact school's protected registry is ready.
+  throw new TRPCError({ code: "PRECONDITION_FAILED", message: "School payments need a verified protected merchant and signed endpoint. Ask the school owner to complete payment recovery." });
+}
+
+/** Explicit compatibility resolver only; new charges and historical reconciliation must use protected registry. */
+export async function resolveCourse360LaunchSchoolCommerceLegacyGateway(org: any, platformSecretKey: string): Promise<HostedGateway> {
   if (org.paymentGateway === "own_gateway") {
     // Existing organization settings currently store a raw Stripe key in this legacy-named field.
     // Reject unknown encrypted formats rather than silently charging the platform account.
-    const key = org.ownStripeSecretKeyEncrypted;
+    const key = openCourse360LaunchSchoolCommerceSetting(org.id, org.ownStripeSecretKeyEncrypted ?? "");
     if (typeof key !== "string" || !/^(sk|rk)_(test|live)_/.test(key)) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The school's payment gateway is not configured." });
     }

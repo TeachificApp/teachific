@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 import { getDb, getOrgIdForUserWithFallback, requireOrgAdmin } from "../db";
 import { organizations, orgSubscriptions } from "../../drizzle/schema";
-import { getEffectiveSubscriptionPlan } from "../../shared/subscriptionEntitlement";
+import { getEffectiveSchoolSubscriptionPlan } from "../../shared/subscriptionEntitlement";
 import { funnelAiUrlSchema } from "../../shared/funnelAi";
 
 export async function requireFunnel360School(ctx: { user: { id: number; role: string } }, advanced = false) {
@@ -15,7 +15,7 @@ export async function requireFunnel360School(ctx: { user: { id: number; role: st
   if (!org) throw new TRPCError({ code: "FORBIDDEN", message: "School unavailable." });
   if (advanced) {
     const [subscription] = await db.select().from(orgSubscriptions).where(eq(orgSubscriptions.orgId, orgId)).limit(1);
-    if (!["pro", "enterprise"].includes(getEffectiveSubscriptionPlan(subscription?.plan, subscription?.status)))
+    if (!["pro", "enterprise"].includes(getEffectiveSchoolSubscriptionPlan(subscription)))
       throw new TRPCError({ code: "FORBIDDEN", message: "This advanced funnel feature requires an active Pro or Enterprise school plan." });
   }
   return { db, orgId, org, baseUrl: funnel360SchoolOrigin(org) };

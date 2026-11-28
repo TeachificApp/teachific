@@ -5,15 +5,14 @@ import { protectedProcedure, router } from "../_core/trpc";
 import { getDb, getOrgIdForUserWithFallback, requireOrgAdmin } from "../db";
 import { emailCampaigns, emailSenderProfiles, emailWorkflowExecutions, emailWorkflows, emailWorkflowSteps, generalFormTemplates, lmsCourses } from "../../drizzle/schema";
 import { assertEmailAutomationEntitlement, EMAIL_WORKFLOW_TRIGGER_TYPES } from "../lib/emailWorkflowEngine";
+import { requireCourse360LaunchPaidToolsMarketingOrg } from "../lib/course360LaunchPaidToolsMarketing";
 
 const triggerSchema = z.enum(EMAIL_WORKFLOW_TRIGGER_TYPES);
 const stepSchema = z.object({ id: z.number().int().positive().optional(), delayMinutes: z.number().int().min(0).max(525600).default(0), subject: z.string().trim().min(1).max(500), htmlBody: z.string().min(1).max(250000), previewText: z.string().trim().max(300).optional(), senderProfileId: z.number().int().positive().optional() });
 async function requireWorkflowOrg(user: { id: number; role: string }) {
-  const orgId = await getOrgIdForUserWithFallback(user.id, user.role);
-  if (!orgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select an active organization before managing email automations." });
-  await requireOrgAdmin(user.id, user.role, orgId);
-  return orgId;
+  return requireCourse360LaunchPaidToolsMarketingOrg(user);
 }
+
 async function validateWorkflowResources(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, orgId: number, triggerType: string, triggerResourceId: number | undefined, steps: Array<z.infer<typeof stepSchema>>) {
   if (triggerResourceId && triggerType === "form_submitted") {
     const [form] = await db.select({ id: generalFormTemplates.id }).from(generalFormTemplates).where(and(eq(generalFormTemplates.id, triggerResourceId), eq(generalFormTemplates.orgId, orgId))).limit(1);

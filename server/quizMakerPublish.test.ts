@@ -2,60 +2,14 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
-// In-memory store for quizzes
+import { quizzes } from "../drizzle/schema";
+import { configureCourse360AppCapabilityLedger } from "./lib/course360AppCapabilities";
+import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
+import { course360LaunchCorrectiveSeedAuthor } from "./course360LaunchCorrectiveRegressionFixtures";
 let quizIdCounter = 0;
-const quizzesStore: any[] = [];
-
-vi.mock("./db", () => {
-  return {
-    requireOrgAdmin: () => Promise.resolve(1),
-    getOrgIdForUserWithFallback: () => Promise.resolve(1),
-    getDb: () => {
-      const mockDb = {
-        select: () => ({
-          from: (table: any) => ({
-            where: (condition: any) => {
-              // Return matching quizzes based on the mock store
-              // For getPublishStatus and publish/unpublish, return the quiz by ID
-              const result = quizzesStore.filter((q) => !q._deleted);
-              const promiseLike = {
-                orderBy: () => Promise.resolve(result),
-                limit: () => Promise.resolve(result),
-                then: (resolve: any) => resolve(result),
-                [Symbol.toStringTag]: "Promise",
-              };
-              return promiseLike;
-            },
-            orderBy: () => Promise.resolve(quizzesStore.filter((q) => !q._deleted)),
-          }),
-        }),
-        insert: (table: any) => ({
-          values: (data: any) => {
-            quizIdCounter++;
-            const row = { ...data, id: quizIdCounter, isPublished: false, shareToken: null, publishedAt: null };
-            quizzesStore.push(row);
-            return Promise.resolve([{ insertId: quizIdCounter }]);
-          },
-        }),
-        update: (table: any) => ({
-          set: (data: any) => ({
-            where: (condition: any) => {
-              // Apply update to the first quiz in store
-              if (quizzesStore.length > 0) {
-                Object.assign(quizzesStore[0], data);
-              }
-              return Promise.resolve([{ affectedRows: 1 }]);
-            },
-          }),
-        }),
-        delete: (table: any) => ({
-          where: (condition: any) => Promise.resolve([{ affectedRows: 1 }]),
-        }),
-      };
-      return mockDb;
-    },
-  };
-});
+let quizzesStore: any[] = [];
+let syntheticDb: ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
+vi.mock("./db", async () => { const { course360LaunchCorrectiveDbExports } = await import("./course360LaunchCorrectiveRegressionFixtures"); return course360LaunchCorrectiveDbExports(() => syntheticDb); });
 
 type AuthenticatedUser = NonNullable<TrpcContext["user"]>;
 
@@ -89,6 +43,10 @@ function createAnonContext(): TrpcContext {
 
 describe("quizMaker publish procedures", () => {
   beforeEach(() => {
+    syntheticDb = course360LaunchCorrectiveRegressionDb();
+    course360LaunchCorrectiveSeedAuthor(syntheticDb, 1, 1);
+    configureCourse360AppCapabilityLedger({ getDb: async () => syntheticDb, accountId: "acct_correctiveSynthetic", livemode: false });
+    quizzesStore = syntheticDb.rows(quizzes);
     quizIdCounter = 0;
     quizzesStore.length = 0;
     // Seed a quiz owned by user 1
@@ -97,20 +55,17 @@ describe("quizMaker publish procedures", () => {
       id: 1,
       userId: 1,
       orgId: 1,
-      slug: "northwind",
-      isActive: true,
-      customDomain: null,
-      domainVerificationStatus: null,
-      createdBy: 1,
+      visibility: "published",
+      legacyCreatedBy: 1,
       title: "Test Quiz",
       description: "A test",
       instructions: JSON.stringify([{ id: "q1", type: "mcq", stem: "What?", points: 1, data: { choices: [{ id: "c1", text: "A", correct: true }], multiSelect: false } }]),
-      passingScore: 70,
-      timeLimit: null,
+      legacyPassingScore: 70,
+      timeLimitSeconds: null,
       maxAttempts: null,
-      shuffleQuestions: false,
-      shuffleAnswers: false,
-      showFeedbackImmediately: true,
+      legacyShuffleQuestions: false,
+      legacyShuffleAnswers: false,
+      legacyShowFeedbackImmediately: true,
       showCorrectAnswers: true,
       isPublished: false,
       shareToken: null,
@@ -126,6 +81,8 @@ describe("quizMaker publish procedures", () => {
     });
 
     it("publishes a quiz and returns a shareToken", async () => {
+      // Preserve the legacy 16-character saved credential; new credentials use stronger entropy.
+      quizzesStore[0].shareToken = "1234567890abcdef";
       const ctx = createAuthContext(1);
       const caller = appRouter.createCaller(ctx);
       const result = await caller.quizMaker.publish({ quizId: 1 });

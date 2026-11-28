@@ -1032,7 +1032,7 @@ export default function CourseLanding() {
     { enabled: !!slug },
   );
   const { data: myCourses } = trpc.lmsLearner.getMyCourses.useQuery(undefined, { enabled: !!user });
-  const enrollment = myCourses?.find((e: any) => e.courseId === course?.id);
+  const enrollment = myCourses?.find((e: any) => e.courseId === course?.id && e.enrollmentType !== "free_preview" && ["active", "completed"].includes(e.status) && [e.accessExpiresAt, e.expiresAt].every(value => !value || Number.isFinite(new Date(value).getTime()) && new Date(value).getTime() > Date.now()));
   const { data: availability } = trpc.contentAvailability.getAvailability.useQuery(
     { productType: "course", productId: course?.id ?? 0 },
     { enabled: !!course?.id },
@@ -1049,15 +1049,15 @@ export default function CourseLanding() {
     onSuccess: () => { toast.success("Enrolled! You now have access to this course."); navigate(`/courses/${slug}/player`); },
     onError: (e) => toast.error(`Enrollment failed: ${e.message}`),
   });
-  const createCheckout = trpc.lmsLearner.createCheckout.useMutation({
+  const createCheckout = trpc.lmsCheckoutLearner.createHostedCheckoutSession.useMutation({
     onSuccess: (data) => {
-      if (data.alreadyEnrolled) {
+      if (data.type === "free") {
         // User is already enrolled — redirect to player instead of creating a duplicate charge
         toast.success("You already have access to this course!");
         navigate(`/courses/${slug}/player`);
         return;
       }
-      if (data.checkoutUrl) window.open(data.checkoutUrl, "_blank");
+      if (data.checkoutUrl) window.location.assign(data.checkoutUrl);
     },
     onError: (e) => toast.error(`Checkout failed: ${e.message}`),
   });
@@ -1070,18 +1070,7 @@ export default function CourseLanding() {
     onError: (e) => toast.error(`Enrollment error: ${e.message}`),
   });
   const utils = trpc.useUtils();
-  const guestCheckoutRegister = trpc.lmsLearner.guestCheckoutRegister.useMutation({
-    onSuccess: async (data) => {
-      // Invalidate auth state so useAuth() picks up the new session cookie immediately
-      await utils.auth.me.invalidate();
-      setGuestModalOpen(false);
-      if (data.enrolled) {
-        toast.success("Enrolled! You now have access to this course.");
-        navigate(`/courses/${slug}/player`);
-      } else if (data.checkoutUrl) {
-        window.open(data.checkoutUrl, "_blank");
-      }
-    },
+  const guestCheckoutRegister = trpc.lmsCheckoutLearner.course360LaunchSchoolCommerceGuestCheckout.useMutation({
     onError: (e) => toast.error(`Checkout failed: ${e.message}`),
   });
 
@@ -1170,7 +1159,6 @@ export default function CourseLanding() {
         orderBumpId: selectedOrderBumpId,
         promoCode: promoCode ?? undefined,
         origin: window.location.origin,
-        referrer: document.referrer || undefined,
       });
     } finally {
       setGuestSubmitting(false);
@@ -1201,8 +1189,7 @@ export default function CourseLanding() {
       const resolvedPricingType = selectedPricingOptionId
         ? (course?.pricingOptions?.find((o: any) => o.id === selectedPricingOptionId)?.pricingType ?? course?.pricingType)
         : (course?.pricingType ?? (course?.isFree ? "free" : "one_time"));
-      if (resolvedPricingType === "free") await enrollFree.mutateAsync({ courseSlug: slug! });
-      else await createCheckout.mutateAsync({ courseSlug: slug!, seats: 1, origin: window.location.origin, orderBumpId: selectedOrderBumpId, pricingOptionId: selectedPricingOptionId, promoCode: promoCode ?? undefined, affiliateCode: getStoredAffiliateCode() ?? undefined });
+      await createCheckout.mutateAsync({ contentType: "course", slug: slug!, seatCount: 1, origin: window.location.origin, selectedBumpIds: selectedOrderBumpId ? [selectedOrderBumpId] : undefined, pricingOptionId: selectedPricingOptionId, promoCode: promoCode ?? undefined, affiliateCode: getStoredAffiliateCode() ?? undefined });
     } finally { setEnrolling(false); }
   };
 
@@ -1230,8 +1217,7 @@ export default function CourseLanding() {
       const resolvedPricingType = pricingOptionId
         ? (course?.pricingOptions?.find((o: any) => o.id === pricingOptionId)?.pricingType ?? course?.pricingType)
         : (course?.pricingType ?? (course?.isFree ? "free" : "one_time"));
-      if (resolvedPricingType === "free") await enrollFree.mutateAsync({ courseSlug: slug! });
-      else await createCheckout.mutateAsync({ courseSlug: slug!, seats: 1, origin: window.location.origin, orderBumpId: selectedOrderBumpId, pricingOptionId, promoCode: promoCode ?? undefined, affiliateCode: getStoredAffiliateCode() ?? undefined });
+      await createCheckout.mutateAsync({ contentType: "course", slug: slug!, seatCount: 1, origin: window.location.origin, selectedBumpIds: selectedOrderBumpId ? [selectedOrderBumpId] : undefined, pricingOptionId, promoCode: promoCode ?? undefined, affiliateCode: getStoredAffiliateCode() ?? undefined });
     } finally { setEnrolling(false); }
   };
 
@@ -1432,6 +1418,9 @@ export default function CourseLanding() {
           </div>
           <p className="text-xs text-gray-500">
             Your account will be created automatically. You'll receive a login link by email after purchase.
+          </p>
+          <p role="status" className="text-xs text-teal-700">
+            Your email alone never signs you in or changes an existing account. Guest purchase needs a secure payment-to-email-proof link; if checkout is not ready, contact the school owner. Already have an account? <Link href={getLoginUrl(`/courses/${slug}?checkout=1${guestPricingOptionId ? `&pricingOptionId=${guestPricingOptionId}` : ""}`)} className="underline">Sign in to continue</Link>.
           </p>
           <Button
             type="submit"

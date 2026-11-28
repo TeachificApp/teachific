@@ -14,7 +14,7 @@ import {
 } from "../printify";
 import { ENV } from "../_core/env";
 
-type Db = NonNullable<Awaited<ReturnType<typeof import("../db").getDb>>>;
+type Db = import("drizzle-orm/mysql2").MySql2Database<any>;
 
 export interface FulfillPrintifyOrderResult {
   submitted: boolean;

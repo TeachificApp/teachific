@@ -234,7 +234,7 @@ describe("Course360 preserved actual public/hidden checkout boundary", () => {
     courseQuery = { data: syntheticCourse(status, [block("pricing_cta", { ctaText: "Owner CTA" })]), isLoading: false };
     await render(CourseLanding);
     expect(mutation).toHaveBeenCalledTimes(1);
-    expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ courseSlug: "synthetic-course", pricingOptionId: 123, seats: 1 }));
+    expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ contentType: "course", slug: "synthetic-course", pricingOptionId: 123, seatCount: 1 }));
     expect(host.textContent).toContain("Owner CTA");
   });
 });

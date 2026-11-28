@@ -3,24 +3,18 @@ const state = vi.hoisted(() => ({ access: "web", userRole: "org_admin" }));
 vi.mock("./_core/env", () => ({
   ENV: { stripeSecretKey: "", isProduction: false },
 }));
-vi.mock("./db", () => ({
-  getDb: async () => ({
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: async () => [
-            {
-              creatorAccess: state.access,
-              studioAccess: state.access,
-              quizCreatorAccess: state.access,
-            },
-          ],
-        }),
-      }),
-    }),
-  }),
-  getOrgIdForUserWithFallback: async () => 42,
-}));
+import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
+import { course360LaunchCorrectiveSeedAuthor } from "./course360LaunchCorrectiveRegressionFixtures";
+import { configureCourse360AppCapabilityLedger } from "./lib/course360AppCapabilities";
+import { course360PaymentManualGrants } from "./lib/course360PaymentTables";
+import { users } from "../drizzle/schema";
+let syntheticDb: ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
+function currentDb() {
+  syntheticDb.rows(users)[0].role = state.userRole;
+  syntheticDb.seed(course360PaymentManualGrants, ["creator", "studio", "quiz_creator"].filter(() => state.access !== "none").map(product => ({ id: `corrective-${product}`, orgId: 42, userId: 7, product, tier: state.access, actorId: 200, source: "synthetic-reviewed", reason: "Explicit test-only manual entitlement", expiresAt: null, revokedAt: null })));
+  return syntheticDb;
+}
+vi.mock("./db", async () => { const { course360LaunchCorrectiveDbExports } = await import("./course360LaunchCorrectiveRegressionFixtures"); return course360LaunchCorrectiveDbExports(currentDb); });
 vi.mock("./lmsDb", () => ({
   getOrgSubscription: vi.fn(),
   upsertOrgSubscription: vi.fn(),
@@ -41,6 +35,9 @@ import {
   preservedSchoolSchedulePhase,
 } from "./course360BillingState";
 beforeEach(() => {
+  syntheticDb = course360LaunchCorrectiveRegressionDb();
+  course360LaunchCorrectiveSeedAuthor(syntheticDb, 7, 42);
+  configureCourse360AppCapabilityLedger({ getDb: async () => currentDb(), accountId: "acct_correctiveSynthetic", livemode: false });
   state.access = "web";
   state.userRole = "org_admin";
 });
@@ -70,6 +67,7 @@ describe("Course360 app access and schedule safeguards", () => {
   );
   it("retains platform manual download entitlement", async () => {
     state.access = "none";
+    state.userRole = "site_owner";
     const caller = stripeRouter.createCaller({
       user: { id: 7, role: "site_owner" },
     } as any);

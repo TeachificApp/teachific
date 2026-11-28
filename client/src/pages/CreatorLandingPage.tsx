@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { course360AppPurchaseLoginPath } from "@shared/course360AppPurchaseIntent";
-import { Course360AppSkuSelector } from "@/components/Course360AppSkuSelector";
+import { course360AppPurchaseLoginPath, readCourse360AppPurchaseIntent, type Course360PurchaseTier } from "@shared/course360AppPurchaseIntent";
+import { Course360LaunchPaidToolsOfferSelection } from "@/components/Course360LaunchPaidToolsOfferSelection";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -166,7 +166,9 @@ const FEATURES = [
 ];
 
 export default function CreatorLandingPage() {
-  const [billing, setBilling] = useState<"monthly" | "annual">("monthly");
+  const [initialSelection] = useState(() => readCourse360AppPurchaseIntent("creator", window.location.search));
+  const [accessTier, setAccessTier] = useState<Course360PurchaseTier>(initialSelection?.tier ?? "desktop");
+  const [billing, setBilling] = useState<"monthly" | "annual">(initialSelection?.interval ?? "monthly");
   const { user } = useAuth();
   const [, navigate] = useLocation();
 
@@ -186,9 +188,9 @@ export default function CreatorLandingPage() {
       return;
     }
     if (user) {
-      checkout.mutate({ interval: billing, accessTier: "desktop", origin: window.location.origin });
+      checkout.mutate({ interval: billing, accessTier, origin: window.location.origin });
     } else {
-      navigate(course360AppPurchaseLoginPath({ app: "creator", tier: "desktop", interval: billing }));
+      navigate(course360AppPurchaseLoginPath({ app: "creator", tier: accessTier, interval: billing }));
     }
   }
 
@@ -220,7 +222,7 @@ export default function CreatorLandingPage() {
                 <Button
                   size="sm"
                   className="bg-[#24abbc] hover:bg-[#4ad9e0] text-white font-semibold"
-                  onClick={() => checkout.mutate({ interval: billing, accessTier: "desktop", origin: window.location.origin })}
+                  onClick={() => checkout.mutate({ interval: billing, accessTier, origin: window.location.origin })}
                   disabled={checkout.isPending}
                 >
                   {checkout.isPending ? "Redirecting..." : "Subscribe Now"}
@@ -231,7 +233,7 @@ export default function CreatorLandingPage() {
                 <Link href="/login">
                   <Button variant="ghost" size="sm" className="text-white/70 hover:text-white">Sign In</Button>
                 </Link>
-                <Link href={course360AppPurchaseLoginPath({ app: "creator", tier: "desktop", interval: billing })}>
+                <Link href={course360AppPurchaseLoginPath({ app: "creator", tier: accessTier, interval: billing })}>
                   <Button size="sm" className="bg-[#24abbc] hover:bg-[#4ad9e0] text-white font-semibold">
                     Start Free Trial
                   </Button>
@@ -270,8 +272,9 @@ export default function CreatorLandingPage() {
             all from your browser.
           </p>
 
+          <div className="mb-6"><Course360LaunchPaidToolsOfferSelection app="creator" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} /></div>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href="/creator">
+            <Link href={course360AppPurchaseLoginPath({ app: "creator", tier: accessTier, interval: billing })}>
               <Button size="lg" className="bg-[#24abbc] hover:bg-[#4ad9e0] text-white font-bold px-8 h-14 text-base">
                 Start 14-Day Trial
                 <ArrowRight className="ml-2 w-5 h-5" />
@@ -450,7 +453,7 @@ export default function CreatorLandingPage() {
 
       {/* ── Pricing ─────────────────────────────────────────────────────────── */}
       <section id="pricing" className="py-24 px-6">
-        <div className="max-w-6xl mx-auto mb-8"><Course360AppSkuSelector app="creator" /></div>
+        <div className="max-w-6xl mx-auto mb-8"><Course360LaunchPaidToolsOfferSelection app="creator" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} /></div>
         <div className="max-w-7xl mx-auto">
           <div className="text-center mb-12">
             <Badge className="mb-4 bg-[#24abbc]/20 text-[#4ad9e0] border-[#24abbc]/40">
@@ -505,6 +508,7 @@ export default function CreatorLandingPage() {
                 )}
                 <div className="mb-4">
                   <h3 className="text-lg font-bold text-white">{tier.name}</h3>
+                  {tier.monthlyPrice !== null && <p className="text-xs text-teal-200">Retained Desktop reference card. Purchase uses the selected mode and price above.</p>}
                   <p className="text-sm text-white/50 mt-1">{tier.description}</p>
                 </div>
                 <div className="mb-6">

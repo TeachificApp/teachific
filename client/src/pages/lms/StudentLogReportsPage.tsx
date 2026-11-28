@@ -225,7 +225,10 @@ export default function StudentLogReportsPage() {
           allOrganizations={allOrganizations}
           onChange={(id, includeAllOrganizations) => {
             setAllOrganizations(includeAllOrganizations);
-            if (id) void setSelectedOrgId(id);
+            if (id) void setSelectedOrgId(id).catch(() => {
+              setAllOrganizations(false);
+              toast.error("Unable to save this organization selection. Retry or ask its owner to confirm your access.");
+            });
             resetFilters();
           }}
         />

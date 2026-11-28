@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 const lmsRouterSource = readFileSync(new URL("./routers/lmsRouter.ts", import.meta.url), "utf8");
 const cohortAdminSource = readFileSync(new URL("./routers/lmsCohortAdminRouter.ts", import.meta.url), "utf8");
-const embeddedCheckoutSource = readFileSync(new URL("./embeddedCheckoutWebhook.ts", import.meta.url), "utf8");
+const embeddedCheckoutSource = readFileSync(new URL("./embeddedCheckoutWebhook.ts", import.meta.url), "utf8") + readFileSync(new URL("./lib/embeddedCheckoutNotifications.ts", import.meta.url), "utf8");
 const stripeWebhookSource = readFileSync(new URL("./stripeWebhookRoutes.ts", import.meta.url), "utf8");
 const sendgridSource = readFileSync(new URL("./sendgrid.ts", import.meta.url), "utf8");
 
@@ -41,7 +41,7 @@ describe("organization transactional email routing", () => {
 
     const purchaseNotifier = stripeWebhookSource.slice(
       stripeWebhookSource.indexOf("async function notifyOrgAdminsOfPurchase"),
-      stripeWebhookSource.indexOf("const router = express.Router()"),
+      stripeWebhookSource.indexOf("const router = express.Router()", stripeWebhookSource.indexOf("async function notifyOrgAdminsOfPurchase")) === -1 ? undefined : stripeWebhookSource.indexOf("const router = express.Router()", stripeWebhookSource.indexOf("async function notifyOrgAdminsOfPurchase")),
     );
     expect(purchaseNotifier).toContain("sendEmailViaOrg({");
     expect(purchaseNotifier).toContain("}, orgId).catch");

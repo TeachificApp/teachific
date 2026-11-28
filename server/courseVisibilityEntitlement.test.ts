@@ -22,9 +22,9 @@ describe("Course360 restricted course visibility entitlement", () => {
     const legacyLms = readFileSync(new URL("./routers/lmsRouter.ts", import.meta.url), "utf8");
 
     expect(courseBuilder).toContain('input.status === "hidden" || input.status === "private"');
-    expect(courseBuilder).toContain("canUseHiddenPrivateCourseVisibility(subscription?.plan, subscription?.status)");
+    expect(courseBuilder).toContain("canUseHiddenPrivateCourseVisibility(subscription?.plan, subscription?.status, subscription ?? null)");
     expect(courseBuilder).toContain("changingRestrictedVisibility");
     expect(legacyLms).toContain('input.status === "hidden" || input.status === "private"');
-    expect(legacyLms).toContain("canUseHiddenPrivateCourseVisibility(subscription?.plan, subscription?.status)");
+    expect(legacyLms).toContain("canUseHiddenPrivateCourseVisibility(subscription?.plan, subscription?.status, subscription ?? null)");
   });
 });

@@ -1,4 +1,6 @@
-import { and, desc, asc, eq, sql, gt, gte } from "drizzle-orm";
+import { and, desc, asc, eq, sql, gt, gte, or, isNull, inArray } from "drizzle-orm";
+import { getDb as getCourse360LaunchLmsDb } from "./db";
+import { lmsCourses, lmsEnrollments, lmsLessonProgress, lmsLessons, lmsSections } from "../drizzle/schema";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   courses,
@@ -360,7 +362,7 @@ export async function updateEnrollmentProgress(
       progressPct,
       lastLessonId: lastLessonId ?? undefined,
       lastAccessedAt: new Date(),
-      completedAt: progressPct >= 100 ? new Date() : undefined,
+      completedAt: progressPct >= 100 ? sql`COALESCE(${courseEnrollments.completedAt}, NOW())` : undefined,
     })
     .where(eq(courseEnrollments.id, enrollmentId));
   // Dispatch Zapier course_completed event (non-blocking)
@@ -843,6 +845,7 @@ export async function getEnrolledCoursesForUser(userId: number, orgId: number) {
     .where(and(
       eq(courseEnrollments.userId, userId),
       eq(courseEnrollments.isActive, true),
+      or(isNull(courseEnrollments.expiresAt), gt(courseEnrollments.expiresAt, new Date())),
       eq(courseEnrollments.orgId, orgId),
       eq(courses.orgId, orgId),
     ))
@@ -2436,4 +2439,26 @@ export async function updateResource(id: number, data: Partial<typeof courseReso
 
 export async function deleteResource(id: number) {
   await db.delete(courseResources).where(eq(courseResources.id, id));
+}
+
+/** Both retained models are identified explicitly; no numeric ID adoption or migration. */
+export async function getCourse360LaunchLmsSchoolCourses(userId: number, orgId: number) {
+  const db = await getCourse360LaunchLmsDb();
+  if (!db) throw new Error("Course storage is unavailable");
+  const current = await db.select({
+    enrollmentId: lmsEnrollments.id, courseId: lmsCourses.id, title: lmsCourses.title,
+    slug: lmsCourses.slug, thumbnailUrl: lmsCourses.coverImageUrl, status: lmsCourses.status,
+    progressPercent: lmsEnrollments.progressPercent, completedAt: lmsEnrollments.completedAt,
+    lastAccessedAt: lmsEnrollments.lastAccessedAt, enrolledAt: lmsEnrollments.enrolledAt, orgId: lmsCourses.orgId,
+  }).from(lmsEnrollments).innerJoin(lmsCourses, eq(lmsEnrollments.courseId, lmsCourses.id)).where(and(
+    eq(lmsEnrollments.userId, userId), eq(lmsEnrollments.orgId, orgId), eq(lmsCourses.orgId, orgId),
+    inArray(lmsEnrollments.status, ["active", "completed"]),
+    or(isNull(lmsEnrollments.accessExpiresAt), gt(lmsEnrollments.accessExpiresAt, new Date())),
+    or(isNull(lmsEnrollments.expiresAt), gt(lmsEnrollments.expiresAt, new Date())),
+  )).orderBy(desc(lmsEnrollments.lastAccessedAt));
+  const legacy = await getEnrolledCoursesForUser(userId, orgId);
+  return [
+    ...current.map(row => ({ ...row, model: "current" as const, progressPct: Number(row.progressPercent), lastLessonId: null as number | null, continueUrl: `/courses/${encodeURIComponent(row.slug)}/player` })),
+    ...legacy.map(row => ({ ...row, model: "legacy" as const, progressPercent: String(row.progressPct), continueUrl: row.lastLessonId ? `/learn/${row.courseId}/lesson/${row.lastLessonId}` : `/learn/${row.courseId}` })),
+  ];
 }

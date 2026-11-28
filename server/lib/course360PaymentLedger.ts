@@ -9,6 +9,7 @@ import { configureCourse360AppSubscriptionProjector, stripeObjectId, type Course
 import { course360AppSubscriptionTier, type Course360AppTier } from "./course360WebhookAppEntitlement";
 import { getOrgSubscriptionPeriodDates, getOrgSubscriptionTrialDates } from "./orgSubscriptionTrialDates";
 import { guardCourse360CrossToolOverlap } from "./course360CrossToolOverlap";
+import { course360LaunchCheckoutBillingDisclosure, type Course360LaunchBillingDisclosure } from "./course360LaunchOnboardingDisclosure";
 
 export type Course360PaymentDb = MySql2Database<any>;
 type Scope = { db: Course360PaymentDb; transactional: boolean };
@@ -111,7 +112,7 @@ export async function reserveCourse360PaymentCheckout(input: Course360PaymentChe
     return { ...record, sessionId: null, subscriptionId: null, sessionUrl: null, completedAt: null, createdAt: new Date() };
   });
 }
-export async function createCourse360PaymentCheckout(input: Course360PaymentCheckoutInput, stripe: Stripe): Promise<Stripe.Checkout.Session> {
+export async function createCourse360PaymentCheckout(input: Course360PaymentCheckoutInput, stripe: Stripe): Promise<Stripe.Checkout.Session & { course360BillingDisclosure: Course360LaunchBillingDisclosure }> {
   const record = await reserveCourse360PaymentCheckout(input);
   if (!record.sessionId && record.expiresAt.getTime() <= Date.now()) throw new Error("Unresolved provider checkout reservation expired; authenticated reconciliation required (do not create a duplicate)");
   const session = record.sessionId
@@ -128,7 +129,7 @@ export async function createCourse360PaymentCheckout(input: Course360PaymentChec
     await db.update(tables.course360PaymentCheckouts).set({ sessionId: session.id, sessionUrl: session.url, state: fresh.state === "completed" ? "completed" : "open" }).where(eq(tables.course360PaymentCheckouts.id, record.id));
   });
   if (session.status !== "open" || !session.url) throw new Error("Checkout is no longer open; completion/expiration reconciliation required");
-  return session;
+  return Object.assign(session, { course360BillingDisclosure: course360LaunchCheckoutBillingDisclosure(record, session) });
 }
 async function validateCompletion(db: Course360PaymentDb, session: Stripe.Checkout.Session, subscription: Stripe.Subscription): Promise<Checkout> {
   const id = session.metadata?.payment_reservation_id;
@@ -172,6 +173,7 @@ export async function completeCourse360PaymentSchoolCheckout(session: Stripe.Che
     if ((saved?.stripeSubscriptionId ?? null) !== record.previousSubscriptionId && saved?.stripeSubscriptionId !== subscription.id) throw new Error("School subscription was replaced by a newer checkout");
     const state = { plan: record.selection as "starter" | "builder" | "pro", stripeCustomerId: stripeObjectId(subscription.customer)!, stripeSubscriptionId: subscription.id,
       status: subscription.status === "canceled" ? "cancelled" as const : ["active", "trialing", "past_due", "unpaid"].includes(subscription.status) ? subscription.status as "active" | "trialing" | "past_due" | "unpaid" : "unpaid" as const,
+      rawStripeStatus: subscription.status,
       ...getOrgSubscriptionPeriodDates(subscription), ...getOrgSubscriptionTrialDates(subscription), cancelAtPeriodEnd: subscription.cancel_at_period_end, starterTrialClaimed: true };
     if (saved) await db.update(orgSubscriptions).set(state).where(and(eq(orgSubscriptions.id, saved.id), eq(orgSubscriptions.orgId, record.orgId)));
     else await db.insert(orgSubscriptions).values({ orgId: record.orgId, ...state });
@@ -275,7 +277,7 @@ export async function upsertCourse360PaymentPlatformState(orgId: number, subscri
     const [stored] = await db.select().from(orgSubscriptions).where(eq(orgSubscriptions.orgId, orgId)).limit(1);
     if (!stored || stored.stripeSubscriptionId !== subscription.id) return;
     const status = subscription.status === "canceled" ? "cancelled" as const : ["active", "trialing", "past_due", "unpaid"].includes(subscription.status) ? subscription.status as "active" | "trialing" | "past_due" | "unpaid" : "unpaid" as const;
-    await db.update(orgSubscriptions).set({ ...(plan ? { plan } : {}), status, ...getOrgSubscriptionPeriodDates(subscription), ...getOrgSubscriptionTrialDates(subscription), cancelAtPeriodEnd: subscription.cancel_at_period_end }).where(and(eq(orgSubscriptions.id, stored.id), eq(orgSubscriptions.orgId, orgId), eq(orgSubscriptions.stripeSubscriptionId, subscription.id)));
+    await db.update(orgSubscriptions).set({ ...(plan ? { plan } : {}), status, rawStripeStatus: subscription.status, ...getOrgSubscriptionPeriodDates(subscription), ...getOrgSubscriptionTrialDates(subscription), cancelAtPeriodEnd: subscription.cancel_at_period_end }).where(and(eq(orgSubscriptions.id, stored.id), eq(orgSubscriptions.orgId, orgId), eq(orgSubscriptions.stripeSubscriptionId, subscription.id)));
   });
 }
 export async function persistCourse360PaymentOwnerClaim(db: Course360PaymentDb, input: { orgId: number; userId: number; email: string; sessionId: string; subscriptionId: string }): Promise<void> {

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { course360AppPurchaseLoginPath } from "@shared/course360AppPurchaseIntent";
-import { Course360AppSkuSelector } from "@/components/Course360AppSkuSelector";
+import { course360AppPurchaseLoginPath, readCourse360AppPurchaseIntent, type Course360PurchaseTier } from "@shared/course360AppPurchaseIntent";
+import { Course360LaunchPaidToolsOfferSelection } from "@/components/Course360LaunchPaidToolsOfferSelection";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -129,7 +129,9 @@ const FEATURES = [
 ];
 
 export default function StudioLandingPage() {
-  const [billing, setBilling] = useState<"monthly" | "annual">("monthly");
+  const [initialSelection] = useState(() => readCourse360AppPurchaseIntent("studio", window.location.search));
+  const [accessTier, setAccessTier] = useState<Course360PurchaseTier>(initialSelection?.tier ?? "desktop");
+  const [billing, setBilling] = useState<"monthly" | "annual">(initialSelection?.interval ?? "monthly");
   const { user } = useAuth();
   const [, navigate] = useLocation();
 
@@ -149,9 +151,9 @@ export default function StudioLandingPage() {
       return;
     }
     if (user) {
-      checkout.mutate({ interval: billing, accessTier: "desktop", origin: window.location.origin });
+      checkout.mutate({ interval: billing, accessTier, origin: window.location.origin });
     } else {
-      navigate(course360AppPurchaseLoginPath({ app: "studio", tier: "desktop", interval: billing }));
+      navigate(course360AppPurchaseLoginPath({ app: "studio", tier: accessTier, interval: billing }));
     }
   }
 
@@ -183,7 +185,7 @@ export default function StudioLandingPage() {
                 <Button
                   size="sm"
                   className="bg-violet-600 hover:bg-violet-700 text-white font-semibold"
-                  onClick={() => checkout.mutate({ interval: billing, accessTier: "desktop", origin: window.location.origin })}
+                  onClick={() => checkout.mutate({ interval: billing, accessTier, origin: window.location.origin })}
                   disabled={checkout.isPending}
                 >
                   {checkout.isPending ? "Redirecting..." : "Subscribe Now"}
@@ -194,7 +196,7 @@ export default function StudioLandingPage() {
                 <Link href="/login">
                   <Button variant="ghost" size="sm" className="text-white/70 hover:text-white">Sign In</Button>
                 </Link>
-                <Link href={course360AppPurchaseLoginPath({ app: "studio", tier: "desktop", interval: billing })}>
+                <Link href={course360AppPurchaseLoginPath({ app: "studio", tier: accessTier, interval: billing })}>
                   <Button size="sm" className="bg-violet-600 hover:bg-violet-700 text-white font-semibold">
                     Start Free Trial
                   </Button>
@@ -229,8 +231,9 @@ export default function StudioLandingPage() {
             transcript-based editing, auto-highlight clips, and direct publishing to Course360™ LMS™.
           </p>
 
+          <div className="mb-6"><Course360LaunchPaidToolsOfferSelection app="studio" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} /></div>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href={course360AppPurchaseLoginPath({ app: "studio", tier: "desktop", interval: billing })}>
+            <Link href={course360AppPurchaseLoginPath({ app: "studio", tier: accessTier, interval: billing })}>
               <Button size="lg" className="bg-violet-600 hover:bg-violet-700 text-white font-bold px-8 h-14 text-base">
                 Start Free Trial
                 <ArrowRight className="ml-2 w-5 h-5" />
@@ -398,7 +401,7 @@ export default function StudioLandingPage() {
 
       {/* ── Pricing ─────────────────────────────────────────────────────────── */}
       <section id="pricing" className="py-24 px-6">
-        <div className="max-w-6xl mx-auto mb-8"><Course360AppSkuSelector app="studio" /></div>
+        <div className="max-w-6xl mx-auto mb-8"><Course360LaunchPaidToolsOfferSelection app="studio" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} /></div>
         <div className="max-w-7xl mx-auto">
           <div className="text-center mb-12">
             <Badge className="mb-4 bg-violet-500/20 text-violet-300 border-violet-500/30">
@@ -453,6 +456,7 @@ export default function StudioLandingPage() {
                 )}
                 <div className="mb-4">
                   <h3 className="text-lg font-bold text-white">{plan.name}</h3>
+                  {plan.monthlyPrice !== null && <p className="text-xs text-teal-200">Retained Desktop reference card. Purchase uses the selected mode and price above.</p>}
                   <p className="text-sm text-white/50 mt-1">{plan.description}</p>
                 </div>
                 <div className="mb-6">

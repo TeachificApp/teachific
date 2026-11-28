@@ -7,12 +7,14 @@ import { reconcileCourse360HostedSignedSession } from "./lib/course360HostedChec
 import { reconcileCourse360HostedRecurring } from "./lib/course360HostedCheckoutLifecycle";
 import { resolveCourse360SchoolStripeEndpoint } from "./lib/course360SchoolStripeGateway";
 import { invoiceSubscriptionId, isCourse360StripeEvent, stripeObjectId } from "./lib/course360WebhookLifecycle";
+import { course360LaunchSchoolCommerceFinancialPolicy } from "./lib/course360LaunchSchoolCommerce";
 
 export const COURSE360_SCHOOL_STRIPE_WEBHOOK_PATH = "/api/webhooks/stripe/school/:endpointId";
 export const COURSE360_SCHOOL_STRIPE_EVENTS = [
   "checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
   "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "customer.subscription.paused", "customer.subscription.resumed",
   "invoice.paid", "invoice.payment_failed",
+  "charge.refunded", "refund.created", "refund.updated", "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed",
 ] as const;
 
 /** Separate from platform ingress. Must be mounted before global JSON parsing. No server starts here. */
@@ -35,6 +37,11 @@ export async function handleCourse360SchoolStripeWebhook(req: Request, res: Resp
   const verifiedAccountId = endpoint.gateway.gateway === "connect" ? event.account : endpoint.gateway.accountId;
   const object = event.data.object;
   try {
+    if (["charge.refunded", "refund.created", "refund.updated", "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed"].includes(event.type)) {
+      // Signature/account verified, but refund/dispute entitlement policy is not
+      // authorized. No mutation, subscription cancellation or inferred purchase adoption.
+      return res.status(200).json({ received: true, policy: course360LaunchSchoolCommerceFinancialPolicy(event.type) });
+    }
     if (event.type.startsWith("checkout.session.")) {
       if (!COURSE360_SCHOOL_STRIPE_EVENTS.includes(event.type)) return res.status(200).json({ received: true, ignored: true });
       if (object.metadata?.type === "membership" || object.metadata?.membership_plan_id) throw new Error("Native membership Checkout requires an immutable server reservation adapter");

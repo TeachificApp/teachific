@@ -10,23 +10,50 @@ const mockDb = {
   delete: vi.fn(),
 };
 
+import { quizzes, quizAttempts, quizBanks, quizBankQuestions } from "../drizzle/schema";
+import { course360LaunchCorrectiveQuestionBankReview } from "./lib/course360LaunchCorrectiveQuestionBank";
+import { configureCourse360AppCapabilityLedger } from "./lib/course360AppCapabilities";
+import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
+import { course360LaunchCorrectiveSeedAuthor } from "./course360LaunchCorrectiveRegressionFixtures";
+let syntheticDb: ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
+// Legacy queued content remains explicit; new authority queries never consume it.
 const chainable = (result: any) => {
+  let table: any, predicate: any, projection: any, maximum: number | undefined;
+  const ordering: any[] = [];
   const chain: any = {
-    from: () => chain,
-    where: () => chain,
-    orderBy: () => chain,
-    limit: () => chain,
-    set: () => chain,
-    values: () => chain,
-    then: (resolve: any) => resolve(result),
+    from: (t: any) => { table = t; return chain; },
+    withProjection: (p: any) => { projection = p; return chain; },
+    where: (p: any) => { predicate = p; return chain; },
+    orderBy: (...values: any[]) => { ordering.push(...values); return chain; },
+    limit: (value: number) => { maximum = value; return chain; },
+    then: (resolve: any, reject: any) => {
+      if (!table) throw new Error("Corrective queued query must name its schema table");
+      syntheticDb.seed(table, result);
+      const query = syntheticDb.select(projection).from(table).where(predicate);
+      if (ordering.length) query.orderBy(...ordering);
+      if (maximum !== undefined) query.limit(maximum);
+      return query.then(resolve, reject);
+    },
   };
   return chain;
 };
-
-vi.mock("./db", () => ({
-  requireOrgAdmin: vi.fn().mockResolvedValue(1),
-  getDb: () => Promise.resolve(mockDb),
-}));
+vi.mock("./db", async () => { const { course360LaunchCorrectiveDbExports } = await import("./course360LaunchCorrectiveRegressionFixtures"); return ({
+  ...course360LaunchCorrectiveDbExports(() => syntheticDb),
+  getDb: async () => ({ ...syntheticDb, transaction: (work: any) => syntheticDb.transaction((tx: any) => work({ ...tx, insert: mockDb.insert, update: mockDb.update, delete: mockDb.delete })), select: (projection?: any) => ({ from: (table: any) =>
+    [quizzes, quizAttempts, quizBanks, quizBankQuestions].includes(table)
+      ? mockDb.select(projection).withProjection(projection).from(table)
+      : syntheticDb.select(projection).from(table)
+  }), insert: mockDb.insert, update: mockDb.update, delete: mockDb.delete }),
+}); });
+beforeEach(() => {
+  syntheticDb = course360LaunchCorrectiveRegressionDb();
+  course360LaunchCorrectiveSeedAuthor(syntheticDb);
+  configureCourse360AppCapabilityLedger({ getDb: async () => syntheticDb, accountId: "acct_correctiveSynthetic", livemode: false });
+  mockDb.select.mockReset();
+  mockDb.insert.mockReset().mockImplementation(table => syntheticDb.insert(table));
+  mockDb.update.mockReset().mockImplementation(table => syntheticDb.update(table));
+  mockDb.delete.mockReset().mockImplementation(table => syntheticDb.delete(table));
+});
 
 vi.mock("./storage", () => ({
   storagePut: vi.fn().mockResolvedValue({ url: "https://s3.example.com/export.zip" }),
@@ -42,11 +69,9 @@ describe("Quiz Attempt Tracking", () => {
   });
 
   it("submitAttempt stores attempt for a published quiz", async () => {
+    syntheticDb.seed(quizAttempts, [{ id: 41, quizId: 2, status: "completed", scorePercent: "0" }]);
     mockDb.select.mockReturnValue(
-      chainable([{ id: 1, orgId: 5, isPublished: true, shareToken: "abc123" }])
-    );
-    mockDb.insert.mockReturnValue(
-      chainable([{ insertId: 42 }])
+      chainable([{ id: 1, orgId: 5, visibility: "published", isPublished: true, shareToken: "abc123", instructions: JSON.stringify([{ id: "q1", type: "short_answer", stem: "Capital?", points: 1, data: { acceptedAnswers: ["Paris"] } }]) }])
     );
 
     const ctx = { user: null } as unknown as TrpcContext;
@@ -59,7 +84,7 @@ describe("Quiz Attempt Tracking", () => {
       totalPoints: 10,
       passed: true,
       timeTakenSeconds: 120,
-      answersJson: JSON.stringify([{ q: 1, a: "Paris" }]),
+      answersJson: JSON.stringify({ q1: "Paris" }),
     });
 
     expect(result.attemptId).toBe(42);
@@ -77,7 +102,7 @@ describe("Quiz Attempt Tracking", () => {
         score: 5,
         totalPoints: 10,
         passed: false,
-        answersJson: "[]",
+        answersJson: "{}",
       })
     ).rejects.toThrow("Quiz not found or not published");
   });
@@ -87,8 +112,8 @@ describe("Quiz Attempt Tracking", () => {
       .mockReturnValueOnce(chainable([{ id: 1, userId: 10, orgId: 5 }])) // org-owned quiz access check
       .mockReturnValueOnce(
         chainable([
-          { id: 1, takerName: "Alice", scorePct: 90, isPassed: true, startedAt: new Date() },
-          { id: 2, takerName: "Bob", scorePct: 60, isPassed: false, startedAt: new Date() },
+          { quizId: 1, status: "completed", id: 1, takerName: "Alice", scorePct: 90, isPassed: true, startedAt: new Date() },
+          { quizId: 1, status: "completed", id: 2, takerName: "Bob", scorePct: 60, isPassed: false, startedAt: new Date() },
         ])
       );
 
@@ -105,9 +130,9 @@ describe("Quiz Attempt Tracking", () => {
       .mockReturnValueOnce(chainable([{ id: 1, userId: 10, orgId: 5 }])) // org-owned quiz access
       .mockReturnValueOnce(
         chainable([
-          { scorePct: 90, isPassed: true, timeTakenSeconds: 60 },
-          { scorePct: 70, isPassed: true, timeTakenSeconds: 120 },
-          { scorePct: 40, isPassed: false, timeTakenSeconds: 90 },
+          { quizId: 1, status: "completed", scorePercent: "90", passed: true, timeSpentSeconds: 60 },
+          { quizId: 1, status: "completed", scorePercent: "70", passed: true, timeSpentSeconds: 120 },
+          { quizId: 1, status: "completed", scorePercent: "40", passed: false, timeSpentSeconds: 90 },
         ])
       );
 
@@ -130,7 +155,6 @@ describe("Quiz Branding", () => {
 
   it("updateBranding saves branding settings", async () => {
     mockDb.select.mockReturnValue(chainable([{ id: 1, userId: 10, orgId: 5 }]));
-    mockDb.update.mockReturnValue(chainable(undefined));
 
     const ctx = { user: { id: 10 } } as unknown as TrpcContext;
     const caller = appRouter.createCaller(ctx);
@@ -149,6 +173,7 @@ describe("Quiz Branding", () => {
   it("getQuizBranding returns branding for published quiz", async () => {
     mockDb.select.mockReturnValue(
       chainable([{
+        orgId: 5, shareToken: "abc123", visibility: "published", isPublished: true,
         brandPrimaryColor: "#ff0000",
         brandBgColor: "#ffffff",
         brandLogoUrl: "https://example.com/logo.png",
@@ -190,7 +215,7 @@ describe("SCORM Export", () => {
         orgId: 5,
         title: "Test Quiz",
         description: "A test",
-        instructions: JSON.stringify([{ id: "q1", type: "multiple_choice", stem: "Q1" }]),
+        instructions: JSON.stringify([{ id: "q1", type: "mcq", stem: "Q1", data: { choices: [{ id: "a", text: "A", correct: true }] } }]),
         passingScore: 70,
         timeLimit: null,
         shuffleQuestions: false,
@@ -234,7 +259,7 @@ describe("SCORM Export", () => {
         orgId: 5,
         title: "Test Quiz",
         description: "A test",
-        instructions: JSON.stringify([{ id: "q1", type: "multiple_choice", stem: "Q1" }]),
+        instructions: JSON.stringify([{ id: "q1", type: "mcq", stem: "Q1", data: { choices: [{ id: "a", text: "A", correct: true }] } }]),
         passingScore: 80,
         timeLimit: 30,
         shuffleQuestions: true,
@@ -253,9 +278,9 @@ describe("Question Bank Export", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockDb.select.mockReset();
-    mockDb.insert.mockReset();
-    mockDb.update.mockReset();
-    mockDb.delete.mockReset();
+    mockDb.insert.mockClear();
+    mockDb.update.mockClear();
+    mockDb.delete.mockClear();
   });
 
   it("rejects a target Question Bank owned by another organization", async () => {
@@ -303,9 +328,8 @@ describe("Question Bank Export", () => {
         }]),
       }]))
       .mockReturnValueOnce(chainable([{ id: 10, orgId: 5, name: "Owned bank" }]))
+      .mockReturnValueOnce(chainable([]))
       .mockReturnValueOnce(chainable([]));
-    mockDb.insert.mockReturnValue(chainable([{ insertId: 88 }]));
-    mockDb.update.mockReturnValue(chainable(undefined));
 
     const ctx = { user: { id: 10, role: "org_admin" } } as unknown as TrpcContext;
     const caller = appRouter.createCaller(ctx);
@@ -337,11 +361,11 @@ describe("Question Bank Export", () => {
         }]),
       }]))
       .mockReturnValueOnce(chainable([{ id: 10, orgId: 5, name: "Owned bank" }]))
-      .mockReturnValueOnce(chainable([{ id: 88 }]));
-    mockDb.update.mockReturnValue(chainable(undefined));
-    mockDb.delete.mockReturnValue(chainable(undefined));
-    mockDb.insert.mockReturnValue(chainable([{ insertId: 99 }]));
+      .mockReturnValueOnce(chainable([{ id: 88, orgId: 5, bankId: 10, sourceQuizId: 1, sourceQuestionId: "q1" }]));
 
+    syntheticDb.seed(quizBankQuestions, [{ id: 88, orgId: 5, bankId: 10, sourceQuizId: 1, sourceQuestionId: "q1", questionText: "Previous authored question" }]);
+    const proposed = { id: "q1", type: "mcq", stem: "Updated question", image: { url: "https://cdn.example.com/updated-stem.png", alt: "Updated stem image" }, data: { choices: [{ id: "a", text: "Updated answer", correct: true, imageUrl: "https://cdn.example.com/updated-answer.png" }] } };
+    const reviewHash = course360LaunchCorrectiveQuestionBankReview({ quizId: 1, bankId: 10, question: proposed, existing: syntheticDb.rows(quizBankQuestions)[0], choices: [], tags: [], folderId: null, tagIds: [] });
     const ctx = { user: { id: 10, role: "org_admin" } } as unknown as TrpcContext;
     const caller = appRouter.createCaller(ctx);
     await expect(caller.quizMaker.exportToQuestionBank({
@@ -349,6 +373,7 @@ describe("Question Bank Export", () => {
       targetBankId: 10,
       questionIds: ["q1"],
       tagIds: [],
+      mergeApprovals: [{ questionId: "q1", reviewHash }],
     })).resolves.toEqual({ exportedCount: 0, updatedCount: 1, bankId: 10 });
 
     expect(mockDb.update).toHaveBeenCalledTimes(1);
@@ -413,9 +438,9 @@ describe("Question-Level Analytics", () => {
       .mockReturnValueOnce(chainable([{ id: 1, userId: 10, orgId: 5, instructions: questionsJson }]))
       .mockReturnValueOnce(
         chainable([
-          { answersJson: JSON.stringify({ q1: ["b"], q2: true }) },   // correct, correct
-          { answersJson: JSON.stringify({ q1: ["a"], q2: true }) },   // incorrect, correct
-          { answersJson: JSON.stringify({ q1: ["b"], q2: false }) },  // correct, incorrect
+          { quizId: 1, status: "completed", answersJson: JSON.stringify({ q1: ["b"], q2: true }) },   // correct, correct
+          { quizId: 1, status: "completed", answersJson: JSON.stringify({ q1: ["a"], q2: true }) },   // incorrect, correct
+          { quizId: 1, status: "completed", answersJson: JSON.stringify({ q1: ["b"], q2: false }) },  // correct, incorrect
         ])
       );
 
@@ -493,8 +518,8 @@ describe("Question-Level Analytics", () => {
       .mockReturnValueOnce(chainable([{ id: 1, userId: 10, orgId: 5, instructions: questionsJson }]))
       .mockReturnValueOnce(
         chainable([
-          { answersJson: "invalid json{{{" },
-          { answersJson: JSON.stringify({ q1: ["a"] }) },
+          { quizId: 1, status: "completed", answersJson: "invalid json{{{" },
+          { quizId: 1, status: "completed", answersJson: JSON.stringify({ q1: ["a"] }) },
         ])
       );
 
@@ -508,12 +533,13 @@ describe("Question-Level Analytics", () => {
   });
 
   it("getQuestionAnalytics rejects for non-owner", async () => {
-    mockDb.select.mockReturnValue(chainable([{ id: 1, userId: 10, orgId: 0 }]));
+    course360LaunchCorrectiveSeedAuthor(syntheticDb, 999, 5);
+    mockDb.select.mockReturnValue(chainable([{ id: 1, userId: 10, orgId: 6 }]));
 
     const ctx = { user: { id: 999 } } as unknown as TrpcContext;
     const caller = appRouter.createCaller(ctx);
     await expect(
       caller.quizMaker.getQuestionAnalytics({ quizId: 1 })
-    ).rejects.toThrow("You do not have access to this quiz");
+    ).rejects.toThrow("Quiz is not owned by the explicitly selected school");
   });
 });

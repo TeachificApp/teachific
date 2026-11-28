@@ -30,6 +30,12 @@ import { handleScheduledEmailCampaignSend } from "../routers/emailCampaignRouter
 import { handleScheduledEmailWorkflowSend } from "../lib/emailWorkflowEngine";
 import { getCanonicalCourse360Url } from "../lib/canonicalCourse360Domain";
 import { bootstrapConfiguredCourse360PaymentLedger, getCourse360PaymentBootstrapStatus } from "../lib/course360PaymentBootstrap";
+import course360SchoolStripeWebhookRouter from "../course360SchoolStripeWebhook";
+import { bootstrapCourse360LaunchSchoolCommerce } from "../lib/course360LaunchSchoolCommerce";
+import { course360LaunchLiveness } from "../lib/course360LaunchReadiness";
+import { configuredCourse360LaunchReadinessHandler } from "../lib/course360LaunchReadinessRuntime";
+import { course360LaunchReadinessRecoveryQueueHandler } from "../lib/course360LaunchReadinessRecovery";
+import { course360LaunchReadinessScormExtract, course360LaunchReadinessScormHealth } from "../lib/course360LaunchReadinessJobs";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -53,6 +59,8 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  // Only local protected-key setup; school merchant endpoints are never provisioned on startup.
+  bootstrapCourse360LaunchSchoolCommerce();
 
   // Verify the existing platform account, endpoint and installed schema before
   // production billing/webhook traffic. Development must explicitly opt in;
@@ -170,6 +178,14 @@ async function startServer() {
     res.json({ status: "ok", timestamp: new Date().toISOString(), paymentBootstrap: getCourse360PaymentBootstrapStatus() });
   });
 
+  // Existing /api/health remains the legacy liveness contract, not paid-launch approval.
+  app.get("/api/live", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(course360LaunchLiveness());
+  });
+  app.get("/api/ready/course360-release", configuredCourse360LaunchReadinessHandler);
+  app.get("/api/ready/course360-reconciliation", course360LaunchReadinessRecoveryQueueHandler);
+
   app.get("/api/platform-identity", (_req, res) => {
     res.json({
       title: process.env.VITE_APP_TITLE ?? "Course360™",
@@ -181,6 +197,7 @@ async function startServer() {
   app.use("/api/stripe", stripeWebhookRouter);
   app.use("/api/webhooks/stripe", embeddedCheckoutWebhookRouter);
   app.use("/api/webhooks/stripe", blueprintPurchaseWebhookRouter);
+  app.use(course360SchoolStripeWebhookRouter);
 
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "3gb" }));
@@ -223,6 +240,11 @@ async function startServer() {
   // Scheduled email campaign delivery. The platform scheduler posts here; do not use in-process timers.
   app.post("/api/scheduled/send-email-campaign", handleScheduledEmailCampaignSend);
   app.post("/api/scheduled/send-email-workflow", handleScheduledEmailWorkflowSend);
+
+  // Existing handlers behind supported managed-job authentication and exact reviewed task binding.
+  // Mounting is not scheduling or proof of durable extraction completion.
+  app.post("/api/scheduled/scorm-extract", course360LaunchReadinessScormExtract);
+  app.post("/api/scheduled/scorm-health-check", course360LaunchReadinessScormHealth);
 
   // Rich-text HTML processing — uploads embedded base64 images to S3
   app.use("/api/process-rich-text-html", processRichTextHtmlRouter);

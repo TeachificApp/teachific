@@ -1390,10 +1390,10 @@ function OrgLimitsInlinePanel({
     </div>
   );
 }
-
 // ─── Users Tab ───────────────────────────────────────────────────────────────
 function UsersTab() {
-  const { data: users = [], refetch } = trpc.platformAdmin.listUsers.useQuery();
+  const { data: userRows = [], refetch } = trpc.platformAdmin.listUsers.useQuery();
+  const users = userRows.filter((user): user is NonNullable<typeof user> => user !== null);
   const { data: orgs = [] } = trpc.platformAdmin.listOrgs.useQuery();
   const [editUser, setEditUser] = useState<typeof users[0] | null>(null);
   const [editForm, setEditForm] = useState<{ name?: string; email?: string; role?: "site_owner" | "site_admin" | "org_super_admin" | "org_admin" | "member" }>({});

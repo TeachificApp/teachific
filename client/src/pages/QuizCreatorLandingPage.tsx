@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { course360AppPurchaseLoginPath } from "@shared/course360AppPurchaseIntent";
-import { Course360AppSkuSelector } from "@/components/Course360AppSkuSelector";
+import { course360AppPurchaseLoginPath, readCourse360AppPurchaseIntent, type Course360PurchaseTier } from "@shared/course360AppPurchaseIntent";
+import { Course360LaunchPaidToolsOfferSelection } from "@/components/Course360LaunchPaidToolsOfferSelection";
 import { Link } from "wouter";
 import { COURSE360_PRICES, course360AnnualSavings } from "@shared/course360Pricing";
 import { formatCourse360Dollars } from "@shared/course360PriceDisplay";
@@ -160,7 +160,9 @@ const PLANS = [
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function QuizCreatorLandingPage() {
-  const [billing, setBilling] = useState<"monthly" | "annual">("monthly");
+  const [initialSelection] = useState(() => readCourse360AppPurchaseIntent("quiz_creator", window.location.search));
+  const [accessTier, setAccessTier] = useState<Course360PurchaseTier>(initialSelection?.tier ?? "desktop");
+  const [billing, setBilling] = useState<"monthly" | "annual">(initialSelection?.interval ?? "monthly");
 
   return (
     <div className="min-h-screen bg-[#0b1d35] text-white font-sans">
@@ -187,7 +189,7 @@ export default function QuizCreatorLandingPage() {
                 Sign In
               </Button>
             </Link>
-            <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: "desktop", interval: billing })}>
+            <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
               <Button size="sm" className=" font-semibold rounded-lg px-4">
                 Start Free Trial
               </Button>
@@ -220,8 +222,9 @@ export default function QuizCreatorLandingPage() {
             portable, encrypted .quiz file that belongs to you.
           </p>
 
+          <div className="mb-6"><Course360LaunchPaidToolsOfferSelection app="quiz_creator" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} /></div>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: "desktop", interval: billing })}>
+            <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
               <Button className=" font-bold text-lg px-10 py-4 rounded-xl h-auto">
                 Start Free Trial — No Card Required
                 <ArrowRight className="ml-2 w-5 h-5" />
@@ -344,7 +347,7 @@ export default function QuizCreatorLandingPage() {
                 engineering training, and technical certification programs. Course360™ Quiz Creator™ provides
                 a focused workspace for building these interactions.
               </p>
-              <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: "desktop", interval: billing })}>
+              <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
                 <Button className=" font-bold px-8 py-3 rounded-xl h-auto">
                   Try the Hotspot Editor Free
                 </Button>
@@ -380,7 +383,7 @@ export default function QuizCreatorLandingPage() {
 
       {/* ── Pricing ── */}
       <section id="pricing" className="py-24 px-6">
-        <div className="max-w-6xl mx-auto mb-8"><Course360AppSkuSelector app="quiz_creator" /></div>
+        <div className="max-w-6xl mx-auto mb-8"><Course360LaunchPaidToolsOfferSelection app="quiz_creator" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} /></div>
         <div className="max-w-5xl mx-auto">
           <div className="text-center mb-12">
             <Badge className="mb-4 bg-teal-500/20 text-teal-300 border-teal-500/30">
@@ -434,6 +437,7 @@ export default function QuizCreatorLandingPage() {
 
                 <div>
                   <h3 className="text-xl font-black text-white mb-1">{plan.name}</h3>
+                  {plan.monthlyPrice !== null && <p className="text-xs text-teal-200">Retained Desktop reference card. Purchase uses the selected mode and price above.</p>}
                   <p className="text-white/50 text-sm">{plan.description}</p>
                 </div>
 
@@ -455,7 +459,7 @@ export default function QuizCreatorLandingPage() {
                   )}
                 </div>
 
-                <Link href={plan.id === "enterprise" ? "mailto:sales@course360.app" : course360AppPurchaseLoginPath({ app: "quiz_creator", tier: "desktop", interval: billing })}>
+                <Link href={plan.id === "enterprise" ? "mailto:sales@course360.app" : course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
                   <Button
                     className={`w-full font-semibold rounded-xl py-3 h-auto ${
                       plan.highlight
@@ -545,7 +549,7 @@ export default function QuizCreatorLandingPage() {
                 authoring power to build assessments that are as sophisticated as the subjects you teach.
               </p>
               <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: "desktop", interval: billing })}>
+                <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
                   <Button className=" font-bold text-lg px-10 py-4 rounded-xl h-auto">
                     Start Your Free Trial
                     <ArrowRight className="ml-2 w-5 h-5" />

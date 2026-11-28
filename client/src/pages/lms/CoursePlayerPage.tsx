@@ -773,7 +773,7 @@ export default function CoursePlayerPage() {
       await updateProgress.mutateAsync({
         courseId,
         lessonId: currentLesson.id,
-        status: "completed",
+        completed: true,
       });
       utils.lms.enrollments.progress.invalidate({ courseId });
       // Show completion banner if configured

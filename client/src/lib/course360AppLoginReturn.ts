@@ -4,7 +4,9 @@ export function getCourse360MainAppReturnUrl(returnPath: string, currentOrigin: 
   if (!returnPath.startsWith("/") || returnPath.startsWith("//") || /\\|%5c|%2f|[\u0000-\u001f]/i.test(returnPath)) return null;
   try {
     const destination = new URL(returnPath, "https://course360.app");
-    if (destination.origin !== "https://course360.app" || !MAIN_APP_PATH.test(destination.pathname)) return null;
+    // The paid-school claim page exists only on the platform, never a school host.
+    const approvedPlatformClaim = destination.pathname === "/account-setup";
+    if (destination.origin !== "https://course360.app" || (!MAIN_APP_PATH.test(destination.pathname) && !approvedPlatformClaim)) return null;
     const current = new URL(currentOrigin);
     const local = current.hostname === "localhost" || current.hostname === "127.0.0.1";
     const preview = /\.(?:manus\.computer|manus\.space)$/.test(current.hostname);

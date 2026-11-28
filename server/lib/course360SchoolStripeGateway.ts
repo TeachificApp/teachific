@@ -3,6 +3,7 @@ import Stripe from "stripe";
 import { and, eq } from "drizzle-orm";
 import { course360SchoolStripeEndpoints as endpoints } from "./course360HostedCheckoutTables";
 import type { HostedGateway } from "./course360HostedCheckout";
+import { openCourse360LaunchSchoolCommerceSetting } from "./course360LaunchSchoolCommerceGateway";
 
 type Bootstrap = { encryptionKey: Buffer; connectApiKey?: string };
 let bootstrap: Bootstrap | undefined;
@@ -33,6 +34,12 @@ export async function provisionCourse360SchoolStripeEndpoint(db: any, input: { o
   if (input.gateway !== "own_gateway" && input.gateway !== "connect") throw new Error("Unsupported school gateway");
   const key = input.gateway === "own_gateway" ? input.merchantApiKey : configured().connectApiKey;
   if (!key) throw new Error("School endpoint API key unavailable"); assertKeyMode(key, input.livemode);
+  const prior = await db.select().from(endpoints).where(and(eq(endpoints.orgId, input.orgId), eq(endpoints.gateway, input.gateway), eq(endpoints.accountId, input.accountId), eq(endpoints.livemode, Number(input.livemode)), eq(endpoints.active, 1)));
+  if (prior.length > 1) throw new Error("Ambiguous school endpoint requires owner-mediated recovery");
+  if (prior.length === 1) {
+    if (open(prior[0].signingSecretCiphertext, prior[0], "webhook") !== input.signingSecret || input.gateway === "own_gateway" && open(prior[0].merchantKeyCiphertext, prior[0], "merchant") !== key) throw new Error("Endpoint or merchant rotation requires reviewed continuity; existing bindings were preserved");
+    return { endpointId: prior[0].id };
+  }
   const row = { id: randomUUID(), orgId: input.orgId, gateway: input.gateway, accountId: input.accountId, livemode: Number(input.livemode), active: 1 };
   await db.insert(endpoints).values({ ...row, signingSecretCiphertext: seal(input.signingSecret, row, "webhook"), merchantKeyCiphertext: input.gateway === "own_gateway" ? seal(key, row, "merchant") : null });
   return { endpointId: row.id };
@@ -57,7 +64,7 @@ export async function resolveRegisteredCourse360HostedGateway(db: any, orgId: nu
 }
 
 /** Prefer protected merchant keys for new checkout; select only the owning school's saved gateway.
- * Missing registry is returned to the existing legacy resolver; ambiguous configuration never falls back.
+ * Missing registry fails new charges closed in the hosted caller; ambiguous configuration never falls back.
  */
 export async function resolveProtectedCourse360CheckoutGateway(db: any, org: any): Promise<HostedGateway | null> {
   const gateway = org.paymentGateway === "own_gateway" ? "own_gateway" : org.paymentGateway === "teachific_pay" && org.stripeConnectStatus === "active" ? "connect" : null;
@@ -67,6 +74,10 @@ export async function resolveProtectedCourse360CheckoutGateway(db: any, org: any
   const rows = await db.select().from(endpoints).where(and(...clauses));
   if (!rows.length) return null;
   if (rows.length !== 1) throw new Error("School checkout requires one explicit protected account/mode endpoint");
+  if (gateway === "own_gateway" && org.ownStripeSecretKeyEncrypted) {
+    const saved = openCourse360LaunchSchoolCommerceSetting(org.id, org.ownStripeSecretKeyEncrypted);
+    if (saved !== open(rows[0].merchantKeyCiphertext, rows[0], "merchant")) throw new Error("Selected own gateway changed; verify and register the selected merchant before new checkout");
+  }
   return (await resolveCourse360SchoolStripeEndpoint(db, rows[0].id)).gateway;
 }
 /** Historical account resolution deliberately does not follow a school's newly selected gateway. */

@@ -1,3 +1,4 @@
+import { Course360LaunchRepairInvitation } from "./Course360LaunchRepairInvitation";
 import { useAuth } from "@/_core/hooks/useAuth";
 import StudentLayout from "./StudentLayout";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -83,6 +84,7 @@ import { OrgThemeProvider } from "@/contexts/OrgThemeContext";
 import { ProductSwitcher } from "./ProductSwitcher";
 import { OrgSwitcher } from "./OrgSwitcher";
 import { COURSE360_PLATFORM_LOGO_ALT, COURSE360_PLATFORM_LOGO_URL } from "@/config/platformBrand";
+import { course360LaunchOwnerCanManageSchool } from "@/lib/course360LaunchOwnerNavigation";
 
 // ─── Impersonation Banner ────────────────────────────────────────────────────
 function ImpersonationBanner({ userName }: { userName: string }) {
@@ -121,6 +123,7 @@ type NavItem = {
   external?: boolean;
   adminOnly?: boolean;
   ownerOnly?: boolean;
+  schoolAdminOnly?: boolean;
   subItems?: NavSubItem[];
 };
 type NavGroup = {
@@ -304,13 +307,13 @@ const navGroups: NavGroup[] = [
         icon: LayoutTemplate,
         label: "Edit Home Page",
         path: "/lms/school/landing-builder",
-        adminOnly: true,
+        schoolAdminOnly: true,
       },
       {
         icon: Settings,
         label: "Settings",
         path: "/lms/settings",
-        adminOnly: true,
+        schoolAdminOnly: true,
       },
     ],
   },
@@ -390,14 +393,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   if (loading || (user && orgLoading)) return <DashboardLayoutSkeleton />;
 
   // Regular members (role: member or user) get the student layout — no admin sidebar
-  const isAdminRole = (
-    user?.role === "site_owner" ||
-    user?.role === "site_admin" ||
-    user?.role === "org_super_admin" ||
-    orgCtx?.role === "org_admin"
-  );
+  const isAdminRole = course360LaunchOwnerCanManageSchool(user?.role, orgCtx?.role);
   if (user && !isAdminRole) {
-    return <StudentLayout>{children}</StudentLayout>;
+    // A learner may explicitly own a different, newly claimed school. Keep its
+    // switch control reachable, without exposing admin navigation for this one.
+    // OrgSwitcher independently renders nothing for users with no admin schools.
+    return <StudentLayout><OrgSwitcher /><Course360LaunchRepairInvitation />{children}</StudentLayout>;
   }
 
   if (!user) {
@@ -445,7 +446,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       } : undefined}
     >
       <SidebarProvider style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
-        <DashboardLayoutContent setSidebarWidth={setSidebarWidth} cmeEnabled={Boolean(orgCtx?.cmeEnabled)}>
+        <DashboardLayoutContent setSidebarWidth={setSidebarWidth} cmeEnabled={Boolean(orgCtx?.cmeEnabled)} schoolAdmin={isAdminRole}>
+          <Course360LaunchRepairInvitation />
           {children}
         </DashboardLayoutContent>
       </SidebarProvider>
@@ -457,10 +459,12 @@ function DashboardLayoutContent({
   children,
   setSidebarWidth,
   cmeEnabled,
+  schoolAdmin,
 }: {
   children: React.ReactNode;
   setSidebarWidth: (w: number) => void;
   cmeEnabled: boolean;
+  schoolAdmin: boolean;
 }) {
   const { user, logout } = useAuth();
   const [location, setLocation] = useLocation();
@@ -606,6 +610,7 @@ function DashboardLayoutContent({
                       .filter((item) => {
                         if (item.ownerOnly && !isOwner) return false;
                         if (item.adminOnly && !isAdmin) return false;
+                        if (item.schoolAdminOnly && !schoolAdmin) return false;
                         return true;
                       })
                       .map((item) => {
@@ -779,7 +784,7 @@ function DashboardLayoutContent({
                   <div className="hidden sm:flex flex-col items-start min-w-0 max-w-[140px]">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-medium truncate leading-none">{user?.name || "User"}</span>
-                      {(isAdmin || user?.role === "org_admin") && (
+                      {(isAdmin || schoolAdmin) && (
                         <Badge variant="secondary" className="text-[9px] px-1 py-0 h-4 shrink-0">
                           {isOwner ? "Owner" : user?.role === "site_admin" ? "Admin" : "Org Admin"}
                         </Badge>

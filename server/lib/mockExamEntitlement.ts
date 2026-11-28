@@ -1,4 +1,4 @@
-import { hasUsableSubscriptionStatus } from "../../shared/subscriptionEntitlement";
+import { hasUsableSubscriptionStatus, hasUsableSchoolSubscription, type Course360SchoolSubscription } from "../../shared/subscriptionEntitlement";
 
 export const MOCK_EXAM_PLAN_TIERS = ["pro", "enterprise"] as const;
 
@@ -11,6 +11,7 @@ export function canUseMockExams(plan: string | null | undefined): boolean {
 export function canUseMockExamSubscription(
   plan: string | null | undefined,
   status: string | null | undefined,
+  subscription?: Course360SchoolSubscription | null,
 ): boolean {
-  return canUseMockExams(plan) && hasUsableSubscriptionStatus(status);
+  return canUseMockExams(plan) && (subscription === undefined ? hasUsableSubscriptionStatus(status) : hasUsableSchoolSubscription(subscription));
 }

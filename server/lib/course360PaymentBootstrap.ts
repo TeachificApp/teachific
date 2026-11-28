@@ -59,8 +59,19 @@ export function getCourse360PaymentBootstrapStatus(): Readonly<BootstrapStatus> 
 /** Called once during startup before billing/webhook routes accept traffic. No timers or DDL. */
 export function bootstrapConfiguredCourse360PaymentLedger(): Promise<void> {
   if (startup) return startup;
-  status = { state: "verifying", verifiedAt: null, reason: null };
-  startup = (async () => {
+  startup = refreshCourse360LaunchReadinessPaymentBootstrap();
+  return startup;
+}
+let verification: Promise<void> | undefined;
+/** Explicit protected readiness operation only. Re-check current account/endpoint/schema;
+ * never creates provider objects, changes keys, applies DDL or invalidates identities. */
+export function refreshCourse360LaunchReadinessPaymentBootstrap(): Promise<void> {
+  if (verification) return verification;
+  // Do not transiently deny already verified customer traffic merely because an
+  // operator requests a probe. The probe still awaits current verification and
+  // replaces status with blocked if it fails; startup remains fail-closed.
+  if (status.state !== "ready") status = { state: "verifying", verifiedAt: null, reason: null };
+  verification = (async () => {
     const [{ getStripe, getPlatformPaymentReadiness }, { getDb }, tables, capabilities] = await Promise.all([
       import("../stripePlans"), import("../db"), import("./course360PaymentTables"), import("./course360AppCapabilities"),
     ]);
@@ -87,6 +98,6 @@ export function bootstrapConfiguredCourse360PaymentLedger(): Promise<void> {
     status = { state: "blocked", verifiedAt: null, reason: error instanceof Course360PaymentBootstrapError ? error.category : "configuration" };
     // Do not disclose raw provider errors, SQL, credentials or user records.
     console.warn("[Course360 Payments] Ledger bootstrap blocked:", status.reason);
-  });
-  return startup;
+  }).finally(() => { verification = undefined; });
+  return verification;
 }

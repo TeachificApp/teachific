@@ -144,7 +144,7 @@ async function grantCanonicalHostedAccess(db: any, purchase: HostedPurchase, con
     }
     case "webinar": await grantWebinar(db, purchase, purchase.contentId, user, periodEnd); break;
     case "download": {
-      await db.insert(digitalOrders).values({ productId: purchase.contentId, priceId: purchase.pricingOptionId ?? content.primaryPriceId ?? 0, orgId: purchase.orgId, buyerEmail: user.email, buyerName: user.name, amount, currency: purchase.currency, status: "paid", paymentRef: purchase.stripePaymentIntentId ?? purchase.stripeSessionId ?? purchase.id, downloadToken: randomBytes(24).toString("hex"), paidAt: new Date() });
+      await db.insert(digitalOrders).values({ productId: purchase.contentId, priceId: purchase.pricingOptionId ?? content.primaryPriceId ?? 0, orgId: purchase.orgId, buyerEmail: user.email, buyerName: user.name, amount, currency: purchase.currency, status: "paid", paymentRef: purchase.stripePaymentIntentId ?? purchase.stripeSessionId ?? purchase.id, downloadToken: randomBytes(24).toString("hex"), paidAt: new Date(), accessExpiresAt: periodEnd, maxDownloads: content.defaultMaxDownloads ?? null });
       await grantDownload(db, purchase, purchase.contentId, periodEnd);
       break;
     }
@@ -192,7 +192,8 @@ export async function reconcileCourse360HostedSignedSession(input: Course360Host
   const [purchase] = await db.select().from(purchases).where(eq(purchases.id, id)).limit(1);
   if (!purchase) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Hosted purchase is missing; reconciliation must retry." });
   const [org] = await db.select().from(organizations).where(eq(organizations.id, purchase.orgId)).limit(1);
-  const gateway = input.gateway ?? await resolveProtectedCourse360PurchaseGateway(db, purchase) ?? await resolveCourse360HostedGateway(org, ENV.stripeSecretKey, db);
+  const gateway = input.gateway ?? await resolveProtectedCourse360PurchaseGateway(db, purchase);
+  if (!gateway) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Original school payment account needs owner-mediated recovery; no merchant inference or replacement charge." });
   if (!input.verifiedAccountId || input.verifiedAccountId !== gateway.accountId) throw new TRPCError({ code: "FORBIDDEN", message: "Verified event account mismatch." });
   // Fresh authoritative retrieval also recovers asynchronous payments; all calls use the stored school's account.
   const session = await gateway.stripe.checkout.sessions.retrieve(signedSession.id, { expand: ["subscription", "payment_intent"] }, gateway.requestOptions);
@@ -234,6 +235,9 @@ export async function commitHostedGrant(db: any, purchase: HostedPurchase, conte
     if (locked.status === "completed") return { handled: true, success: true, alreadyGranted: true, purchaseId: purchase.id, orgId: purchase.orgId, userId: purchase.userId, contentType: purchase.contentType, slug: purchase.contentSlug };
     const currentContent = await resolveHostedOwnedContent(tx, purchase.contentType as HostedContentType, purchase.contentId, purchase.orgId);
     await assertHostedIncludedContentScope(tx, purchase.contentType as HostedContentType, currentContent);
+    if (!recurring && ["course", "download"].includes(purchase.contentType)) {
+      periodEnd = course360LaunchSchoolCommerceOneTimeCutoff(currentContent, purchase.contentType, locked.createdAt);
+    }
     if (recurring) {
       if (!["course", "membership", "membership_plan", "bundle", "download", "webinar"].includes(purchase.contentType)) throw new Error("Recurring hosted family needs a finite source adapter");
       // Fetch under the purchase lock: a preceding delayed confirmation cannot grant stale active state after cancellation.
@@ -254,4 +258,15 @@ export async function commitHostedGrant(db: any, purchase: HostedPurchase, conte
 export async function fulfillCourse360HostedFreePurchase(db: any, purchase: HostedPurchase, content: any) {
   if (purchase.unitPrice !== "0.00" || purchase.zeroPaymentEligible !== 1 || purchase.gateway !== "free" || purchase.pricingType === "payment_plan" || purchase.selectedBumpIds) throw new Error("Ineligible free purchase");
   return commitHostedGrant(db, { ...purchase, amount: "0.00" }, content, null);
+}
+
+/** Reservation timestamp anchors configured duration; replay never extends access. */
+export function course360LaunchSchoolCommerceOneTimeCutoff(content: any, family: string, reservedAt: any): Date | null {
+  const days = family === "download" ? content.defaultAccessDays : content.accessDurationDays;
+  if (days == null || days === 0) return null;
+  const anchor = new Date(reservedAt).getTime();
+  if (!Number.isSafeInteger(days) || days < 0 || !Number.isFinite(anchor)) throw new Error("Configured purchase duration requires a finite reservation timestamp");
+  const end = anchor + days * 86400000;
+  if (!Number.isSafeInteger(end) || end > Date.UTC(2038, 0, 19, 3, 14, 7)) throw new Error("Configured purchase duration exceeds supported finite boundary");
+  return new Date(end);
 }

@@ -1,3 +1,4 @@
+import { claimCourse360LaunchPaidToolsRecipient, completeCourse360LaunchPaidToolsRecipient } from "../lib/course360LaunchPaidToolsDelivery";
 /**
  * emailCampaignRouter — Platform email campaigns and user interest preferences
  *
@@ -19,7 +20,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { Request, Response } from "express";
 import { parse as parseCookie } from "cookie";
-import { eq, and, desc, sql, inArray } from "drizzle-orm";
+import { eq, and, desc, sql, inArray, isNull } from "drizzle-orm";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
 import { getDb, getOrgIdForUserWithFallback, requireOrgAdmin } from "../db";
 import { invokeLLM } from "../_core/llm";
@@ -64,7 +65,8 @@ import {
   pickAbVariant,
   type AudienceFilter,
 } from "../../shared/emailCampaignAudience";
-import { sendEmail } from "../_core/email";
+import { sendEmail, sendEmailViaOrg } from "../_core/email";
+import { assertCourse360LaunchPaidToolsMarketing, course360LaunchPaidToolsClaimOwned, course360LaunchPaidToolsRecipientSuppressed, requireCourse360LaunchPaidToolsMarketingOrg } from "../lib/course360LaunchPaidToolsMarketing";
 import { randomBytes } from "crypto";
 import { addToSendGridGlobalUnsubscribes } from "../lib/sendgridSuppressions";
 import { normalizeCampaignEmailHtml, wrapInBrandedCampaignEmail } from "../../shared/emailCampaignLayout";
@@ -231,21 +233,17 @@ type EmailMarketingActor = { id: number; role: string };
 type EmailMarketingDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
 async function requireActiveEmailMarketingOrg(user: EmailMarketingActor): Promise<number> {
-  const orgId = await getOrgIdForUserWithFallback(user.id, user.role);
-  if (!orgId) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "No active organization is available for email campaigns." });
-  }
-  return requireOrgAdmin(user.id, user.role, orgId);
+  return requireCourse360LaunchPaidToolsMarketingOrg(user);
 }
 
 async function assertCampaignAbTestEntitlement(db: EmailMarketingDb, filter: AudienceFilter, orgId: number) {
   if (!filter.abTest?.enabled) return;
   const [subscription] = await db
-    .select({ plan: orgSubscriptions.plan, status: orgSubscriptions.status })
+    .select()
     .from(orgSubscriptions)
     .where(eq(orgSubscriptions.orgId, orgId))
     .limit(1);
-  if (!canUseEmailCampaignAbTests(subscription?.plan, subscription?.status)) {
+  if (!canUseEmailCampaignAbTests(subscription?.plan, subscription?.status, subscription ?? null)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Campaign A/B testing is available on active Pro and Enterprise plans.",
@@ -505,6 +503,7 @@ async function validateAudienceScopeForOrg(db: EmailMarketingDb, filter: Audienc
   await validateAudienceAdvancedResourcesForOrg(db, filter, orgId);
   await validateAudienceAdditionalResourcesForOrg(db, filter, orgId);
   await validateAudienceEngagementCampaignsForOrg(db, filter, orgId);
+  await assertCourse360LaunchPaidToolsMarketing(orgId, db);
   await assertCampaignAbTestEntitlement(db, filter, orgId);
 }
 
@@ -522,7 +521,7 @@ function getSessionTokenFromCookieHeader(cookieHeader: string | string[] | undef
 }
 
 function errorMessageForLog(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return error instanceof TRPCError && ["FORBIDDEN", "BAD_REQUEST", "NOT_FOUND", "CONFLICT"].includes(error.code) ? error.message : "Email operation failed. Review the saved task and delivery receipt with the school owner; provider details are withheld.";
 }
 
 const CAMPAIGN_TEST_SEND_WINDOW_MS = 10 * 60 * 1000;
@@ -723,12 +722,13 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
     .from(emailCampaigns)
     .where(eq(emailCampaigns.id, campaignId))
     .limit(1);
-  if (!campaign) return;
+  if (!campaign || !["draft", "scheduled"].includes(campaign.status)) return;
+  if (campaign.status === "scheduled" && (!campaign.scheduledAt || new Date(campaign.scheduledAt).getTime() > Date.now())) return;
   if (!campaign.orgId) {
     await db
       .update(emailCampaigns)
       .set({ status: "failed", errorMessage: "Campaign is not assigned to an organization." })
-      .where(eq(emailCampaigns.id, campaignId));
+      .where(and(eq(emailCampaigns.id, campaignId), campaign.orgId == null ? isNull(emailCampaigns.orgId) : eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, campaign.status)));
     return;
   }
   const [organization] = await db
@@ -740,7 +740,7 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
     await db
       .update(emailCampaigns)
       .set({ status: "failed", errorMessage: "Campaign organization is inactive." })
-      .where(eq(emailCampaigns.id, campaignId));
+      .where(and(eq(emailCampaigns.id, campaignId), eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, campaign.status)));
     return;
   }
   const orgContext = await getEmailCampaignOrgContext(db, campaign.orgId);
@@ -752,16 +752,17 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
     await db
       .update(emailCampaigns)
       .set({ status: "failed", errorMessage: "Invalid audience filter JSON." })
-      .where(eq(emailCampaigns.id, campaignId));
+      .where(and(eq(emailCampaigns.id, campaignId), eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, campaign.status)));
     return;
   }
   try {
+    await validateAudienceScopeForOrg(db, filter, campaign.orgId);
     await assertCampaignAbTestEntitlement(db, filter, campaign.orgId);
   } catch (error) {
     await db
       .update(emailCampaigns)
       .set({ status: "failed", errorMessage: errorMessageForLog(error) })
-      .where(eq(emailCampaigns.id, campaignId));
+      .where(and(eq(emailCampaigns.id, campaignId), eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, campaign.status)));
     return;
   }
 
@@ -777,16 +778,21 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
     senderEmail = campaign.fromEmail ?? undefined;
   }
 
-  await db
+  const claim = await db
     .update(emailCampaigns)
     .set({ status: "sending" })
-    .where(eq(emailCampaigns.id, campaignId));
+    .where(and(eq(emailCampaigns.id, campaignId), eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, campaign.status)));
+  if (!course360LaunchPaidToolsClaimOwned(claim)) return;
+  try {
 
   const recipients = await resolveRecipients(filter, campaignId, campaign.orgId);
   let sent = 0;
   let failed = 0;
 
   for (const recipient of recipients) {
+    await assertCourse360LaunchPaidToolsMarketing(campaign.orgId, db);
+    if (await course360LaunchPaidToolsRecipientSuppressed(db, campaign.orgId, recipient.email)) continue;
+    if (!await claimCourse360LaunchPaidToolsRecipient(db, campaign.orgId, campaignId, recipient.email)) continue;
     const variant = pickAbVariant(recipient.email, filter.abTest, campaignId);
     const subject = variant?.subject?.trim() || campaign.subject;
     let html = variant?.htmlBody?.trim()
@@ -830,7 +836,7 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
     html = wrapLinksForTracking(html, campaignId, recipientKey, variantKey, orgContext.baseUrl);
 
     const displayName = recipient.displayName || recipient.name || recipient.email;
-    const ok = await sendEmail({
+    const ok = await sendEmailViaOrg({
       to: { name: displayName, email: recipient.email },
       subject,
       htmlBody: html,
@@ -838,7 +844,8 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
       fromName: senderName,
       fromEmail: senderEmail,
       listUnsubscribeUrl: listUnsubscribeApiUrl,
-    });
+    }, campaign.orgId);
+    await completeCourse360LaunchPaidToolsRecipient(db, campaign.orgId, campaignId, recipient.email, ok ? "accepted" : "uncertain");
     if (ok) {
       sent++;
       // Tag this log entry with the campaign ID
@@ -861,7 +868,10 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
       errorMessage:
         failed > 0 ? `${failed} of ${recipients.length} emails failed to send.` : null,
     })
-    .where(eq(emailCampaigns.id, campaignId));
+    .where(and(eq(emailCampaigns.id, campaignId), eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, "sending")));
+  } catch {
+    await db.update(emailCampaigns).set({ status: "failed", errorMessage: "Delivery failed or acceptance is uncertain. Review provider receipts before retrying." }).where(and(eq(emailCampaigns.id, campaignId), eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, "sending")));
+  }
 }
 
 // ─── Scheduled campaign cron ──────────────────────────────────────────────────
@@ -911,7 +921,7 @@ export const emailCampaignRouter = router({
     const [branding, subscriptionRows] = await Promise.all([
       getEmailCampaignOrgContext(db, orgId),
       db
-        .select({ plan: orgSubscriptions.plan, status: orgSubscriptions.status })
+        .select()
         .from(orgSubscriptions)
         .where(eq(orgSubscriptions.orgId, orgId))
         .limit(1),
@@ -923,7 +933,7 @@ export const emailCampaignRouter = router({
       logoUrl: branding.logoUrl,
       baseUrl: branding.baseUrl ?? null,
       timezone: branding.timezone,
-      canUseAbTesting: canUseEmailCampaignAbTests(subscription?.plan, subscription?.status),
+      canUseAbTesting: canUseEmailCampaignAbTests(subscription?.plan, subscription?.status, subscription ?? null),
     };
   }),
 
@@ -1138,6 +1148,7 @@ export const emailCampaignRouter = router({
       const orgId = await requireActiveEmailMarketingOrg(ctx.user);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await assertCourse360LaunchPaidToolsMarketing(orgId, db);
 
       await validateAudienceScopeForOrg(db, input.audienceFilter, orgId);
 
@@ -1169,7 +1180,7 @@ export const emailCampaignRouter = router({
         previewText: input.previewText ?? null,
         audienceFilter: JSON.stringify(input.audienceFilter),
         recipientCount: recipients.length,
-        status: "sending",
+        status: "draft",
         headerTitle: input.headerTitle ?? null,
         headerSubtext: input.headerSubtext ?? null,
         headerColor: input.headerColor ?? null,
@@ -1177,10 +1188,8 @@ export const emailCampaignRouter = router({
       });
       const campaignId = (result as any).insertId as number;
 
-      // Send (fire and forget — status updated inside executeCampaignSend)
-      executeCampaignSend(campaignId).catch((err) =>
-        console.error(`[EmailCampaign] Send error for campaign #${campaignId}:`, err),
-      );
+      // Await the claimed dispatch: request termination cannot silently drop delivery.
+      await executeCampaignSend(campaignId);
 
       return { campaignId, recipientCount: recipients.length };
     }),
@@ -1209,6 +1218,7 @@ export const emailCampaignRouter = router({
       const orgId = await requireActiveEmailMarketingOrg(ctx.user);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await assertCourse360LaunchPaidToolsMarketing(orgId, db);
 
       const orgContext = await getEmailCampaignOrgContext(db, orgId);
       let scheduledAt: Date;
@@ -1311,6 +1321,7 @@ export const emailCampaignRouter = router({
       const orgId = await requireActiveEmailMarketingOrg(ctx.user);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await assertCourse360LaunchPaidToolsMarketing(orgId, db);
       const campaign = await requireCampaignForOrg(db, input.id, orgId);
       if (campaign.status !== "scheduled") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Only a scheduled campaign can be rescheduled." });
@@ -1350,7 +1361,7 @@ export const emailCampaignRouter = router({
       }, sessionToken);
 
       try {
-        await db
+        const saved = await db
           .update(emailCampaigns)
           .set({
             name: campaignNameForSubject(input.subject),
@@ -1373,6 +1384,7 @@ export const emailCampaignRouter = router({
             headerEnabled: input.headerEnabled ?? true,
           })
           .where(and(eq(emailCampaigns.id, campaign.id), eq(emailCampaigns.orgId, orgId), eq(emailCampaigns.status, "scheduled")));
+        if (!course360LaunchPaidToolsClaimOwned(saved)) throw new TRPCError({ code: "CONFLICT", message: "Campaign was claimed while rescheduling. Reload before retrying." });
       } catch (error) {
         try { await deleteHeartbeatJob(job.taskUid, sessionToken); } catch { /* orphan prevention is best effort */ }
         throw error;
@@ -2296,6 +2308,7 @@ export const emailCampaignRouter = router({
       const orgId = await requireActiveEmailMarketingOrg(ctx.user);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await assertCourse360LaunchPaidToolsMarketing(orgId, db);
       const audienceFilter = AudienceFilterSchema.parse(input.audienceFilter ?? {});
       await validateAudienceScopeForOrg(db, audienceFilter, orgId);
       await validateSenderProfileForOrg(db, input.senderProfileId, orgId);
@@ -2331,7 +2344,8 @@ export const emailCampaignRouter = router({
               : "Only draft campaigns can be updated.",
           });
         }
-        await db.update(emailCampaigns).set(vals).where(and(eq(emailCampaigns.id, input.id), eq(emailCampaigns.orgId, orgId)));
+        const saved = await db.update(emailCampaigns).set(vals).where(and(eq(emailCampaigns.id, input.id), eq(emailCampaigns.orgId, orgId), eq(emailCampaigns.status, "draft")));
+        if (!course360LaunchPaidToolsClaimOwned(saved)) throw new TRPCError({ code: "CONFLICT", message: "Campaign changed while saving. Reload before retrying." });
         return { id: input.id };
       } else {
         const [r] = await db.insert(emailCampaigns).values({ ...vals, orgId, createdBy: ctx.user.id, sentByUserId: ctx.user.id });

@@ -54,6 +54,7 @@ function QuizRunner({ lesson, courseSlug, onComplete, submitQuizLabel = "Submit 
       setSubmitted(true);
       if (data.passed) {
         toast.success(`Quiz passed! Score: ${data.score}% — Great work!`);
+        if (data.completionRequired) toast.info(data.completionRequired);
         onComplete();
       } else {
         toast.error(`Score: ${data.score}% — ${data.passingScore}% required to pass`);
@@ -78,7 +79,7 @@ function QuizRunner({ lesson, courseSlug, onComplete, submitQuizLabel = "Submit 
           <p className={cn("font-semibold text-lg", result.passed ? "text-green-700" : "text-red-700")}>
             {result.passed ? "✓ Passed!" : "✗ Not passed"} — Score: {result.score}%
           </p>
-          {!result.passed && quiz.allowRetakes && (
+          {!result.passed && quiz.allowRetakes && (result.attemptsRemaining == null || result.attemptsRemaining > 0) && (
             <Button size="sm" variant="outline" className="mt-3 border-gray-300 text-gray-700 hover:bg-gray-50" onClick={handleRetake}>Retake Quiz</Button>
           )}
         </div>
@@ -216,7 +217,10 @@ function InlineLessonQuiz({
       });
       setSelected(restored);
     }
-    if (savedAttempt) setSubmitted(true);
+    if (savedAttempt) {
+      setResult({ score: Number(savedAttempt.attempt.score), passed: savedAttempt.attempt.passed, requiresSurveyCompletion: !!data.requireSurveyCompletion, surveyCompleted: savedAttempt.attempt.passed, nonScoringSurvey: !!data.isSurvey, passingScore: data.passingScore ?? 70, feedback: (savedAttempt as any).feedback } as any);
+      setSubmitted(true);
+    }
     restoredAnswerKeyRef.current = answerDraftKey;
   }, [answerDraftKey, isAdminPreview, isSavedAttemptLoading, questions, savedAttempt]);
 
@@ -355,8 +359,10 @@ function InlineLessonQuiz({
               {(q.options ?? []).map((opt: string, j: number) => {
                 const selectedValue = ["likert", "survey_choice"].includes(qType) ? opt : j;
                 const isSelected = selected[questionKey] === selectedValue;
-                const isCorrect = !isSurvey && submitted && j === q.correctAnswer;
-                const isWrong = !isSurvey && submitted && isSelected && j !== q.correctAnswer;
+                const released = (result as any)?.feedback?.find((item: any) => item.questionKey === questionKey);
+                const key = isAdminPreview ? q.correctAnswer : released?.correctAnswer;
+                const isCorrect = !isSurvey && submitted && key !== undefined && j === key;
+                const isWrong = !isSurvey && submitted && key !== undefined && isSelected && j !== key;
                 return (
                   <button
                     key={j}
@@ -376,8 +382,8 @@ function InlineLessonQuiz({
                 );
               })}
             </div>)}
-            {submitted && !isSurvey && data.showExplanations && q.explanation && (
-              <p className="text-xs text-gray-500 bg-gray-50 rounded p-2 border border-gray-100 italic">{q.explanation}</p>
+            {submitted && !isSurvey && data.showExplanations && (isAdminPreview ? q.explanation : (result as any)?.feedback?.find((item: any) => item.questionKey === questionKey)?.explanation) && (
+              <p className="text-xs text-gray-500 bg-gray-50 rounded p-2 border border-gray-100 italic">{isAdminPreview ? q.explanation : (result as any)?.feedback?.find((item: any) => item.questionKey === questionKey)?.explanation}</p>
             )}
           </div>
         )})}
@@ -1027,7 +1033,7 @@ export default function CoursePlayer() {
   );
   const playerBrandName = organization?.name ?? (data as any)?.course?.organizationName ?? "Course360™";
   const { data: lessonData, isLoading: lessonLoading, isError: lessonError, error: lessonQueryError, refetch: refetchLesson } = trpc.lmsLearner.getLesson.useQuery(
-    { lessonId: selectedLessonId! },
+    { lessonId: selectedLessonId!, isAdminPreview: data?.isAdminPreview === true },
     { enabled: !!selectedLessonId }
   );
   const { data: notesData, refetch: refetchNotes } = trpc.lmsLearner.getCourseNotes.useQuery(
@@ -1155,7 +1161,8 @@ export default function CoursePlayer() {
           return;
         }
       }
-      const first = topLevel[0] ?? data.sections[0]?.lessons[0];
+      const latest = [...(data.progress ?? [])].filter(p => allL.some((l: any) => l.id === p.lessonId)).sort((a, b) => new Date(b.lastAccessedAt ?? 0).getTime() - new Date(a.lastAccessedAt ?? 0).getTime())[0];
+      const first = allL.find((l: any) => l.id === latest?.lessonId) ?? topLevel[0] ?? data.sections[0]?.lessons[0];
       if (first) setSelectedLessonId(first.id);
     }
   }, [data]);

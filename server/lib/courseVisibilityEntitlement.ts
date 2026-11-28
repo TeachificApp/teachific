@@ -1,4 +1,4 @@
-import { getEffectiveSubscriptionPlan, hasUsableSubscriptionStatus } from "../../shared/subscriptionEntitlement";
+import { getEffectiveSubscriptionPlan, hasUsableSubscriptionStatus, type Course360SchoolSubscription } from "../../shared/subscriptionEntitlement";
 import { getLimits } from "../../shared/tierLimits";
 
 /**
@@ -9,7 +9,9 @@ import { getLimits } from "../../shared/tierLimits";
 export function canUseHiddenPrivateCourseVisibility(
   plan: string | null | undefined,
   status: string | null | undefined,
+  subscription?: Course360SchoolSubscription | null,
+  now = new Date(),
 ): boolean {
   if (!hasUsableSubscriptionStatus(status)) return false;
-  return getLimits(getEffectiveSubscriptionPlan(plan, status)).hiddenPrivateCourses;
+  return getLimits(getEffectiveSubscriptionPlan(plan, status, subscription, now)).hiddenPrivateCourses;
 }

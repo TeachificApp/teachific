@@ -36,6 +36,9 @@ import { course360CrossToolProcedures } from "./course360CrossToolProcedures";
 import { COURSE360_CROSS_TOOL_FAMILY } from "./lib/course360CrossToolCatalog";
 import { assertCourse360CrossToolRecovery } from "./lib/course360CrossToolFulfillment";
 import { getCourse360PaymentDb } from "./lib/course360PaymentLedger";
+import { isCourse360LaunchOnboardingConfigured } from "./lib/course360CrossToolOnboardingReadiness";
+import { getCourse360PaymentBootstrapStatus } from "./lib/course360PaymentBootstrap";
+import { getCourse360LaunchOnboardingSchoolReadiness } from "./lib/course360LaunchOnboardingCatalog";
 
 async function getDb() {
   const { getDb: _getDb } = await import("./db");
@@ -282,13 +285,21 @@ export async function getOrCreateOrgPaymentSettings(orgId: number) {
 
 export const stripeRouter = router({
   ...course360CrossToolProcedures({ signup: parseApprovedPlatformSignupOrigin, existing: resolveAppCapabilityCheckoutOrigin }),
+  getSchoolSignupReadiness: publicProcedure.query(() => getCourse360LaunchOnboardingSchoolReadiness()),
   getPaymentConfiguration: publicProcedure.query(() => {
     const readiness = getPlatformPaymentReadiness();
+    const onboardingReady = isCourse360LaunchOnboardingConfigured();
+    const schoolCatalogReady = ["starter", "builder", "pro"].every(plan => ["monthly", "annual"].every(interval => /^price_[A-Za-z0-9_]+$/.test(STRIPE_PRICE_IDS[`${plan}_${interval}`] ?? "")));
+    const bootstrapReady = getCourse360PaymentBootstrapStatus().state === "ready";
+    // Existing inline school sales consume ready/publishableKey. Do not disable
+    // that separate journey because a platform-signup dependency is unavailable.
+    const ready = readiness.ready && course360PaymentLedgerReady();
+    const schoolSignupConfigured = ready && bootstrapReady && schoolCatalogReady && onboardingReady;
     return {
-      ready: readiness.ready && course360PaymentLedgerReady(),
+      ready, schoolSignupConfigured, onboardingReady, schoolCatalogReady, bootstrapReady,
       ledgerReady: course360PaymentLedgerReady(),
       mode: readiness.secretMode,
-      publishableKey: readiness.ready && course360PaymentLedgerReady()
+      publishableKey: ready
         ? getPlatformStripePublishableKey()
         : null,
     };
@@ -324,6 +335,9 @@ export const stripeRouter = router({
         });
       }
 
+      if (!isCourse360LaunchOnboardingConfigured()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "School account setup email is not configured. Please retry after support restores onboarding delivery." });
+      const signupReadiness = await getCourse360LaunchOnboardingSchoolReadiness();
+      if (!signupReadiness.ready) throw new TRPCError({ code: "PRECONDITION_FAILED", message: signupReadiness.reason ?? "School signup is not ready. Please retry after support restores the payment configuration." });
       const email = input.email.toLowerCase();
       const stripe = getStripe();
       const session = await createCourse360PaymentCheckout({ orgId: null, userId: null, product: "signup", selection: input.plan, interval: input.interval, email, trialEligible: true, params: {
@@ -356,7 +370,7 @@ export const stripeRouter = router({
         cancel_url: `${returnOrigin}/register?cancelled=1`,
       } }, stripe);
 
-      return { url: session.url };
+      return { url: session.url, billingDisclosure: session.course360BillingDisclosure };
     }),
 
   listPaidSchoolClaims: protectedProcedure.query(({ ctx }) => listCourse360PaymentOwnerClaims(ctx.user.id)),
@@ -548,7 +562,7 @@ export const stripeRouter = router({
             cancel_url: `${returnOrigin}/billing?cancelled=1`,
           },
         }, stripe);
-        return { url: session.url };
+        return { url: session.url, billingDisclosure: session.course360BillingDisclosure };
       } catch (error) {
         if (error instanceof Error && /already pending|subscription already|CAS lost/.test(error.message))
           throw new TRPCError({ code: "CONFLICT", message: error.message });

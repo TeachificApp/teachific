@@ -11,7 +11,8 @@ import { upsertOrgSubscription, createEnrollment, getEnrollment } from "./lmsDb"
 import { getUserByEmail, getOrCreateUserByEmail, getDb as getBaseDb } from "./db";
 import { sendEmail } from "./sendgrid";
 import { buildOrgAdminNewPurchaseEmail, sendEmailViaOrg, buildFunnelPurchaseConfirmationEmail } from "./_core/email";
-import { accountSetupHtml, courseEnrollmentHtml, trialActivatedHtml } from "./emailTemplates";
+import { courseEnrollmentHtml } from "./emailTemplates";
+import { course360LaunchOnboardingPending, deliverCourse360LaunchOnboarding } from "./lib/course360LaunchOnboarding";
 import { getCourseById } from "./lmsDb";
 import { teachificPayDisputes, teachificPayCharges, organizations, users, digitalBundlePurchases, digitalBundleItems, digitalPurchases, membershipSubscriptions, orgMembers, orgInvoices, orgPaymentSettings, digitalProducts, digitalBundles, membershipPlans, blueprintPendingInstalls, blueprintReferralLinks, blueprintCommissions, lmsEnrollments, coupons, couponRedemptions, physicalProducts, physicalProductOrders, orgSubscriptions, platformTrialSignupFulfillments, userActiveOrg } from "../drizzle/schema";
 import { eq, and, inArray, sql } from "drizzle-orm";
@@ -380,6 +381,8 @@ export async function fulfillPlatformTrialSignup(session: Stripe.Checkout.Sessio
       .where(eq(platformTrialSignupFulfillments.stripeCheckoutSessionId, sessionId))
       .limit(1);
     if (existingFulfillment) {
+      if (existingFulfillment.status !== "completed" || existingFulfillment.stripeSubscriptionId !== subscriptionId || !existingFulfillment.orgId || !existingFulfillment.userId)
+        throw new Error("Standalone signup fulfillment requires exact committed identity reconciliation");
       return { duplicate: true as const, setupToken: null };
     }
 
@@ -391,9 +394,7 @@ export async function fulfillPlatformTrialSignup(session: Stripe.Checkout.Sessio
 
     let [user] = await tx.select().from(users).where(eq(users.email, email)).limit(1);
     const existingAccount = !!user;
-    let setupToken: string | null = null;
     if (!user) {
-      setupToken = randomBytes(32).toString("hex");
       await tx.insert(users).values({
         openId: `checkout_${randomUUID().replace(/-/g, "")}`,
         name: requestedName || email.split("@")[0],
@@ -402,8 +403,6 @@ export async function fulfillPlatformTrialSignup(session: Stripe.Checkout.Sessio
         role: "user",
         // Checkout confirms payment, not control of the email address.
         emailVerified: false,
-        resetToken: setupToken,
-        resetTokenExpiry: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
         lastSignedIn: new Date(),
       });
       [user] = await tx.select().from(users).where(eq(users.email, email)).limit(1);
@@ -452,6 +451,7 @@ export async function fulfillPlatformTrialSignup(session: Stripe.Checkout.Sessio
       stripeCustomerId: customerId,
       stripeSubscriptionId: subscriptionId,
       status: normalizeStripeStatus(subscription.status),
+      rawStripeStatus: subscription.status,
       ...getOrgSubscriptionPeriodDates(subscription),
       ...getOrgSubscriptionTrialDates(subscription),
       cancelAtPeriodEnd: subscription.cancel_at_period_end,
@@ -482,12 +482,12 @@ export async function fulfillPlatformTrialSignup(session: Stripe.Checkout.Sessio
       userId: user.id,
       orgId: organization.id,
       status: "completed",
-      errorMessage: null,
+      errorMessage: course360LaunchOnboardingPending(existingAccount),
     }).where(eq(platformTrialSignupFulfillments.stripeCheckoutSessionId, sessionId));
 
     return {
       duplicate: false as const,
-      setupToken,
+      setupToken: null,
       userId: user.id,
       orgId: organization.id,
       userName: user.name ?? requestedName,
@@ -513,20 +513,8 @@ export async function fulfillPlatformTrialSignup(session: Stripe.Checkout.Sessio
     });
   }
 
-  if (!result.duplicate) {
-    const accountUrl = result.setupToken
-      ? `${getCourse360PlatformAppUrl()}/reset-password?token=${result.setupToken}`
-      : `${getCourse360PlatformAppUrl()}/login`;
-    await sendEmail({
-      to: email,
-      subject: result.setupToken ? "Set up your Course360™ account" : "Your Course360™ school is ready",
-      html: result.setupToken
-        ? accountSetupHtml(result.userName ?? requestedName, accountUrl, result.plan ?? plan)
-        : trialActivatedHtml(result.userName ?? requestedName, accountUrl, result.plan ?? plan),
-    }).catch((error: unknown) => {
-      console.error("[Stripe Webhook] Course360 account setup email failed:", error instanceof Error ? error.message : error);
-    });
-  }
+  // Durable delivery is attempted only after the outer verified Inbox transaction commits.
+
 }
 // Raw body parser for Stripe signature verification
 router.post(
@@ -564,7 +552,9 @@ router.post(
       // Optional parent-configured hook receives only the already verified platform account.
       // School own-account/Connect deliveries belong to the separate authenticated endpoint.
       if (await dispatchCourse360PaymentHostedPlatformEvent(event)) return;
-      if (await dispatchCourse360CrossToolVerifiedEvent(event, getStripe())) return;
+      // Invocation-local authenticated current reads; never accept event snapshots or cross-event caches.
+      const currentReads = new Map<string, Stripe.Subscription>();
+      if (await dispatchCourse360CrossToolVerifiedEvent(event, getStripe(), currentReads)) return;
       switch (event.type) {
         case "checkout.session.async_payment_succeeded":
         case "checkout.session.completed": {
@@ -1041,7 +1031,7 @@ router.post(
           if (billingReason !== "subscription_cycle" && billingReason !== "subscription_update" && billingReason !== "subscription_create") break;
 
           const stripe = getStripe();
-          const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+          const subscription = currentReads.get(subscriptionId) ?? await stripe.subscriptions.retrieve(subscriptionId);
           const currentInvoice = await stripe.invoices.retrieve(invoice.id);
           await reconcileCurrentSubscription(subscription);
           const orgId = await resolveSubscriptionOrgId(subscription);
@@ -1118,7 +1108,7 @@ router.post(
           if (!subscriptionId) break;
 
           const stripe = getStripe();
-          const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+          const subscription = currentReads.get(subscriptionId) ?? await stripe.subscriptions.retrieve(subscriptionId);
           // Re-read invoice outcome as well as subscription status: a delayed failure
           // must not suspend a recovered subscription or revive a canceled one.
           await stripe.invoices.retrieve(invoice.id);
@@ -1397,6 +1387,7 @@ router.post(
       // The old process-local promise lock is not a durability boundary.
       await processCourse360PaymentVerifiedEvent(event, "platform-account", processEvent);
       await deliverCourse360CrossToolOnboarding(event);
+      await deliverCourse360LaunchOnboarding(event);
     } catch (err: any) {
       console.error("[Stripe Webhook] Processing error:", err.message);
       return res.status(500).json({ error: "Webhook processing failed" });

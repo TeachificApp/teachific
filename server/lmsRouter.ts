@@ -208,6 +208,8 @@ import {
   getRecentActivity,
   getRecentlyEditedCourses,
   getEnrolledCoursesForUser,
+  getCourse360LaunchLmsSchoolCourses,
+  getLessonsByCourse,
   getLmsAnalyticsByOrg,
   getOrgAnalyticsByGroup,
   getOrgCourseAnalytics,
@@ -356,7 +358,7 @@ async function assertLegacyCertificateAttributionEntitlement(
   // when an organization attempts to create a new no-attribution template.
   if (showPlatformAttribution !== false || existingShowPlatformAttribution === false) return;
   const subscription = await getOrgSubscription(orgId);
-  const plan = getEffectiveSubscriptionPlan(subscription?.plan, subscription?.status);
+  const plan = getEffectiveSubscriptionPlan(subscription?.plan, subscription?.status, subscription ?? null);
   if (plan !== "pro" && plan !== "enterprise") {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -906,6 +908,17 @@ async function requirePublicPublishedLegacyWebinar(
   return { orgId: publicScope.id, webinar };
 }
 
+async function course360LaunchLmsAssertPaidWebinar(db: any, ctx: any, webinar: any) {
+  if (Number(webinar.price ?? 0) === 0) return;
+  if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in to the purchasing account to watch this paid webinar." });
+  const selectedOrg = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+  if (selectedOrg !== webinar.orgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select the webinar's school to recover your purchase." });
+  const { course360EntitlementSources } = await import("./lib/course360HostedCheckoutTables");
+  const sources = await db.select().from(course360EntitlementSources).where(and(eq(course360EntitlementSources.orgId, webinar.orgId), eq(course360EntitlementSources.userId, ctx.user.id), eq(course360EntitlementSources.family, "webinar"), eq(course360EntitlementSources.resourceId, webinar.id), eq(course360EntitlementSources.status, "active")));
+  if (!sources.some((source: any) => source.cutoff == null ? !source.subscriptionId : Number.isFinite(new Date(source.cutoff).getTime()) && new Date(source.cutoff).getTime() > Date.now())) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The school owner must verify this existing paid webinar access or complete school Checkout. Registration email alone cannot establish purchase ownership. Your registration is preserved." });
+  const { hasCourse360SourceEntitlement } = await import("./lib/course360HostedCheckoutEntitlements");
+  if (!await hasCourse360SourceEntitlement(db, { orgId: webinar.orgId, userId: ctx.user.id, family: "webinar", resourceId: webinar.id })) throw new TRPCError({ code: "FORBIDDEN", message: "Verified webinar access is required. Use school Checkout or ask its owner to review your existing registration." });
+}
 function toPublicLegacyWebinar<T extends Record<string, unknown>>(webinar: T) {
   const {
     videoFileKey: _videoFileKey,
@@ -914,6 +927,10 @@ function toPublicLegacyWebinar<T extends Record<string, unknown>>(webinar: T) {
     stripePaymentLinkUrl: _stripePaymentLinkUrl,
     ...publicWebinar
   } = webinar;
+  if (Number(webinar.price ?? 0) > 0) {
+    const { videoUrl, videoFileUrl, meetingUrl, meetingId, meetingPassword, embedCode, ...salesOnly } = publicWebinar;
+    return { ...salesOnly, requiresPaidAccess: true };
+  }
   return publicWebinar;
 }
 
@@ -1254,7 +1271,7 @@ async function requireLegacyCourseAccess(ctx: { user: { id: number; role: string
 async function requireLegacyCourseLearnerAccess(ctx: { user: { id: number; role: string } }, courseId: number) {
   const course = await requireLegacyCourseInActiveOrg(ctx, courseId);
   const enrollment = await getEnrollment(courseId, ctx.user.id);
-  if (enrollment?.isActive && enrollment.orgId === course.orgId) return course;
+  if (enrollment?.isActive && enrollment.orgId === course.orgId && (!enrollment.expiresAt || enrollment.expiresAt.getTime() > Date.now())) return course;
   await requireOrgAdmin(ctx.user.id, ctx.user.role, course.orgId);
   return course;
 }
@@ -1267,7 +1284,7 @@ async function requireLegacyLearnerPrivateCourseAccess(
 ) {
   const course = await requireLegacyCourseInActiveOrg(ctx, courseId);
   const enrollment = await getEnrollment(courseId, ctx.user.id);
-  if (!enrollment?.isActive || enrollment.orgId !== course.orgId) {
+  if (!enrollment?.isActive || enrollment.orgId !== course.orgId || (enrollment.expiresAt && enrollment.expiresAt.getTime() <= Date.now())) {
     throw new TRPCError({ code: "FORBIDDEN", message: "An active enrollment is required for learner notes and bookmarks." });
   }
   if (lessonId !== undefined) {
@@ -1530,47 +1547,18 @@ export const lmsRouter = router({
     enroll: protectedProcedure
       .input(z.object({ courseId: z.number(), orgId: z.number().optional(), amountPaid: z.number().optional() }))
       .mutation(async ({ ctx, input }) => {
+        const course = await requireLegacyCourseInActiveOrg(ctx, input.courseId);
+        const orgId = await requireLegacyLearnerDashboardOrg(ctx);
+        if (orgId !== course.orgId || (input.orgId !== undefined && input.orgId !== course.orgId)) throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment must use the course's school." });
+        if (!["published", "hidden"].includes(course.status) || course.isPrivate) throw new TRPCError({ code: "FORBIDDEN", message: "This course is not open for enrollment." });
+        if (input.amountPaid !== undefined && input.amountPaid !== 0) throw new TRPCError({ code: "BAD_REQUEST", message: "Paid enrollment requires verified Checkout, not a browser-supplied amount." });
+        const prices = await getPricingByCourse(course.id);
+        const free = prices.find(price => price.isActive && price.pricingType === "free" && Number(price.price) === 0);
+        if (!free) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This course requires verified payment. Use the school's Checkout or ask its owner for enrollment help." });
         const existing = await getEnrollment(input.courseId, ctx.user.id);
-        if (existing) return existing;
-        // Resolve the course owner server-side so callers cannot enroll under another org.
-        const { getDb } = await import("./db");
-        const { contentAvailability, lmsCourses } = await import("../drizzle/schema");
-        const { and, eq } = await import("drizzle-orm");
-        const db = await getDb();
-        if (db) {
-          const [course] = await db.select({ enrollmentClosed: lmsCourses.enrollmentClosed, orgId: lmsCourses.orgId }).from(lmsCourses).where(eq(lmsCourses.id, input.courseId)).limit(1);
-          if (course?.enrollmentClosed) {
-            throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment is closed for this course." });
-          }
-          if (course) {
-            const [availability] = await db.select({ status: contentAvailability.status }).from(contentAvailability).where(and(
-              eq(contentAvailability.orgId, course.orgId),
-              eq(contentAvailability.productType, "course"),
-              eq(contentAvailability.productId, input.courseId),
-            )).limit(1);
-            if (availability?.status === "waitlist") {
-              throw new TRPCError({ code: "FORBIDDEN", message: "This course is currently accepting waitlist registrations only." });
-            }
-            if (availability?.status === "enrollment_closed") {
-              throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment is closed for this course." });
-            }
-            return createEnrollment({
-              courseId: input.courseId,
-              userId: ctx.user.id,
-              orgId: course.orgId,
-              amountPaid: input.amountPaid ?? 0,
-              isActive: true,
-            });
-          }
-        }
-        const orgId = input.orgId ?? await requireOrgId(ctx.user.id);
-        return createEnrollment({
-          courseId: input.courseId,
-          userId: ctx.user.id,
-          orgId,
-          amountPaid: input.amountPaid ?? 0,
-          isActive: true,
-        });
+        if (existing && existing.orgId === course.orgId && (!existing.expiresAt || existing.expiresAt.getTime() > Date.now())) return existing;
+        if (existing) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Ask the school owner to review your existing enrollment before retrying." });
+        return createEnrollment({ courseId: course.id, userId: ctx.user.id, orgId: course.orgId, pricingId: free.id, amountPaid: 0, isActive: true });
       }),
     progress: protectedProcedure
       .input(z.object({ courseId: z.number() }))
@@ -1585,24 +1573,43 @@ export const lmsRouter = router({
         courseId: z.number(),
         lessonId: z.number(),
         completed: z.boolean().optional(),
-        progressPct: z.number().optional(),
-        watchedSeconds: z.number().optional(),
+        progressPct: z.number().min(0).max(100).optional(), // retained compatibility hint, never completion authority
+        watchedSeconds: z.number().int().min(0).max(86400).optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        const enrollment = await getEnrollment(input.courseId, ctx.user.id);
-        if (!enrollment) throw new TRPCError({ code: "NOT_FOUND", message: "Not enrolled" });
+        const { course, enrollment } = await requireLegacyLearnerPrivateCourseAccess(ctx, input.courseId, input.lessonId);
+        if (enrollment.expiresAt && enrollment.expiresAt.getTime() <= Date.now()) throw new TRPCError({ code: "FORBIDDEN", message: "This enrollment has expired. Ask the school owner to review access." });
+        const lesson = await getLessonById(input.lessonId);
+        if (!lesson?.isPublished) throw new TRPCError({ code: "NOT_FOUND", message: "Published lesson not found." });
+        const allProgress = await getAllLessonProgress(enrollment.id);
+        const previous = allProgress.find(p => p.lessonId === lesson.id);
+        if (input.completed && ["quiz", "exam"].includes(lesson.lessonType)) {
+          const db = await getDb();
+          if (!db || !lesson.quizId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This assessment requires owner-reviewed results before completion." });
+          const { quizAttempts, quizzes } = await import("../drizzle/schema");
+          const [quiz] = await db.select().from(quizzes).where(and(eq(quizzes.id, lesson.quizId), eq(quizzes.orgId, course.orgId))).limit(1);
+          const attempts = await db.select().from(quizAttempts).where(and(eq(quizAttempts.quizId, lesson.quizId), eq(quizAttempts.userId, ctx.user.id), eq(quizAttempts.sourceLessonId, lesson.id), eq(quizAttempts.status, "completed"), eq(quizAttempts.passed, true)));
+          const passed = quiz && attempts.some(attempt => {
+            const snapshot = attempt.questionSnapshot as any;
+            return snapshot?.gradingStatus === "graded" && snapshot.source?.mode === "enrolled" && snapshot.source?.orgId === course.orgId && snapshot.source?.userId === ctx.user.id && snapshot.source?.courseId === course.id && snapshot.source?.lessonId === lesson.id && snapshot.source?.enrollmentId === enrollment.id && snapshot.scoring?.pendingManual === false && Number(attempt.scorePercent) >= Number(lesson.passingScore ?? quiz.legacyPassingScore ?? quiz.passScorePercent ?? 70);
+          });
+          if (!passed) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Pass the assigned assessment and complete any manual review before marking this lesson complete." });
+        }
+        const complete = input.completed === true || previous?.status === "completed";
         const lp = await upsertLessonProgress({
           enrollmentId: enrollment.id,
           lessonId: input.lessonId,
           courseId: input.courseId,
           userId: ctx.user.id,
-          status: input.completed ? "completed" : "in_progress",
+          status: complete ? "completed" : "in_progress",
+          completedAt: complete ? previous?.completedAt ?? new Date() : null,
           timeSpentSeconds: input.watchedSeconds,
         });
-        const allProgress = await getAllLessonProgress(enrollment.id);
-        const completedCount = allProgress.filter((p: any) => p.completed).length;
-        const totalLessons = allProgress.length || 1;
-        const pct = Math.round((completedCount / totalLessons) * 100);
+        const savedProgress = await getAllLessonProgress(enrollment.id);
+        const lessons = (await getLessonsByCourse(course.id)).filter(l => l.isPublished && l.requiresCompletion);
+        const countableIds = new Set(lessons.map(l => l.id));
+        const completedIds = new Set(savedProgress.filter(p => p.status === "completed" && countableIds.has(p.lessonId)).map(p => p.lessonId));
+        const pct = countableIds.size ? Math.round(completedIds.size / countableIds.size * 100) : 0;
         await updateEnrollmentProgress(enrollment.id, pct, input.lessonId);
         return lp;
       }),
@@ -1635,7 +1642,7 @@ export const lmsRouter = router({
         if (!subscription) return null;
         return {
           ...subscription,
-          effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status),
+          effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null),
         };
       }),
   }),
@@ -2063,6 +2070,16 @@ export const lmsRouter = router({
         const { webinar } = await requirePublicPublishedLegacyWebinar(ctx, input.slug, input.orgSlug, input.orgId);
         return toPublicLegacyWebinar(webinar as any);
       }),
+    getWatchDetails: protectedProcedure
+      .input(z.object({ slug: z.string().trim().min(1).max(255), orgSlug: z.string().trim().min(1).max(100).optional() }))
+      .query(async ({ ctx, input }) => {
+        const { webinar } = await requirePublicPublishedLegacyWebinar(ctx, input.slug, input.orgSlug);
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        await course360LaunchLmsAssertPaidWebinar(db, ctx, webinar);
+        const { videoFileKey, stripePriceId, stripeProductId, stripePaymentLinkUrl, ...watch } = webinar;
+        return watch;
+      }),
     create: protectedProcedure
       .input(z.object({
         orgId: z.number().optional(),
@@ -2116,6 +2133,8 @@ export const lmsRouter = router({
         if (!publicScope || webinar.orgId !== publicScope.id || (input.orgId !== undefined && input.orgId !== publicScope.id)) {
           throw new TRPCError({ code: "FORBIDDEN", message: "This webinar must be opened on its organization's website." });
         }
+        await course360LaunchLmsAssertPaidWebinar(db, ctx, webinar);
+        if (Number(webinar.price ?? 0) > 0 && input.email.toLowerCase() !== ctx.user?.email?.toLowerCase()) throw new TRPCError({ code: "FORBIDDEN", message: "Use the authenticated purchasing account email for this webinar registration." });
         const registration = await createWebinarRegistration({
           webinarId: webinar.id,
           orgId: publicScope.id,
@@ -2147,12 +2166,14 @@ export const lmsRouter = router({
         if (!publicScope || webinar.orgId !== publicScope.id) {
           throw new TRPCError({ code: "FORBIDDEN", message: "This webinar must be opened on its organization's website." });
         }
+        await course360LaunchLmsAssertPaidWebinar(db, ctx, webinar);
         if (webinar.requireRegistration && !input.registrationId) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Registration is required to watch this webinar." });
         }
         if (input.registrationId) {
           const registration = await getWebinarRegistrationByIdForWebinar(input.registrationId, webinar.id, publicScope.id);
           if (!registration) throw new TRPCError({ code: "FORBIDDEN", message: "This registration does not belong to the webinar." });
+          if (Number(webinar.price ?? 0) > 0 && registration.email.toLowerCase() !== ctx.user?.email?.toLowerCase()) throw new TRPCError({ code: "FORBIDDEN", message: "Use your own purchasing account registration." });
         }
         const token = nanoid(32);
         return createWebinarSession({
@@ -2183,6 +2204,7 @@ export const lmsRouter = router({
         if (!publicScope || webinar.orgId !== publicScope.id) {
           throw new TRPCError({ code: "FORBIDDEN", message: "This webinar session belongs to another organization." });
         }
+        await course360LaunchLmsAssertPaidWebinar(db, ctx, webinar);
         await updateWebinarSession(session.id, webinar.id, publicScope.id, {
           watchedSeconds: input.watchedSeconds ?? 0,
           peakViewerCount: input.currentViewerCount,
@@ -3308,6 +3330,12 @@ export const lmsRouter = router({
       .query(async ({ ctx, input }) => {
         const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
         return getRecentlyEditedCourses(orgId, input?.limit ?? 6);
+      }),
+    schoolCourses: protectedProcedure
+      .input(z.object({ orgSlug: z.string().trim().min(1).max(120).optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const orgId = await requireLegacyLearnerDashboardOrg(ctx, input?.orgSlug);
+        return getCourse360LaunchLmsSchoolCourses(ctx.user.id, orgId);
       }),
     enrolledCourses: protectedProcedure
       .input(z.object({ orgSlug: z.string().trim().min(1).max(120).optional() }).optional())

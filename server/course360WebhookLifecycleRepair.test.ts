@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { digitalBundleItems, digitalBundlePurchases, digitalBundles, digitalProducts, digitalPurchases, lmsEnrollments, organizations, orgMembers, orgSubscriptions, platformTrialSignupFulfillments, userActiveOrg, users } from "../drizzle/schema";
+import { digitalBundleItems, digitalBundlePurchases, digitalBundles, digitalProducts, digitalPurchases, lmsEnrollments, organizations, orgMembers, orgSubscriptions, platformTrialSignupFulfillments, teachificPayCharges, userActiveOrg, users } from "../drizzle/schema";
 import { getOrgSubscriptionPeriodDates, getOrgSubscriptionTrialDates } from "./lib/orgSubscriptionTrialDates";
 import { course360AppSubscriptionTier } from "./lib/course360WebhookAppEntitlement";
 import { normalizeCourse360StripeStatus, invoiceSubscriptionId, configureCourse360AppSubscriptionProjector, serializeCourse360Subscription } from "./lib/course360WebhookLifecycle";
@@ -9,7 +9,7 @@ import { getEffectiveSubscriptionPlan } from "../shared/subscriptionEntitlement"
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(), getUserByEmail: vi.fn(), getOrCreateUserByEmail: vi.fn(),
   retrieveSubscription: vi.fn(), retrieveInvoice: vi.fn(), retrievePrice: vi.fn(), updateSubscription: vi.fn(),
-  retrieveCharge: vi.fn(), retrieveDispute: vi.fn(),
+  retrieveCharge: vi.fn(), retrieveDispute: vi.fn(), retrieveCheckout: vi.fn(),
   constructEvent: vi.fn(), upsert: vi.fn(), createEnrollment: vi.fn(), getEnrollment: vi.fn(), getCourse: vi.fn(),
   sendEmail: vi.fn(), bump: vi.fn(), provider: vi.fn(),
   env: { isProduction: false, stripeSecretKey: "sk_test_course360_mock", stripeWebhookSecret: "whsec_course360_synthetic", ownerOpenId: "" },
@@ -19,7 +19,7 @@ vi.mock("./db", () => ({ getDb: mocks.getDb, getUserByEmail: mocks.getUserByEmai
 vi.mock("./stripePlans", () => ({ getStripe: () => ({
   webhooks: { constructEvent: mocks.constructEvent }, subscriptions: { retrieve: mocks.retrieveSubscription, update: mocks.updateSubscription },
   invoices: { retrieve: mocks.retrieveInvoice }, prices: { retrieve: mocks.retrievePrice },
-  charges: { retrieve: mocks.retrieveCharge }, disputes: { retrieve: mocks.retrieveDispute },
+  charges: { retrieve: mocks.retrieveCharge }, disputes: { retrieve: mocks.retrieveDispute }, checkout: { sessions: { retrieve: mocks.retrieveCheckout } },
 }), PLAN_LIMITS: {} }));
 vi.mock("./lmsDb", () => ({ upsertOrgSubscription: mocks.upsert, createEnrollment: mocks.createEnrollment, getEnrollment: mocks.getEnrollment, getCourseById: mocks.getCourse }));
 vi.mock("./sendgrid", () => ({ sendEmail: mocks.sendEmail }));
@@ -31,20 +31,29 @@ vi.mock("./routers/downloadsRouter", () => ({ sendPurchaseConfirmationEmail: vi.
 vi.mock("./lib/fulfillBookvaultOrder", () => ({ fulfillBookvaultOrder: mocks.provider }));
 vi.mock("./lib/fulfillPrintfulOrder", () => ({ fulfillPrintfulOrder: mocks.provider }));
 vi.mock("./lib/fulfillPrintifyOrder", () => ({ fulfillPrintifyOrder: mocks.provider }));
+import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
+import { configureCourse360PaymentLedger, claimCourse360PaymentSchoolOwner, reserveCourse360PaymentCheckout } from "./lib/course360PaymentLedger";
+import { deliverCourse360LaunchOnboardingSession } from "./lib/course360LaunchOnboarding";
+import { course360PaymentOwnerClaims, course360PaymentCheckouts } from "./lib/course360PaymentTables";
+let syntheticLedger: ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
+let eventNumber = 0;
+const currentCheckouts = new Map<string, any>();
 import router, { fulfillPlatformTrialSignup, fulfillNativePhysicalProductCheckout } from "./stripeWebhookRoutes";
 
 const signingClient = new Stripe("sk_test_only_local_signature");
 const callback = (router as any).stack.find((layer: any) => layer.route?.path === "/webhook").route.stack.at(-1).handle;
 const nowSeconds = Math.floor(Date.now() / 1000);
 function subscription(extra: Record<string, unknown> = {}) {
-  return { id: "sub_school", customer: "cus_school", status: "active", cancel_at_period_end: false,
+  return { id: "sub_school", customer: "cus_school", livemode: false, status: "active", cancel_at_period_end: false,
     metadata: { org_id: "7", plan: "pro", user_id: "101" },
     items: { data: [{ id: "si_school", price: { id: "price_school" }, current_period_start: nowSeconds, current_period_end: nowSeconds + 3600 }] }, ...extra };
 }
 function event(type: string, object: unknown, extra: Record<string, unknown> = {}) {
-  return { id: "evt_course360_fixture", type, created: nowSeconds, livemode: false, data: { object }, ...extra };
+  return { id: `evt_course360_fixture_${++eventNumber}`, type, created: nowSeconds, livemode: false, data: { object }, ...extra };
 }
 async function dispatch(payload: unknown, signature: "valid" | "missing" | "invalid" = "valid") {
+  const envelope = payload as any;
+  if (envelope.type?.startsWith("checkout.session.") && envelope.data?.object?.id) currentCheckouts.set(envelope.data.object.id, structuredClone(envelope.data.object));
   const body = Buffer.from(JSON.stringify(payload));
   const sig = signature === "valid" ? signingClient.webhooks.generateTestHeaderString({ payload: body.toString(), secret: mocks.env.stripeWebhookSecret })
     : signature === "invalid" ? "invalid" : undefined;
@@ -55,12 +64,25 @@ async function dispatch(payload: unknown, signature: "valid" | "missing" | "inva
 }
 function schoolDb() {
   const updates: Array<{ table: unknown; values: unknown }> = [];
-  return { updates, select: vi.fn(() => { const chain: any = { from: () => chain, where: () => chain, limit: async () => [{ stripeSubscriptionId: "sub_school", orgId: 7 }] }; return chain; }),
-    update: vi.fn(table => ({ set: (values: unknown) => ({ where: async () => { updates.push({ table, values }); } }) })) };
+  syntheticLedger.seed(orgSubscriptions, [{ id: 1, stripeSubscriptionId: "sub_school", orgId: 7, plan: "pro", status: "active" }]);
+  const update = syntheticLedger.update;
+  return { ...syntheticLedger, updates, update: vi.fn(table => ({ set: (values: any) => ({ where: async (condition: any) => {
+    if (table === orgSubscriptions) await mocks.upsert(7, values);
+    else if (table === lmsEnrollments) updates.push({ table, values });
+    return update(table).set(values).where(condition);
+  } }) })) };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  syntheticLedger = course360LaunchCorrectiveRegressionDb();
+  syntheticLedger.seed(organizations, [{ id: 7, slug: "synthetic-school", isActive: true }]);
+  syntheticLedger.seed(orgMembers, [{ id: 1, orgId: 7, userId: 101, role: "org_admin" }]);
+  syntheticLedger.seed(users, [{ id: 101, email: "buyer@example.test", role: "user" }]);
+  currentCheckouts.clear(); eventNumber = 0;
+  configureCourse360PaymentLedger({ getDb: async () => syntheticLedger, accountId: "acct_correctiveSynthetic", livemode: false });
+  configureCourse360AppSubscriptionProjector(async () => { throw new Error("Synthetic durable ledger projector unavailable; retry required"); });
+  mocks.retrieveCheckout.mockImplementation(async (id: string) => { const session = currentCheckouts.get(id); if (!session) throw new Error("Unknown synthetic Checkout identity"); return structuredClone(session); });
   mocks.env.isProduction = false;
   mocks.env.stripeWebhookSecret = "whsec_course360_synthetic";
   mocks.env.stripeSecretKey = "sk_test_course360_mock";
@@ -75,7 +97,10 @@ beforeEach(() => {
   mocks.updateSubscription.mockResolvedValue({});
   mocks.sendEmail.mockResolvedValue(undefined);
   mocks.bump.mockResolvedValue(undefined);
-  mocks.getDb.mockResolvedValue(schoolDb());
+  const school = schoolDb();
+  const update = school.update;
+  syntheticLedger.update = update;
+  mocks.getDb.mockResolvedValue(school);
   mocks.getUserByEmail.mockResolvedValue({ id: 101, name: "Buyer", email: "buyer@example.test" });
   mocks.getCourse.mockResolvedValue({ id: 31, orgId: 7, title: "Course", slug: "course" });
   mocks.upsert.mockResolvedValue(undefined);
@@ -114,6 +139,7 @@ describe("Course360 webhook authenticated ingress", () => {
   it("prefers a Course360 endpoint secret and mode over preview fallbacks", async () => {
     vi.stubEnv("COURSE360_STRIPE_WEBHOOK_SECRET", "whsec_course360_custom_synthetic");
     vi.stubEnv("COURSE360_STRIPE_SECRET_KEY", "sk_live_course360_synthetic");
+    configureCourse360PaymentLedger({ getDb: async () => syntheticLedger, accountId: "acct_correctiveSynthetic", livemode: true });
     const payload = JSON.stringify(event("course360.ignored", {}, { livemode: true }));
     const signature = signingClient.webhooks.generateTestHeaderString({ payload, secret: "whsec_course360_custom_synthetic" });
     const res: any = { statusCode: 200, status(code: number) { this.statusCode = code; return this; }, json() { return this; } };
@@ -160,7 +186,8 @@ describe("Course360 current-state lifecycle", () => {
     expect(mocks.upsert.mock.calls.at(-1)?.[1].plan).toBe("pro");
   });
   it("late failed invoice after recovery stays active; late paid invoice after cancellation stays canceled", async () => {
-    const db = schoolDb(); mocks.getDb.mockResolvedValue(db);
+    const db = schoolDb(); syntheticLedger.update = db.update; mocks.getDb.mockResolvedValue(db);
+    syntheticLedger.seed(lmsEnrollments, [{ id: 1, orgId: 7, courseId: 31, userId: 101, stripeSubscriptionId: "sub_school", status: "active" }]);
     const metadata = { org_id: "7", content_type: "course", content_id: "31", user_id: "101" };
     mocks.retrieveSubscription.mockResolvedValue(subscription({ metadata, status: "active" }));
     await dispatch(event("invoice.payment_failed", { id: "in_school", subscription: "sub_school" }));
@@ -255,9 +282,13 @@ describe("Course360 required fulfillment retries", () => {
   });
   it("late charge success snapshot persists the current refunded state", async () => {
     let persisted: any; let duplicate: any;
-    const db: any = { select: () => { const chain: any = { from: () => chain, where: () => chain, limit: async () => [{ id: 7 }] }; return chain; },
-      insert: () => ({ values: (values: any) => { persisted = values; return { onDuplicateKeyUpdate: async (options: any) => { duplicate = options.set; } }; } }) };
-    mocks.getDb.mockResolvedValue(db);
+    syntheticLedger.rows(organizations)[0].stripeConnectAccountId = "acct_school";
+    const insert = syntheticLedger.insert;
+    syntheticLedger.insert = (table: any) => ({ values: (values: any) => {
+      if (table !== teachificPayCharges) return insert(table).values(values);
+      persisted = values;
+      return { onDuplicateKeyUpdate: async (options: any) => { duplicate = options.set; return insert(table).values(values).onDuplicateKeyUpdate(options); } };
+    } });
     mocks.retrieveCharge.mockResolvedValue({ id: "ch_school", amount: 1000, amount_refunded: 1000, paid: true, application_fee_amount: 0, currency: "usd", transfer_data: { destination: "acct_school" } });
     expect((await dispatch(event("charge.succeeded", { id: "ch_school", amount_refunded: 0 }))).statusCode).toBe(200);
     expect(persisted.status).toBe("refunded"); expect(persisted.amountRefunded).toBe(1000);
@@ -269,35 +300,30 @@ describe("Course360 required fulfillment retries", () => {
   });
   it.each(["digital_download", "digital_bundle", "membership"])("DB outage cannot acknowledge %s fulfillment", async type => {
     mocks.getDb.mockResolvedValue(null);
+    configureCourse360PaymentLedger({ getDb: async () => null, accountId: "acct_correctiveSynthetic", livemode: false });
     mocks.retrieveSubscription.mockResolvedValue(subscription({ metadata: { org_id: "7", membership_plan_id: "31" } }));
     const res = await dispatch(event("checkout.session.completed", { id: "cs_required", mode: type === "membership" ? "subscription" : "payment", payment_status: "paid", subscription: "sub_school", customer_details: { email: "buyer@example.test" }, metadata: { type, org_id: "7", product_id: "31", bundle_id: "31", membership_plan_id: "31", user_id: "101" } }));
     expect(res.statusCode).toBe(500);
   });
   it("bundle retry resumes partial grants and inserts marker only after all children", async () => {
-    const granted = new Set<number>(); let marked = false; let failSecond = true;
-    const writes: string[] = [];
-    function sqlParameters(value: any): unknown[] {
-      if (!value || typeof value !== "object") return [];
-      if ("value" in value) return [value.value];
-      return (value.queryChunks ?? []).flatMap(sqlParameters);
-    }
-    const db: any = { select: () => {
-      let table: unknown; let selectedProduct: number | undefined;
-      const rows = () => table === digitalBundles || table === digitalProducts ? [{ id: 31 }]
-        : table === digitalBundlePurchases ? (marked ? [{ id: 1 }] : [])
-        : table === digitalBundleItems ? [{ productId: 51 }, { productId: 52 }]
-        : table === digitalPurchases ? (selectedProduct && granted.has(selectedProduct) ? [{ id: selectedProduct }] : []) : [];
-      const chain: any = { from(next: unknown) { table = next; return chain; }, where(condition: unknown) { selectedProduct = sqlParameters(condition).find(value => value === 51 || value === 52) as number | undefined; return chain; }, limit: async () => rows(), then(resolve: any, reject: any) { return Promise.resolve(rows()).then(resolve, reject); } };
-      return chain;
-    }, insert: (table: unknown) => ({ values: async (values: any) => {
+    // A previously committed child grant must survive a later bundle delivery failure.
+    const granted = new Set<number>([51]); let marked = false; let failSecond = true;
+    const writes: string[] = ["child:51"];
+    syntheticLedger.seed(digitalPurchases, [{ id: 1, userId: 101, productId: 51, stripeCheckoutSessionId: "cs_previous_committed" }]);
+    syntheticLedger.seed(digitalBundles, [{ id: 31, orgId: 7, title: "Synthetic bundle" }]);
+    syntheticLedger.seed(digitalProducts, [{ id: 51, orgId: 7 }, { id: 52, orgId: 7 }]);
+    syntheticLedger.seed(digitalBundleItems, [{ id: 1, bundleId: 31, productId: 51 }, { id: 2, bundleId: 31, productId: 52 }]);
+    const insert = syntheticLedger.insert;
+    syntheticLedger.insert = (table: any) => ({ values: (values: any) => {
       if (table === digitalPurchases) {
         if (values.productId === 52 && failSecond) { failSecond = false; throw new Error("second child transient"); }
         if (granted.has(values.productId)) throw new Error("Child grant must not be repeated");
         granted.add(values.productId); writes.push(`child:${values.productId}`);
       } else if (table === digitalBundlePurchases) { marked = true; writes.push("marker"); }
-      return [{ insertId: 1 }];
-    } }), update: () => ({ set: () => ({ where: () => Promise.resolve() }) }) };
-    mocks.getDb.mockResolvedValue(db);
+      return insert(table).values(values);
+    } });
+    // The first grant was already committed before this delivery. The second transient
+    // write rolls back; retry resumes only the missing child and then its marker.
     const fixture = event("checkout.session.completed", { id: "cs_bundle", mode: "payment", payment_status: "paid", customer_details: { email: "buyer@example.test" }, metadata: { type: "digital_bundle", bundle_id: "31", org_id: "7" } });
     expect((await dispatch(fixture)).statusCode).toBe(500);
     expect(marked).toBe(false); expect(granted).toEqual(new Set([51]));
@@ -309,16 +335,30 @@ describe("Course360 required fulfillment retries", () => {
 describe("Course360 checkout-first existing-email school binding", () => {
   it("creates a purchased school but preserves an existing user's global role and active school", async () => {
     const inserts: Array<{ table: unknown; values: any }> = []; const updates: Array<{ table: unknown; values: any }> = [];
-    const existingUser = { id: 101, role: "user", name: "Existing", email: "buyer@example.test" };
-    let orgInserted = false;
-    const db: any = { transaction: async (work: any) => work(db),
-      select: () => { let table: unknown; const chain: any = { from(next: unknown) { table = next; return chain; }, where() { return chain; }, limit: async () => table === users ? [existingUser] : table === organizations && orgInserted ? [{ id: 7, slug: "existing-school" }] : [] }; return chain; },
-      insert: (table: unknown) => ({ values: (values: any) => { inserts.push({ table, values }); if (table === organizations) orgInserted = true; const promise: any = Promise.resolve([{ insertId: 1 }]); promise.onDuplicateKeyUpdate = () => Promise.resolve(); return promise; } }),
-      update: (table: unknown) => ({ set: (values: any) => ({ where: async () => { updates.push({ table, values }); } }) }),
-    };
-    mocks.getDb.mockResolvedValue(db);
-    mocks.retrieveSubscription.mockResolvedValue(subscription({ status: "trialing", metadata: {}, trial_end: nowSeconds + 1000 }));
-    await fulfillPlatformTrialSignup({ id: "cs_existing", mode: "subscription", customer: "cus_school", subscription: "sub_school", customer_details: { email: "buyer@example.test" }, metadata: { type: "platform_trial_signup", plan: "pro" } } as any);
+    const existingUser = { id: 101, role: "user", name: "Existing", email: "buyer@example.test", emailVerified: true, passwordHash: "synthetic-existing-password" };
+    syntheticLedger.seed(users, [existingUser]);
+    syntheticLedger.seed(organizations, [{ id: 6, slug: "existing-school", isActive: true }]);
+    syntheticLedger.seed(orgMembers, [{ id: 1, orgId: 6, userId: 101, role: "member" }]);
+    syntheticLedger.seed(userActiveOrg, [{ userId: 101, orgId: 6 }]);
+    const insert = syntheticLedger.insert, update = syntheticLedger.update;
+    syntheticLedger.insert = (table: any) => ({ values: (values: any) => { inserts.push({ table, values }); return insert(table).values(values); } });
+    syntheticLedger.update = (table: any) => ({ set: (values: any) => ({ where: async (condition: any) => { updates.push({ table, values }); return update(table).set(values).where(condition); } }) });
+    const metadata = { type: "platform_trial_signup", plan: "pro", interval: "monthly", signup_email: "buyer@example.test" };
+    const record = await reserveCourse360PaymentCheckout({ orgId: null, userId: null, product: "signup", selection: "pro", interval: "monthly", email: "buyer@example.test", trialEligible: true, params: { mode: "subscription", metadata, subscription_data: { metadata }, line_items: [{ price: "price_school", quantity: 1 }] } });
+    const bound = { ...metadata, payment_reservation_id: record.id };
+    const sub = subscription({ status: "trialing", metadata: bound, trial_end: nowSeconds + 1000, items: { data: [{ id: "si_school", price: { id: "price_school" }, quantity: 1, current_period_end: nowSeconds + 3600 }] } });
+    mocks.retrieveSubscription.mockResolvedValue(sub);
+    mocks.sendEmail.mockImplementation(async () => { if (!syntheticLedger.rows(course360PaymentCheckouts).every((row: any) => row.state === "completed")) throw new Error("Delivery before commit"); return true; });
+    await fulfillPlatformTrialSignup({ id: "cs_existing", livemode: false, status: "complete", mode: "subscription", customer: "cus_school", subscription: "sub_school", customer_details: { email: "buyer@example.test" }, metadata: bound } as any);
+    const claim = syntheticLedger.rows(course360PaymentOwnerClaims)[0];
+    expect(claim).toMatchObject({ userId: 101, state: "pending" });
+    expect(syntheticLedger.rows(orgMembers).some((row: any) => row.orgId === claim.orgId && row.userId === 101)).toBe(false);
+    // Original successful school binding occurs only after explicit authenticated mailbox-proof consent.
+    await claimCourse360PaymentSchoolOwner({ claimId: claim.id, authenticatedUserId: 101 });
+    await deliverCourse360LaunchOnboardingSession("cs_existing");
+    // Baseline expected the new synthetic school id 7; here it is explicitly reserved
+    // with old active school 6, preserving the same exact-school/global-role semantics.
+
     expect(inserts.some(insert => insert.table === organizations)).toBe(true);
     expect(inserts.some(insert => insert.table === orgMembers && insert.values.orgId === 7 && insert.values.userId === 101)).toBe(true);
     expect(inserts.some(insert => insert.table === userActiveOrg || insert.table === users)).toBe(false);

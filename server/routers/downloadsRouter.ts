@@ -1,4 +1,7 @@
 import { TRPCError } from "@trpc/server";
+import type { TrpcContext } from "../_core/context";
+import { course360LaunchCorrectiveLegacyField, course360LaunchCorrectiveLegacyString, course360LaunchCorrectiveLegacyBoolean } from "../lib/course360LaunchCorrectiveLegacyFields";
+import { course360LaunchCorrectiveDownloadCheckout, course360LaunchCorrectiveDigitalBundleCheckout } from "../lib/course360LaunchCorrectiveCommerce";
 import { z } from "zod";
 import { and, desc, eq, sql, asc } from "drizzle-orm";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
@@ -24,8 +27,11 @@ import { buildOrderBumpCheckoutLine } from "../lib/orderBumpCheckout";
 import { extractJson, parseLandingBlocks } from "../lib/extractJson";
 import { sendDownloadAccessEmail, sendBundleAccessEmail } from "../lib/enrollmentEmail";
 import { addToAllContacts } from "../lib/emailListHelper";
-import { couponIsRedeemableForTarget } from "../lib/couponTargeting";
+import { couponIsRedeemableForTarget, couponIsRedeemableForCheckout } from "../lib/couponTargeting";
 import { getOrgBaseUrl } from "../lib/orgUrl";
+import { hasCourse360SourceEntitlement } from "../lib/course360HostedCheckoutEntitlements";
+import { requireCourse360LaunchSchoolCommerceLearner } from "../lib/course360LaunchSchoolCommerce";
+import { course360LaunchSchoolCommercePublicProduct, course360LaunchSchoolCommerceProtectedFiles } from "../lib/course360LaunchSchoolCommerceDelivery";
 
 async function assertAdmin(ctx: any) {
   const orgId = await getOrgIdForUserWithFallback(ctx.user!.id, ctx.user!.role);
@@ -102,7 +108,7 @@ export const downloadsPublicRouter = router({
           .where(and(...conditions)),
       ]);
 
-      return { products, total: countResult[0]?.count ?? 0 };
+      return { products: products.map(course360LaunchSchoolCommercePublicProduct), total: countResult[0]?.count ?? 0 };
     }),
 
   /** Get single product by slug (public landing page) */
@@ -129,7 +135,7 @@ export const downloadsPublicRouter = router({
         .where(eq(digitalProductFiles.productId, product.id))
         .orderBy(asc(digitalProductFiles.sortOrder));
 
-      return { ...product, files };
+      return { ...course360LaunchSchoolCommercePublicProduct(product), files };
     }),
 
   /** Resolve a download product ID to its slug (used for opt-out link redirect) */
@@ -152,12 +158,10 @@ export const downloadsLearnerRouter = router({
     .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) return { purchased: false };
-      const [purchase] = await db.select().from(digitalPurchases)
-        .where(and(
-          eq(digitalPurchases.userId, ctx.user.id),
-          eq(digitalPurchases.productId, input.productId),
-        )).limit(1);
-      return { purchased: !!purchase };
+      const [product] = await db.select().from(digitalProducts).where(eq(digitalProducts.id, input.productId)).limit(1);
+      if (!product) return { purchased: false };
+      await requireCourse360LaunchSchoolCommerceLearner(db, ctx, product.orgId);
+      return { purchased: await hasCourse360SourceEntitlement(db, { orgId: product.orgId, userId: ctx.user.id, family: "download", resourceId: product.id }) };
     }),
 
   /** Get download links for a purchased product */
@@ -173,15 +177,15 @@ export const downloadsLearnerRouter = router({
       if (!product) throw new TRPCError({ code: "NOT_FOUND" });
 
       // Admin preview mode bypasses purchase check
-      const isAdminPreview = input.preview && isAdminRole(ctx.user.role);
+      await requireCourse360LaunchSchoolCommerceLearner(db, ctx, product.orgId);
+      let isAdminPreview = false;
+      if (input.preview) {
+        await requireOrgAdmin(ctx.user.id, ctx.user.role, product.orgId);
+        isAdminPreview = true;
+      }
       if (!product.isFree && !isAdminPreview) {
-        const [purchase] = await db.select().from(digitalPurchases)
-          .where(and(
-            eq(digitalPurchases.userId, ctx.user.id),
-            eq(digitalPurchases.productId, input.productId),
-          )).limit(1);
-        if (!purchase) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "You have not purchased this product" });
+        if (!await hasCourse360SourceEntitlement(db, { orgId: product.orgId, userId: ctx.user.id, family: "download", resourceId: product.id })) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Current download access is required. Contact the school owner for purchase recovery." });
         }
       }
 
@@ -189,7 +193,7 @@ export const downloadsLearnerRouter = router({
         .where(eq(digitalProductFiles.productId, input.productId))
         .orderBy(asc(digitalProductFiles.sortOrder));
 
-      return { product, files };
+      return { product: course360LaunchSchoolCommercePublicProduct(product), files: course360LaunchSchoolCommerceProtectedFiles(files, isAdminPreview) };
     }),
 
   /** List user's purchased digital products */
@@ -226,125 +230,8 @@ export const downloadsLearnerRouter = router({
   createCheckout: protectedProcedure
     .input(z.object({ productId: z.number(), orderBumpId: z.number().optional(), promoCode: z.string().optional(), affiliateCode: z.string().optional() }))
     .mutation(async ({ ctx, input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-
-      const [product] = await db.select().from(digitalProducts)
-        .where(eq(digitalProducts.id, input.productId)).limit(1);
-      if (!product) throw new TRPCError({ code: "NOT_FOUND" });
-      if ((product as any).bundleOnly) throw new TRPCError({ code: "FORBIDDEN", message: "This product is only available as part of a bundle." });
-      const [organization] = await db.select({
-        slug: organizations.slug,
-        customDomain: organizations.customDomain,
-        domainVerificationStatus: organizations.domainVerificationStatus,
-      }).from(organizations).where(eq(organizations.id, product.orgId)).limit(1);
-      if (!organization) throw new TRPCError({ code: "NOT_FOUND", message: "Product organization not found" });
-      const organizationBaseUrl = getOrgBaseUrl(
-        organization.slug,
-        organization.customDomain,
-        organization.domainVerificationStatus,
-      );
-      const orderBumpCheckout = await buildOrderBumpCheckoutLine(db, {
-        orderBumpId: input.orderBumpId,
-        triggerType: "download",
-        triggerProductId: product.id,
-        currency: product.currency,
-      });
-
-      if (product.isFree && !orderBumpCheckout) {
-        // Auto-grant free product
-        await db.insert(digitalPurchases).values({
-          userId: ctx.user.id,
-          productId: product.id,
-        });
-        return { checkoutUrl: null, free: true };
-      }
-
-      // Check if already purchased
-      const [existing] = await db.select().from(digitalPurchases)
-        .where(and(
-          eq(digitalPurchases.userId, ctx.user.id),
-          eq(digitalPurchases.productId, input.productId),
-        )).limit(1);
-      if (existing && !orderBumpCheckout) {
-        return { checkoutUrl: null, free: false, alreadyPurchased: true };
-      }
-
-      const Stripe = (await import("stripe")).default;
-      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
-
-      const shippingOptions = orderBumpCheckout?.requiresShipping
-        ? { shipping_address_collection: { allowed_countries: ["US", "CA"] as any } }
-        : {};
-      const primaryLineItem = product.isFree ? [] : [{
-        price_data: {
-          currency: product.currency,
-          product_data: {
-            name: product.title,
-            description: product.subtitle ?? undefined,
-            images: product.thumbnailUrl ? [product.thumbnailUrl] : undefined,
-          },
-          unit_amount: Math.round(Number(product.price) * 100),
-        },
-        quantity: 1,
-      }];
-      // Coupon codes are validated against the download's owning organization and target scope.
-      let discounts: Array<{ coupon: string }> | undefined;
-      let internalCouponId: string | undefined;
-      let internalCouponCode: string | undefined;
-      if (input.promoCode) {
-        const normalizedCode = input.promoCode.trim().toUpperCase();
-        const [coupon] = await db.select().from(coupons)
-          .where(and(eq(coupons.orgId, product.orgId), eq(coupons.code, normalizedCode)))
-          .limit(1);
-        if (!coupon || !couponIsRedeemableForCheckout(coupon, {
-          orgId: product.orgId,
-          contentType: "download",
-          productId: product.id,
-        })) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "This discount code is not available for this download." });
-        }
-        try {
-          const stripeCoupon = await stripe.coupons.create({
-            ...(coupon.discountType === "percentage"
-              ? { percent_off: Number(coupon.discountValue) }
-              : { amount_off: Math.round(Number(coupon.discountValue) * 100), currency: product.currency }),
-            duration: "once",
-            name: `Course360 ${normalizedCode}`,
-          });
-          discounts = [{ coupon: stripeCoupon.id }];
-          internalCouponId = String(coupon.id);
-          internalCouponCode = normalizedCode;
-        } catch {
-          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "The discount code could not be applied. Please try again." });
-        }
-      }
-      const session = await stripe.checkout.sessions.create({
-        mode: "payment",
-        customer_email: ctx.user.email ?? undefined,
-        client_reference_id: ctx.user.id.toString(),
-        ...(discounts ? { discounts } : {}),
-        line_items: [...primaryLineItem, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
-        metadata: {
-          type: "digital_download",
-          product_id: product.id.toString(),
-          org_id: product.orgId.toString(),
-          content_type: "download",
-          content_id: product.id.toString(),
-          user_id: ctx.user.id.toString(),
-          customer_email: ctx.user.email ?? "",
-          trigger_order_type: "download",
-          affiliate_code: input.affiliateCode ?? "",
-          ...(internalCouponId ? { internal_coupon_id: internalCouponId } : {}),
-          ...(internalCouponCode ? { internal_coupon_code: internalCouponCode } : {}),
-          ...orderBumpCheckout?.metadata,
-        },
-        success_url: `${organizationBaseUrl}/downloads/${encodeURIComponent(product.slug)}/files?success=1`,
-        cancel_url: `${organizationBaseUrl}/downloads/${encodeURIComponent(product.slug)}`,
-        ...shippingOptions,
-      });
-
-      return { checkoutUrl: session.url, free: false };
+      const { lmsCheckoutLearnerRouter } = await import("./lmsCheckoutRouter");
+      return course360LaunchCorrectiveDownloadCheckout(ctx, input, value => lmsCheckoutLearnerRouter.createCaller(ctx).createHostedCheckoutSession(value));
     }),
 
   /** Track a file download event (analytics) */
@@ -389,62 +276,7 @@ export const downloadsLearnerRouter = router({
   createBundleCheckout: protectedProcedure
     .input(z.object({ bundleId: z.number() }))
     .mutation(async ({ ctx, input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-
-      const [bundle] = await db.select().from(digitalBundles)
-        .where(eq(digitalBundles.id, input.bundleId)).limit(1);
-      if (!bundle || bundle.status !== "published") throw new TRPCError({ code: "NOT_FOUND" });
-      const [organization] = await db.select({
-        slug: organizations.slug,
-        customDomain: organizations.customDomain,
-        domainVerificationStatus: organizations.domainVerificationStatus,
-      }).from(organizations).where(eq(organizations.id, bundle.orgId)).limit(1);
-      if (!organization) throw new TRPCError({ code: "NOT_FOUND", message: "Bundle organization not found" });
-      const organizationBaseUrl = getOrgBaseUrl(
-        organization.slug,
-        organization.customDomain,
-        organization.domainVerificationStatus,
-      );
-
-      // Check if already purchased
-      const [existing] = await db.select().from(digitalBundlePurchases)
-        .where(and(
-          eq(digitalBundlePurchases.userId, ctx.user.id),
-          eq(digitalBundlePurchases.bundleId, input.bundleId),
-        )).limit(1);
-      if (existing) return { checkoutUrl: null, alreadyPurchased: true };
-
-      const Stripe = (await import("stripe")).default;
-      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
-
-      const session = await stripe.checkout.sessions.create({
-        mode: "payment",
-        customer_email: ctx.user.email ?? undefined,
-        client_reference_id: ctx.user.id.toString(),
-        line_items: [{
-          price_data: {
-            currency: bundle.currency,
-            product_data: {
-              name: bundle.title,
-              description: bundle.subtitle ?? undefined,
-              images: bundle.thumbnailUrl ? [bundle.thumbnailUrl] : undefined,
-            },
-            unit_amount: Math.round(Number(bundle.discountPrice) * 100),
-          },
-          quantity: 1,
-        }],
-        metadata: {
-          type: "digital_bundle",
-          bundle_id: bundle.id.toString(),
-          user_id: ctx.user.id.toString(),
-          customer_email: ctx.user.email ?? "",
-        },
-        success_url: `${organizationBaseUrl}/my-downloads?success=1`,
-        cancel_url: `${organizationBaseUrl}/bundles/${encodeURIComponent(bundle.slug)}`,
-      });
-
-      return { checkoutUrl: session.url, alreadyPurchased: false };
+      return course360LaunchCorrectiveDigitalBundleCheckout(ctx, input);
     }),
 
   /** List published bundles */
@@ -1553,4 +1385,194 @@ export async function sendPurchaseConfirmationEmail(userId: number, productId: n
     previewText: `Your download "${product.title}" is ready — click to access your files instantly.`,
   }, orgId);
   console.log(`[sendPurchaseConfirmationEmail] Sent access email to ${user.email} for product ${productId} (auto-login: ${accessUrl !== filesUrl ? 'yes' : 'no'})`);
+}
+
+/** Preservation-only former platform checkout blocks: deliberately uncalled and not a payment fallback. */
+type Course360RetainedDownloadContext = TrpcContext & { user: NonNullable<TrpcContext["user"]> };
+async function course360RetainedDownloadCheckout(ctx: Course360RetainedDownloadContext, input: { productId: number; orderBumpId?: number; promoCode?: string; affiliateCode?: string }) {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      const [product] = await db.select().from(digitalProducts)
+        .where(eq(digitalProducts.id, input.productId)).limit(1);
+      if (!product) throw new TRPCError({ code: "NOT_FOUND" });
+      const legacy = {
+        isFree: course360LaunchCorrectiveLegacyBoolean(product, "isFree"),
+        price: course360LaunchCorrectiveLegacyField(product, "price"),
+        subtitle: course360LaunchCorrectiveLegacyString(product, "subtitle"),
+        currency: course360LaunchCorrectiveLegacyString(product, "currency"),
+      };
+      if (!legacy.currency) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Retained download price projection is unavailable; use school durable checkout." });
+      if (course360LaunchCorrectiveLegacyBoolean(product, "bundleOnly")) throw new TRPCError({ code: "FORBIDDEN", message: "This product is only available as part of a bundle." });
+      const [organization] = await db.select({
+        slug: organizations.slug,
+        customDomain: organizations.customDomain,
+        domainVerificationStatus: organizations.domainVerificationStatus,
+      }).from(organizations).where(eq(organizations.id, product.orgId)).limit(1);
+      if (!organization) throw new TRPCError({ code: "NOT_FOUND", message: "Product organization not found" });
+      const organizationBaseUrl = getOrgBaseUrl(
+        organization.slug,
+        organization.customDomain,
+        organization.domainVerificationStatus,
+      );
+      const orderBumpCheckout = await buildOrderBumpCheckoutLine(db, {
+        orderBumpId: input.orderBumpId,
+        triggerType: "download",
+        triggerProductId: product.id,
+        currency: legacy.currency,
+      });
+
+      if (legacy.isFree && !orderBumpCheckout) {
+        // Auto-grant free product
+        await db.insert(digitalPurchases).values({
+          userId: ctx.user.id,
+          productId: product.id,
+        });
+        return { checkoutUrl: null, free: true };
+      }
+
+      // Check if already purchased
+      const [existing] = await db.select().from(digitalPurchases)
+        .where(and(
+          eq(digitalPurchases.userId, ctx.user.id),
+          eq(digitalPurchases.productId, input.productId),
+        )).limit(1);
+      if (existing && !orderBumpCheckout) {
+        return { checkoutUrl: null, free: false, alreadyPurchased: true };
+      }
+
+      const Stripe = (await import("stripe")).default;
+      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
+
+      const shippingOptions = orderBumpCheckout?.requiresShipping
+        ? { shipping_address_collection: { allowed_countries: ["US", "CA"] as any } }
+        : {};
+      const primaryLineItem = legacy.isFree ? [] : [{
+        price_data: {
+          currency: legacy.currency,
+          product_data: {
+            name: product.title,
+            description: legacy.subtitle ?? undefined,
+            images: product.thumbnailUrl ? [product.thumbnailUrl] : undefined,
+          },
+          unit_amount: Math.round(Number(legacy.price) * 100),
+        },
+        quantity: 1,
+      }];
+      // Coupon codes are validated against the download's owning organization and target scope.
+      let discounts: Array<{ coupon: string }> | undefined;
+      let internalCouponId: string | undefined;
+      let internalCouponCode: string | undefined;
+      if (input.promoCode) {
+        const normalizedCode = input.promoCode.trim().toUpperCase();
+        const [coupon] = await db.select().from(coupons)
+          .where(and(eq(coupons.orgId, product.orgId), eq(coupons.code, normalizedCode)))
+          .limit(1);
+        if (!coupon || !couponIsRedeemableForCheckout(coupon, {
+          orgId: product.orgId,
+          contentType: "download",
+          productId: product.id,
+        })) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "This discount code is not available for this download." });
+        }
+        try {
+          const stripeCoupon = await stripe.coupons.create({
+            ...(coupon.discountType === "percentage"
+              ? { percent_off: Number(coupon.discountValue) }
+              : { amount_off: Math.round(Number(coupon.discountValue) * 100), currency: legacy.currency }),
+            duration: "once",
+            name: `Course360 ${normalizedCode}`,
+          });
+          discounts = [{ coupon: stripeCoupon.id }];
+          internalCouponId = String(coupon.id);
+          internalCouponCode = normalizedCode;
+        } catch {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "The discount code could not be applied. Please try again." });
+        }
+      }
+      const session = await stripe.checkout.sessions.create({
+        mode: "payment",
+        customer_email: ctx.user.email ?? undefined,
+        client_reference_id: ctx.user.id.toString(),
+        ...(discounts ? { discounts } : {}),
+        line_items: [...primaryLineItem, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
+        metadata: {
+          type: "digital_download",
+          product_id: product.id.toString(),
+          org_id: product.orgId.toString(),
+          content_type: "download",
+          content_id: product.id.toString(),
+          user_id: ctx.user.id.toString(),
+          customer_email: ctx.user.email ?? "",
+          trigger_order_type: "download",
+          affiliate_code: input.affiliateCode ?? "",
+          ...(internalCouponId ? { internal_coupon_id: internalCouponId } : {}),
+          ...(internalCouponCode ? { internal_coupon_code: internalCouponCode } : {}),
+          ...orderBumpCheckout?.metadata,
+        },
+        success_url: `${organizationBaseUrl}/downloads/${encodeURIComponent(product.slug)}/files?success=1`,
+        cancel_url: `${organizationBaseUrl}/downloads/${encodeURIComponent(product.slug)}`,
+        ...shippingOptions,
+      });
+
+      return { checkoutUrl: session.url, free: false };
+}
+async function course360RetainedDigitalBundleCheckout(ctx: Course360RetainedDownloadContext, input: { bundleId: number }) {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      const [bundle] = await db.select().from(digitalBundles)
+        .where(eq(digitalBundles.id, input.bundleId)).limit(1);
+      if (!bundle || bundle.status !== "published") throw new TRPCError({ code: "NOT_FOUND" });
+      if (!bundle.orgId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Retained bundle school identity is unavailable; use school durable checkout." });
+      const [organization] = await db.select({
+        slug: organizations.slug,
+        customDomain: organizations.customDomain,
+        domainVerificationStatus: organizations.domainVerificationStatus,
+      }).from(organizations).where(eq(organizations.id, bundle.orgId)).limit(1);
+      if (!organization) throw new TRPCError({ code: "NOT_FOUND", message: "Bundle organization not found" });
+      const organizationBaseUrl = getOrgBaseUrl(
+        organization.slug,
+        organization.customDomain,
+        organization.domainVerificationStatus,
+      );
+
+      // Check if already purchased
+      const [existing] = await db.select().from(digitalBundlePurchases)
+        .where(and(
+          eq(digitalBundlePurchases.userId, ctx.user.id),
+          eq(digitalBundlePurchases.bundleId, input.bundleId),
+        )).limit(1);
+      if (existing) return { checkoutUrl: null, alreadyPurchased: true };
+
+      const Stripe = (await import("stripe")).default;
+      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
+
+      const session = await stripe.checkout.sessions.create({
+        mode: "payment",
+        customer_email: ctx.user.email ?? undefined,
+        client_reference_id: ctx.user.id.toString(),
+        line_items: [{
+          price_data: {
+            currency: bundle.currency,
+            product_data: {
+              name: bundle.title,
+              description: bundle.subtitle ?? undefined,
+              images: bundle.thumbnailUrl ? [bundle.thumbnailUrl] : undefined,
+            },
+            unit_amount: Math.round(Number(bundle.discountPrice) * 100),
+          },
+          quantity: 1,
+        }],
+        metadata: {
+          type: "digital_bundle",
+          bundle_id: bundle.id.toString(),
+          user_id: ctx.user.id.toString(),
+          customer_email: ctx.user.email ?? "",
+        },
+        success_url: `${organizationBaseUrl}/my-downloads?success=1`,
+        cancel_url: `${organizationBaseUrl}/bundles/${encodeURIComponent(bundle.slug)}`,
+      });
+
+      return { checkoutUrl: session.url, alreadyPurchased: false };
 }

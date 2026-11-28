@@ -6,17 +6,10 @@ interface Props {
   onClose: () => void;
 }
 
-// Simple HMAC-style validation: Pro keys start with "TPQ-PRO-", Enterprise with "TPQ-ENT-"
-function validateLicenseKey(key: string): "free" | "pro" | "enterprise" | null {
-  const k = key.trim().toUpperCase();
-  if (k.startsWith("TPQ-ENT-") && k.length >= 20) return "enterprise";
-  if (k.startsWith("TPQ-PRO-") && k.length >= 20) return "pro";
-  if (k === "") return "free";
-  return null; // invalid
-}
-
+// A legacy key remains a file-decryption credential only. Payment authority comes
+// from the exact-school server capability, never a prefix, length, or localStorage.
 export function LicenseManager({ onClose }: Props) {
-  const { license, setLicense, clearLicense } = useQuizStore();
+  const { license, setLicense, clearLicense, course360LaunchPaidToolsAuthority } = useQuizStore();
   const [keyInput, setKeyInput] = useState(license.licenseKey ?? "");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
@@ -24,20 +17,16 @@ export function LicenseManager({ onClose }: Props) {
   const handleActivate = () => {
     setError("");
     setSuccess(false);
-    const tier = validateLicenseKey(keyInput);
-    if (tier === null) {
-      setError("Invalid license key. Keys must start with TPQ-PRO- or TPQ-ENT-.");
+    if (keyInput.trim().length > 512) {
+      setError("This file key is too long. Use your original key or contact the school owner for recovery.");
       return;
     }
-    setLicense({
-      tier,
-      licenseKey: keyInput.trim() || null,
-      validatedAt: new Date().toISOString(),
-    });
+    setLicense({ licenseKey: keyInput.trim() || null });
     setSuccess(true);
   };
 
   const handleClear = () => {
+    if (license.licenseKey && !confirm("Keep a copy of your original file key before removal. Older encrypted .quiz files may require it; clearing does not cancel or activate a subscription.")) return;
     clearLicense();
     setKeyInput("");
     setSuccess(false);
@@ -83,11 +72,12 @@ export function LicenseManager({ onClose }: Props) {
           <div className={`flex items-center gap-3 px-4 py-3 rounded-xl ${tierInfo.bg}`}>
             <Unlock className={`w-5 h-5 ${tierInfo.color}`} />
             <div>
-              <p className={`text-sm font-bold ${tierInfo.color}`}>{tierInfo.label} Plan Active</p>
+              <p className={`text-sm font-bold ${tierInfo.color}`}>{course360LaunchPaidToolsAuthority ? (course360LaunchPaidToolsAuthority.role === "web" ? "Web access verified · 20 questions" : "Bundle Web access verified") : `${tierInfo.label} local file-key profile · not paid authority`}</p>
               <p className={`text-xs ${tierInfo.color} opacity-80`}>{tierInfo.description}</p>
             </div>
           </div>
 
+          <p role="status" className="text-xs text-teal-800 rounded-lg bg-teal-50 p-3">Launch licensing clarification: this dialog retains your original file key for decrypting older .quiz files. A prefix key does not activate paid access. Active Web access permits 20 questions per quiz; Bundle authoring retains its existing local question scope. Native enrolled delivery is bounded to 500 questions and does not currently support branching/draw. The comparison below is retained offer copy, not proof of entitlement.</p>
           {/* License key input */}
           <div>
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">
@@ -109,7 +99,7 @@ export function LicenseManager({ onClose }: Props) {
             {success && (
               <div className="flex items-center gap-1.5 mt-1.5 text-teal-600 text-xs">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                License activated successfully!
+                Local file key saved. Paid access is verified separately for the selected school.
               </div>
             )}
           </div>

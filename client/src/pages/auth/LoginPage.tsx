@@ -10,6 +10,7 @@ import { CACHE_KEY } from "@/lib/authCache";
 import { getOrgSubdomainUrl, getSubdomain } from "@/hooks/useSubdomain";
 import { useOrgAuthBranding } from "@/hooks/useOrgAuthBranding";
 import { getCourse360MainAppReturnUrl } from "@/lib/course360AppLoginReturn";
+import { course360LaunchOwnerSafeReturnPath } from "@/lib/course360LaunchOwnerNavigation";
 
 const NAVY = "#0b1d35";
 const NAVY_MID = "#0f2847";
@@ -37,7 +38,7 @@ export default function LoginPage() {
   const search = useSearch();
   const params = new URLSearchParams(search);
   // Support both "returnTo" and "returnPath" for backwards compat
-  const returnTo = params.get("returnTo") ?? params.get("returnPath") ?? "";
+  const returnTo = course360LaunchOwnerSafeReturnPath(params.get("returnTo") ?? params.get("returnPath") ?? "");
 
   // Desktop app context: detect via context=desktop param OR returnTo pointing to app routes
   const contextParam = params.get("context") ?? "";
@@ -76,8 +77,8 @@ export default function LoginPage() {
         try { localStorage.setItem(CACHE_KEY, JSON.stringify(data.user)); } catch {}
       }
 
-      // Studio/Creator/Quiz and the shared library live at the main account,
-      // not the owner's school portal. Preserve reviewed SKU/billing intent;
+      // Apps, the shared library and the approved school-claim return live at
+      // the main account, not the owner's old school. Preserve reviewed intent;
       // the destination still checks saved school permissions and entitlement.
       const appReturnUrl = getCourse360MainAppReturnUrl(returnTo, window.location.origin);
       if (appReturnUrl) {

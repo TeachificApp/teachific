@@ -6,6 +6,9 @@ import type { Request } from "express";
 import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
+import { randomUUID } from "node:crypto";
+import { validateCourse360Session, validateCourse360LegacyActor } from "../lib/course360LaunchAuth";
+import { registerCourse360SignedSession } from "../lib/course360LaunchAuthSigned";
 import { ENV } from "./env";
 import type {
   ExchangeTokenRequest,
@@ -58,7 +61,6 @@ const GET_USER_INFO_WITH_JWT_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserI
 
 class OAuthService {
   constructor(private client: ReturnType<typeof axios.create>) {
-    console.log("[OAuth] Initialized with baseURL:", ENV.oAuthServerUrl);
     if (!ENV.oAuthServerUrl) {
       console.error(
         "[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable."
@@ -184,6 +186,7 @@ class SDKServer {
 
   private getSessionSecret() {
     const secret = ENV.cookieSecret;
+    if (!secret) throw ForbiddenError("Authentication signing configuration unavailable");
     return new TextEncoder().encode(secret);
   }
 
@@ -221,15 +224,19 @@ class SDKServer {
     const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1000);
     const secretKey = this.getSessionSecret();
 
-    return new SignJWT({
+    const token = await new SignJWT({
       openId: targetOpenId,
       appId: ENV.appId,
       name: targetName,
       impersonatedBy: adminOpenId,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setIssuedAt(Math.floor(issuedAt / 1000))
+      .setJti(randomUUID())
       .setExpirationTime(expirationSeconds)
       .sign(secretKey);
+    await registerCourse360SignedSession(targetOpenId, token, expirationSeconds * 1000, adminOpenId);
+    return token;
   }
 
   async signSession(
@@ -241,20 +248,24 @@ class SDKServer {
     const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1000);
     const secretKey = this.getSessionSecret();
 
-    return new SignJWT({
+    const token = await new SignJWT({
       openId: payload.openId,
       appId: payload.appId,
       name: payload.name,
       ...(payload.impersonatedBy ? { impersonatedBy: payload.impersonatedBy } : {}),
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setIssuedAt(Math.floor(issuedAt / 1000))
+      .setJti(randomUUID())
       .setExpirationTime(expirationSeconds)
       .sign(secretKey);
+    await registerCourse360SignedSession(payload.openId, token, expirationSeconds * 1000);
+    return token;
   }
 
   async verifySession(
     cookieValue: string | undefined | null
-  ): Promise<{ openId: string; appId: string; name: string; impersonatedBy?: string } | null> {
+  ): Promise<{ openId: string; appId: string; name: string; impersonatedBy?: string; issuedAt?: number; expiresAt?: number } | null> {
     if (!cookieValue) {
       console.warn("[Auth] Missing session cookie");
       return null;
@@ -270,6 +281,7 @@ class SDKServer {
       if (
         !isNonEmptyString(openId) ||
         !isNonEmptyString(appId) ||
+        appId !== ENV.appId ||
         !isNonEmptyString(name)
       ) {
         console.warn("[Auth] Session payload missing required fields");
@@ -280,10 +292,12 @@ class SDKServer {
         openId,
         appId,
         name,
+        issuedAt: typeof payload.iat === "number" ? payload.iat * 1000 : undefined,
+        expiresAt: typeof payload.exp === "number" ? payload.exp * 1000 : undefined,
         impersonatedBy: typeof impersonatedBy === "string" ? impersonatedBy : undefined,
       };
     } catch (error) {
-      console.warn("[Auth] Session verification failed", String(error));
+      console.warn("[Auth] Session verification failed");
       return null;
     }
   }
@@ -323,44 +337,27 @@ class SDKServer {
 
     if (session.openId.startsWith(CRON_OPEN_ID_PREFIX)) {
       const userInfo = await this.getUserInfoWithJwt(sessionCookie ?? "");
-      if (!userInfo.taskUid) {
+      if (!userInfo.taskUid || userInfo.openId !== session.openId) {
         throw ForbiddenError("Cron session missing task_uid");
       }
       return buildCronUser(userInfo);
     }
 
     const sessionUserId = session.openId;
-    const signedInAt = new Date();
     let user = await db.getUserByOpenId(sessionUserId);
-
-    // If user not in DB, sync from OAuth server automatically (only for non-impersonation sessions)
-    if (!user && !session.impersonatedBy) {
-      try {
-        const userInfo = await this.getUserInfoWithJwt(sessionCookie ?? "");
-        await db.upsertUser({
-          openId: userInfo.openId,
-          name: userInfo.name || null,
-          email: userInfo.email ?? null,
-          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-          lastSignedIn: signedInAt,
-        });
-        user = await db.getUserByOpenId(userInfo.openId);
-      } catch (error) {
-        console.error("[Auth] Failed to sync user from OAuth:", error);
-        throw ForbiddenError("Failed to sync user info");
-      }
-    }
 
     if (!user) {
       throw ForbiddenError("User not found");
     }
-
-    // Only update lastSignedIn for non-impersonation sessions to avoid polluting audit trail
-    if (!session.impersonatedBy) {
-      await db.upsertUser({
-        openId: user.openId,
-        lastSignedIn: signedInAt,
-      });
+    // Existing signed cookies remain supported; no customer provisioning via scaffold.
+    const validated = await validateCourse360Session(sessionCookie ?? "", {
+      userId: user.id, ts: session.issuedAt, expiresAt: session.expiresAt,
+    });
+    if (!validated) throw ForbiddenError("Session revoked");
+    user = validated;
+    if (session.impersonatedBy) {
+      const actor = await db.getUserByOpenId(session.impersonatedBy);
+      if (!actor || !["site_owner", "site_admin"].includes(actor.role) || !await validateCourse360LegacyActor(actor.id, session.issuedAt, sessionCookie)) throw ForbiddenError("Impersonation authority revoked");
     }
 
     // Attach impersonation metadata to the user object

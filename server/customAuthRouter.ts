@@ -9,14 +9,15 @@ import crypto from "crypto";
 import { router, publicProcedure, protectedProcedure } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
-import { users, orgMembers, organizations, magicLinkTokens } from "../drizzle/schema";
-import { eq, and, lt } from "drizzle-orm";
+import { users, orgMembers, organizations } from "../drizzle/schema";
+import { eq } from "drizzle-orm";
 import { sendEmail } from "./sendgrid";
 import * as dbHelpers from "./db";
 import { verifyEmailHtml, resetPasswordHtml, magicLinkEmailHtml } from "./emailTemplates";
-import { signSessionToken } from "./_core/context";
+import { completeCourse360MailboxProof, consumeCourse360AuthToken, createCourse360Session, createCourse360SessionInTransaction, course360CredentialTag, Course360InvalidAuthToken, isCourse360MailboxPending, issueCourse360AuthToken, issueCourse360AuthTokenInTransaction, lockCourse360AuthUser, markCourse360MailboxPending, revokeCourse360UserSessions, revokeCourse360UserSessionsInTransaction, type Course360AuthDb } from "./lib/course360LaunchAuth";
+import { enforceCourse360AuthLimit, observeCourse360AuthDelivery, recordCourse360AuthEvent } from "./lib/course360LaunchAuthSecurity";
 import { getOrgBaseUrl } from "./lib/orgUrl";
-import { getSessionCookieOptions } from "./_core/cookies";
+import { clearCourse360SessionCookies, getSessionCookieOptions } from "./_core/cookies";
 import { getCourse360PlatformAppUrl } from "../shared/brands";
 import { resolvePublicOrganizationScope } from "./lib/publicOrgRequestScope";
 
@@ -30,10 +31,6 @@ const SESSION_COOKIE_VARIANTS = [
 ] as const;
 function getSiteUrl() {
   return getCourse360PlatformAppUrl().replace(/\/$/, "");
-}
-
-function generateToken(bytes = 32): string {
-  return crypto.randomBytes(bytes).toString("hex");
 }
 
 function generateOpenId(): string {
@@ -86,6 +83,14 @@ export function serializeAuthSessionCookieClears(
     ...SESSION_COOKIE_VARIANTS.map((name) => serializeCookie(name, "", 0, req, "lax", false)),
     ...SESSION_COOKIE_VARIANTS.map((name) => serializeCookie(name, "", 0, req, "lax", true)),
   ];
+}
+
+/** Rotate the presented browser session while retaining required cookie variants. */
+async function installCourse360Session(ctx: { req: Parameters<typeof getSessionCookieOptions>[0]; res: import("express").Response }, token: string): Promise<void> {
+  await clearCourse360SessionCookies(ctx.req, ctx.res);
+  const existing = ctx.res.getHeader?.("Set-Cookie");
+  const clears = Array.isArray(existing) ? existing.map(String) : typeof existing === "string" ? [existing] : [];
+  ctx.res.setHeader("Set-Cookie", [...clears, ...serializeAuthSessionCookies(token, ctx.req)]);
 }
 
 function normalizeAccountAccessOrigin(origin?: string | null): string | null {
@@ -164,6 +169,7 @@ export const customAuthRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable." });
+      await enforceCourse360AuthLimit(ctx.req, "register", input.email);
 
       // School-owner accounts are created only after card-backed Stripe Checkout
       // succeeds. Direct registration is retained for learners joining an actual
@@ -189,27 +195,31 @@ export const customAuthRouter = router({
         .where(eq(users.email, input.email.toLowerCase()))
         .limit(1);
       if (existing.length > 0) {
-        throw new TRPCError({ code: "CONFLICT", message: "An account with this email already exists." });
+        return { success: true, autoSignedIn: false, orgSlug: publicOrgScope.slug, user: null,
+          message: "If this address can be registered, your account is ready. Otherwise, sign in or use password recovery." };
       }
 
       const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
-      const verificationToken = generateToken();
-      const verificationExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
       const openId = generateOpenId();
 
-      await db.insert(users).values({
+      let verificationToken = "";
+      await db.transaction(async transaction => {
+      const tx = transaction as Course360AuthDb;
+      await tx.insert(users).values({
         openId,
         name: input.name,
         email: input.email.toLowerCase(),
         loginMethod: "email",
         role: "user",
         passwordHash,
-        // Mark as verified immediately so the user can sign in right away.
-        // The verification email is still sent for security, but it is not required to use the app.
-        emailVerified: true,
-        emailVerificationToken: verificationToken,
-        emailVerificationExpiry: verificationExpiry,
+        // Preserve provisional learner access, never equate it with mailbox proof.
+        emailVerified: false,
         lastSignedIn: new Date(),
+      });
+      const [identity] = await tx.select().from(users).where(eq(users.openId, openId)).limit(1);
+      if (!identity) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      await markCourse360MailboxPending(tx, identity.id);
+      verificationToken = await issueCourse360AuthTokenInTransaction(tx, { userId: identity.id, purpose: "verify_email" });
       });
 
       const [newUser] = await db.select().from(users)
@@ -225,15 +235,16 @@ export const customAuthRouter = router({
 
         // Send verification email in background (non-blocking)
         const verifyUrl = `${getSiteUrl()}/verify-email?token=${verificationToken}`;
-        sendEmail({
+        await observeCourse360AuthDelivery(ctx.req, "verification_delivery", newUser.id, () => sendEmail({
           to: input.email,
           subject: "Welcome to Course360™ — please verify your email",
           html: verifyEmailHtml(input.name, verifyUrl),
-        }).catch(() => {});
+        }));
 
         // Auto sign-in: issue session cookie immediately
-        const sessionToken = signSessionToken({ userId: newUser.id, ts: Date.now() });
-        ctx.res.setHeader("Set-Cookie", serializeAuthSessionCookies(sessionToken, ctx.req));
+        const sessionToken = await createCourse360Session(newUser.id);
+        await installCourse360Session(ctx, sessionToken);
+        await recordCourse360AuthEvent(ctx.req, { method: "register", outcome: "success", reason: "provisional_learner", userId: newUser.id });
       }
 
       return {
@@ -241,7 +252,7 @@ export const customAuthRouter = router({
         autoSignedIn: true,
         orgSlug,
         user: newUser ? { id: newUser.id, name: newUser.name, email: newUser.email, role: newUser.role } : null,
-        message: "Account created! Welcome to Course360™.",
+        message: "If this address can be registered, your account is ready. Otherwise, sign in or use password recovery.",
       };
     }),
 
@@ -254,34 +265,36 @@ export const customAuthRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      await enforceCourse360AuthLimit(ctx.req, "login", input.email);
 
       const [user] = await db.select().from(users)
         .where(eq(users.email, input.email.toLowerCase()))
         .limit(1);
 
       if (!user || !user.passwordHash) {
+        await recordCourse360AuthEvent(ctx.req, { method: "password", outcome: "failure", reason: "invalid_credentials", email: input.email });
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid email or password." });
       }
 
       const valid = await bcrypt.compare(input.password, user.passwordHash);
       if (!valid) {
+        await recordCourse360AuthEvent(ctx.req, { method: "password", outcome: "failure", reason: "invalid_credentials", email: input.email, userId: user.id });
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid email or password." });
       }
 
       if (!user.emailVerified) {
-        // Only block login if this is a self-registered account with a pending verification token.
-        // Admin-created accounts (no emailVerificationToken) are auto-verified on first login.
-        if (user.emailVerificationToken) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Please verify your email address before logging in. Check your inbox for the verification link." });
+        // Retain admin-created/legacy exemption. Self-learners keep provisional
+        // access but cannot become verified through password possession alone.
+        if (!user.emailVerificationToken && !await isCourse360MailboxPending(user.id)) {
+          await db.update(users).set({ emailVerified: true }).where(eq(users.id, user.id));
+          user.emailVerified = true;
         }
-        // Auto-verify admin-created or legacy accounts
-        await db.update(users).set({ emailVerified: true, lastSignedIn: new Date() }).where(eq(users.id, user.id));
-      } else {
-        await db.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, user.id));
       }
+      await db.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, user.id));
 
-      const sessionToken = signSessionToken({ userId: user.id, ts: Date.now() });
-      ctx.res.setHeader("Set-Cookie", serializeAuthSessionCookies(sessionToken, ctx.req));
+      const sessionToken = await createCourse360Session(user.id, course360CredentialTag(user));
+      await installCourse360Session(ctx, sessionToken);
+      await recordCourse360AuthEvent(ctx.req, { method: "password", outcome: "success", reason: "authenticated", userId: user.id });
 
       // Resolve the user's primary org slug for immediate subdomain redirect
       const ROLE_PRIORITY: Record<string, number> = {
@@ -307,7 +320,15 @@ export const customAuthRouter = router({
 
   /** Logout */
   logout: publicProcedure.mutation(async ({ ctx }) => {
-    ctx.res.setHeader("Set-Cookie", serializeAuthSessionCookieClears(ctx.req));
+    await clearCourse360SessionCookies(ctx.req, ctx.res);
+    return { success: true };
+  }),
+
+  /** Explicit, authenticated all-device logout; never revoke other identities. */
+  logoutAll: protectedProcedure.mutation(async ({ ctx }) => {
+    await revokeCourse360UserSessions(ctx.user.id);
+    await clearCourse360SessionCookies(ctx.req, ctx.res);
+    await recordCourse360AuthEvent(ctx.req, { method: "logout_all", outcome: "success", reason: "user_requested", userId: ctx.user.id });
     return { success: true };
   }),
 
@@ -329,20 +350,18 @@ export const customAuthRouter = router({
   /** Verify email with token */
   verifyEmail: publicProcedure
     .input(z.object({ token: z.string() }))
-    .mutation(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-
-      const [user] = await db.select().from(users)
-        .where(eq(users.emailVerificationToken, input.token))
-        .limit(1);
-
-      if (!user) throw new TRPCError({ code: "NOT_FOUND", message: "Invalid or expired verification link." });
-      if (user.emailVerificationExpiry && user.emailVerificationExpiry < new Date()) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Verification link has expired. Please request a new one." });
+    .mutation(async ({ input, ctx }) => {
+      await enforceCourse360AuthLimit(ctx.req, "verify_email");
+      try {
+        await consumeCourse360AuthToken(input.token, "verify_email", async (tx, user) => {
+          await completeCourse360MailboxProof(tx, user.id);
+        });
+      } catch (error) {
+        if (!(error instanceof Course360InvalidAuthToken)) throw error;
+        await recordCourse360AuthEvent(ctx.req, { method: "verify_email", outcome: "failure", reason: "invalid_link" });
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid or expired verification link. Please request a new one." });
       }
-
-      await db.update(users).set({ emailVerified: true, emailVerificationToken: null, emailVerificationExpiry: null }).where(eq(users.id, user.id));
+      await recordCourse360AuthEvent(ctx.req, { method: "verify_email", outcome: "success", reason: "mailbox_proved" });
       return { success: true, message: "Email verified! You can now log in." };
     }),
 
@@ -352,14 +371,12 @@ export const customAuthRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) return { success: true };
+      await enforceCourse360AuthLimit(ctx.req, "resend_verification", input.email);
 
       const [user] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
       if (!user || user.emailVerified) return { success: true };
 
-      const verificationToken = generateToken();
-      const verificationExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-      await db.update(users).set({ emailVerificationToken: verificationToken, emailVerificationExpiry: verificationExpiry }).where(eq(users.id, user.id));
+      const verificationToken = await issueCourse360AuthToken({ userId: user.id, purpose: "verify_email" });
 
       const baseUrl = await resolveAccountAccessBaseUrl(
         db,
@@ -367,7 +384,7 @@ export const customAuthRouter = router({
         input.origin ?? ctx.req.headers.origin ?? null,
       );
       const verifyUrl = `${baseUrl}/verify-email?token=${verificationToken}`;
-      await sendEmail({ to: input.email, subject: "Verify your Course360™ email address", html: verifyEmailHtml(user.name || "", verifyUrl) });
+      await observeCourse360AuthDelivery(ctx.req, "verification_delivery", user.id, () => sendEmail({ to: input.email, subject: "Verify your Course360™ email address", html: verifyEmailHtml(user.name || "", verifyUrl) }));
       return { success: true };
     }),
 
@@ -377,16 +394,14 @@ export const customAuthRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) return { success: true };
+      await enforceCourse360AuthLimit(ctx.req, "forgot_password", input.email);
 
       const [user] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
       // Return success even if user not found (prevents email enumeration)
       if (!user) return { success: true };
       // Allow reset even for OAuth accounts (no passwordHash) so they can set a password
 
-      const resetToken = generateToken();
-      const resetExpiry = new Date(Date.now() + 60 * 60 * 1000);
-
-      await db.update(users).set({ resetToken, resetTokenExpiry: resetExpiry }).where(eq(users.id, user.id));
+      const resetToken = await issueCourse360AuthToken({ userId: user.id, purpose: "reset_password" });
 
       const baseUrl = await resolveAccountAccessBaseUrl(
         db,
@@ -394,25 +409,29 @@ export const customAuthRouter = router({
         input.origin ?? ctx.req.headers.origin ?? null,
       );
       const resetUrl = `${baseUrl}/reset-password?token=${resetToken}`;
-      await sendEmail({ to: input.email, subject: "Reset your Course360™ password", html: resetPasswordHtml(user.name || "", resetUrl) });
+      await observeCourse360AuthDelivery(ctx.req, "reset_delivery", user.id, () => sendEmail({ to: input.email, subject: "Reset your Course360™ password", html: resetPasswordHtml(user.name || "", resetUrl) }));
       return { success: true };
     }),
 
   /** Reset password with token */
   resetPassword: publicProcedure
     .input(z.object({ token: z.string(), newPassword: z.string().min(8).max(128) }))
-    .mutation(async ({ input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-
-      const [user] = await db.select().from(users).where(eq(users.resetToken, input.token)).limit(1);
-      if (!user) throw new TRPCError({ code: "NOT_FOUND", message: "Invalid or expired reset link." });
-      if (user.resetTokenExpiry && user.resetTokenExpiry < new Date()) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Reset link has expired. Please request a new one." });
-      }
-
+    .mutation(async ({ input, ctx }) => {
+      await enforceCourse360AuthLimit(ctx.req, "reset_password");
       const passwordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
-      await db.update(users).set({ passwordHash, resetToken: null, resetTokenExpiry: null, emailVerified: true }).where(eq(users.id, user.id));
+      try {
+        await consumeCourse360AuthToken(input.token, "password", async (tx, user) => {
+          await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id));
+          await revokeCourse360UserSessionsInTransaction(tx, user.id);
+          await completeCourse360MailboxProof(tx, user.id);
+        });
+      } catch (error) {
+        if (!(error instanceof Course360InvalidAuthToken)) throw error;
+        await recordCourse360AuthEvent(ctx.req, { method: "reset_password", outcome: "failure", reason: "invalid_link" });
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid or expired reset link. Please request a new one." });
+      }
+      await clearCourse360SessionCookies(ctx.req, ctx.res);
+      await recordCourse360AuthEvent(ctx.req, { method: "reset_password", outcome: "success", reason: "credentials_changed" });
       return { success: true, message: "Password updated! You can now log in." };
     }),
 
@@ -422,9 +441,7 @@ export const customAuthRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      // Clean up expired tokens for this email
-      await db.delete(magicLinkTokens)
-        .where(and(eq(magicLinkTokens.email, input.email.toLowerCase()), lt(magicLinkTokens.expiresAt, new Date())));
+      await enforceCourse360AuthLimit(ctx.req, "request_magic", input.email);
       const [user] = await db.select().from(users).where(eq(users.email, input.email.toLowerCase())).limit(1);
       // Magic links are sign-in only. New school-owner registration must begin
       // in the account-creation flow so it proceeds through Starter checkout.
@@ -432,25 +449,17 @@ export const customAuthRouter = router({
       if (!user) {
         return { success: true, message: "If an account exists for this address, a sign-in link has been sent." };
       }
-      const token = generateToken(48);
-      const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-      await db.insert(magicLinkTokens).values({
-        token,
-        email: input.email.toLowerCase(),
-        userId: user.id,
-        redirectTo: input.redirectTo ?? null,
-        expiresAt,
-      });
+      const token = await issueCourse360AuthToken({ userId: user.id, purpose: "magic_login", redirectTo: input.redirectTo });
       // Only preserve a requested origin when it belongs to an organization
       // the recipient belongs to; otherwise use the canonical platform URL.
       const baseUrl = await resolveAccountAccessBaseUrl(db, user.id, input.origin ?? ctx.req.headers.origin ?? null);
       const magicUrl = `${baseUrl}/magic-link/verify?token=${token}`;
-      await sendEmail({
+      await observeCourse360AuthDelivery(ctx.req, "magic_delivery", user.id, () => sendEmail({
         to: input.email,
         subject: "Your Course360™ sign-in link",
         html: magicLinkEmailHtml(user.name ?? "", magicUrl, 15),
-      });
-      return { success: true, message: "Check your email for a sign-in link." };
+      }));
+      return { success: true, message: "If an account exists for this address, a sign-in link has been sent." };
     }),
 
   /** Verify a magic link token and create a session */
@@ -459,36 +468,23 @@ export const customAuthRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const [record] = await db.select().from(magicLinkTokens)
-        .where(eq(magicLinkTokens.token, input.token)).limit(1);
-      if (!record) throw new TRPCError({ code: "NOT_FOUND", message: "Invalid or expired sign-in link." });
-      if (record.usedAt) throw new TRPCError({ code: "BAD_REQUEST", message: "This sign-in link has already been used." });
-      if (record.expiresAt < new Date()) throw new TRPCError({ code: "BAD_REQUEST", message: "This sign-in link has expired. Please request a new one." });
-      // Mark token as used immediately (prevent replay)
-      await db.update(magicLinkTokens).set({ usedAt: new Date() }).where(eq(magicLinkTokens.id, record.id));
-      let user: typeof users.$inferSelect | undefined;
-      if (record.userId) {
-        const [u] = await db.select().from(users).where(eq(users.id, record.userId)).limit(1);
-        user = u;
+      await enforceCourse360AuthLimit(ctx.req, "verify_magic");
+      let result: { user: typeof users.$inferSelect; record: { redirectTo: string | null }; sessionToken: string };
+      try {
+        result = await consumeCourse360AuthToken(input.token, "magic_login", async (tx, user, record) => {
+          await completeCourse360MailboxProof(tx, user.id);
+          await tx.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, user.id));
+          const sessionToken = await createCourse360SessionInTransaction(tx, user.id);
+          return { user, record, sessionToken };
+        });
+      } catch (error) {
+        if (!(error instanceof Course360InvalidAuthToken)) throw error;
+        await recordCourse360AuthEvent(ctx.req, { method: "magic_link", outcome: "failure", reason: "invalid_link" });
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid or expired sign-in link. Please request a new one." });
       }
-      if (!user) {
-        // Find by email only for legacy tokens that predate the sign-in-only
-        // contract. New magic-link requests always carry a userId.
-        const [u] = await db.select().from(users).where(eq(users.email, record.email)).limit(1);
-        if (u) {
-          user = u;
-        } else {
-          throw new TRPCError({ code: "NOT_FOUND", message: "This sign-in link is no longer valid. Please create an account or request a new link." });
-        }
-      }
-      if (!user) throw new TRPCError({ code: "NOT_FOUND", message: "User account not found." });
-      if (!user.emailVerified) {
-        await db.update(users).set({ emailVerified: true, lastSignedIn: new Date() }).where(eq(users.id, user.id));
-      } else {
-        await db.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, user.id));
-      }
-      const sessionToken = signSessionToken({ userId: user.id, ts: Date.now() });
-      ctx.res.setHeader("Set-Cookie", serializeAuthSessionCookies(sessionToken, ctx.req));
+      const { user, record, sessionToken } = result;
+      await installCourse360Session(ctx, sessionToken);
+      await recordCourse360AuthEvent(ctx.req, { method: "magic_link", outcome: "success", reason: "authenticated", userId: user.id });
       const ROLE_PRIORITY: Record<string, number> = {
         org_super_admin: 100, org_admin: 90, sub_admin: 70,
         instructor: 60, group_manager: 50, group_member: 40, member: 20, user: 10,
@@ -516,15 +512,27 @@ export const customAuthRouter = router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      await enforceCourse360AuthLimit(ctx.req, "change_password", String(ctx.user.id));
 
       const [user] = await db.select().from(users).where(eq(users.id, ctx.user.id)).limit(1);
       if (!user?.passwordHash) throw new TRPCError({ code: "BAD_REQUEST", message: "No password set on this account." });
 
       const valid = await bcrypt.compare(input.currentPassword, user.passwordHash);
-      if (!valid) throw new TRPCError({ code: "UNAUTHORIZED", message: "Current password is incorrect." });
+      if (!valid) {
+        await recordCourse360AuthEvent(ctx.req, { method: "change_password", outcome: "failure", reason: "invalid_credentials", userId: user.id });
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Current password is incorrect." });
+      }
 
       const passwordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
-      await db.update(users).set({ passwordHash }).where(eq(users.id, user.id));
+      await db.transaction(async transaction => {
+        const tx = transaction as Course360AuthDb;
+        const current = await lockCourse360AuthUser(tx, user.id);
+        if (current.passwordHash !== user.passwordHash) throw new TRPCError({ code: "UNAUTHORIZED", message: "Credentials changed. Please sign in again." });
+        await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id));
+        await revokeCourse360UserSessionsInTransaction(tx, user.id);
+      });
+      await clearCourse360SessionCookies(ctx.req, ctx.res);
+      await recordCourse360AuthEvent(ctx.req, { method: "change_password", outcome: "success", reason: "credentials_changed", userId: user.id });
       return { success: true };
     }),
 });

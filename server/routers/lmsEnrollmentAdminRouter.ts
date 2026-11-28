@@ -97,7 +97,7 @@ import { validateCourse360ReviewedDraft, course360ReviewedLessonBlocks } from ".
 import { generateImage } from "../_core/imageGeneration";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-import { assertAdmin, generateSlug, uniqueSlug, recalcProgress, issueCertificateIfEnabled } from "./lmsHelpers";
+import { assertAdmin, assertCourseOwnership, generateSlug, uniqueSlug, recalcProgress, issueCertificateIfEnabled } from "./lmsHelpers";
 
 async function requireActiveEnrollmentOrg(userId: number, role: string) {
   const orgId = await getOrgIdForUserWithFallback(userId, role);
@@ -122,11 +122,11 @@ async function requireAiCourseGeneratorPlan(ctx: { user: { id: number; role: str
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
   const [subscription] = await db
-    .select({ plan: orgSubscriptions.plan, status: orgSubscriptions.status })
+    .select()
     .from(orgSubscriptions)
     .where(eq(orgSubscriptions.orgId, orgId))
     .limit(1);
-  if (!canUseAiCourseGenerator(subscription?.plan, subscription?.status)) {
+  if (!canUseAiCourseGenerator(subscription?.plan, subscription?.status, subscription ?? null)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "AI Course Generator is available on active Starter, Builder, Pro, and Enterprise organization plans.",
@@ -775,7 +775,7 @@ export const lmsEnrollmentAdminRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const orgId = await requireCourse360AiIntegrationSchool(db, ctx.user);
       await requireAiCourseGeneratorPlan(ctx);
-      const [subscription] = await db.select({ plan: orgSubscriptions.plan, status: orgSubscriptions.status })
+      const [subscription] = await db.select()
         .from(orgSubscriptions).where(eq(orgSubscriptions.orgId, orgId)).limit(1);
       const result = await generateCourse360AiPreview(input, {
         orgId, userId: ctx.user.id, plan: subscription?.plan, status: subscription?.status,
@@ -895,13 +895,14 @@ export const lmsEnrollmentAdminRouter = router({
                   durationMinutes: 5,
                   mediaAssetId: null,
                 }).$returningId();
-                const [quizResult] = await tx.insert(lmsQuizzes).values({ lessonId: quizLesResult.id, title: quizLessonTitle }).$returningId();
+                const [quizResult] = await tx.insert(lmsQuizzes).values({ orgId: course.orgId, courseId, lessonId: quizLesResult.id, title: quizLessonTitle }).$returningId();
                 for (let qi = 0; qi < les.quiz.questions.length; qi++) {
                   const q = les.quiz.questions[qi];
                   await tx.insert(lmsQuizQuestions).values({
+                    orgId: course.orgId,
                     quizId: quizResult.id,
                     question: q.question,
-                    type: "mcq",
+                    type: "multiple_choice",
                     options: Array.isArray(q.options) ? JSON.stringify(q.options) : null,
                     correctAnswer: q.correctAnswer,
                     explanation: q.explanation ?? null,
@@ -939,13 +940,14 @@ export const lmsEnrollmentAdminRouter = router({
             durationMinutes: 10,
             mediaAssetId: null,
           }).$returningId();
-          const [assessmentQuiz] = await tx.insert(lmsQuizzes).values({ lessonId: assessmentLesson.id, title: assessmentTitle }).$returningId();
+          const [assessmentQuiz] = await tx.insert(lmsQuizzes).values({ orgId: course.orgId, courseId, lessonId: assessmentLesson.id, title: assessmentTitle }).$returningId();
           for (let qi = 0; qi < generated.courseQuiz.questions.length; qi++) {
             const question = generated.courseQuiz.questions[qi];
             await tx.insert(lmsQuizQuestions).values({
+              orgId: course.orgId,
               quizId: assessmentQuiz.id,
               question: question.question,
-              type: "mcq",
+              type: "multiple_choice",
               options: Array.isArray(question.options) ? JSON.stringify(question.options) : null,
               correctAnswer: question.correctAnswer,
               explanation: question.explanation ?? null,
@@ -963,13 +965,14 @@ export const lmsEnrollmentAdminRouter = router({
           title: generated.title ?? "Quiz",
           type: "quiz", position: 0, content: null, mediaAssetId: null,
         }).$returningId();
-        const [quizResult] = await tx.insert(lmsQuizzes).values({ lessonId: lesResult.id, title: generated.title ?? "Quiz" }).$returningId();
+        const [quizResult] = await tx.insert(lmsQuizzes).values({ orgId: course.orgId, courseId, lessonId: lesResult.id, title: generated.title ?? "Quiz" }).$returningId();
         for (let qi = 0; qi < generated.questions.length; qi++) {
           const q = generated.questions[qi];
           await tx.insert(lmsQuizQuestions).values({
+            orgId: course.orgId,
             quizId: quizResult.id,
             question: q.question,
-            type: q.type === "truefalse" ? "truefalse" : "mcq",
+            type: q.type === "truefalse" ? "true_false" : "multiple_choice",
             options: Array.isArray(q.options) ? JSON.stringify(q.options) : null,
             correctAnswer: q.correctAnswer,
             explanation: q.explanation ?? null,
@@ -1296,6 +1299,7 @@ export const lmsEnrollmentAdminRouter = router({
       await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      await assertCourseOwnership(ctx, input.courseId);
       // Join sections so we order by section.position first, then lesson.position
       const rows = await db
         .select({
@@ -2883,23 +2887,22 @@ export const lmsEnrollmentAdminRouter = router({
         .from(lmsCourses).where(eq(lmsCourses.id, enrollment.courseId)).limit(1);
       if (!course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
       if (!course.hasCertificate) throw new TRPCError({ code: "BAD_REQUEST", message: "This course does not have certificates enabled" });
-      if (input.forceReissue) {
-        await db.delete(lmsCertificates).where(
-          and(eq(lmsCertificates.userId, enrollment.userId), eq(lmsCertificates.courseId, enrollment.courseId))
-        );
-      }
+      await assertCourseOwnership(ctx, enrollment.courseId);
       const [existing] = await db.select({ id: lmsCertificates.id, certificateUrl: lmsCertificates.certificateUrl })
         .from(lmsCertificates)
-        .where(and(eq(lmsCertificates.userId, enrollment.userId), eq(lmsCertificates.courseId, enrollment.courseId)))
+        .where(and(eq(lmsCertificates.orgId, enrollment.orgId), eq(lmsCertificates.enrollmentId, enrollment.id), eq(lmsCertificates.userId, enrollment.userId), eq(lmsCertificates.courseId, enrollment.courseId)))
+        .orderBy(desc(lmsCertificates.id))
         .limit(1);
-      if (existing) {
+      if (existing && !input.forceReissue) {
         return { success: true, alreadyExisted: true, certificateUrl: existing.certificateUrl };
       }
-      await issueCertificateIfEnabled(db, enrollment.id, enrollment.userId, enrollment.courseId, enrollment.enrollmentType);
+      await issueCertificateIfEnabled(db, enrollment.id, enrollment.userId, enrollment.courseId, enrollment.enrollmentType, input.forceReissue);
       const [newCert] = await db.select({ certificateUrl: lmsCertificates.certificateUrl })
         .from(lmsCertificates)
-        .where(and(eq(lmsCertificates.userId, enrollment.userId), eq(lmsCertificates.courseId, enrollment.courseId)))
+        .where(and(eq(lmsCertificates.orgId, enrollment.orgId), eq(lmsCertificates.enrollmentId, enrollment.id), eq(lmsCertificates.userId, enrollment.userId), eq(lmsCertificates.courseId, enrollment.courseId)))
+        .orderBy(desc(lmsCertificates.id))
         .limit(1);
-      return { success: true, alreadyExisted: false, certificateUrl: newCert?.certificateUrl ?? null };
+      if (!newCert?.certificateUrl) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Certificate generation did not produce a downloadable record. Check the learner profile and retry; any existing certificate remains available." });
+      return { success: true, alreadyExisted: false, certificateUrl: newCert.certificateUrl };
     }),
 });

@@ -22,6 +22,10 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import type { TrpcContext } from "../_core/context";
+import { course360LaunchCorrectiveLegacyString, course360LaunchCorrectiveLegacyBoolean } from "../lib/course360LaunchCorrectiveLegacyFields";
+import { course360LaunchCorrectiveCourseCheckout } from "../lib/course360LaunchCorrectiveCommerce";
+import { course360LaunchLmsAssertFullEnrollment, course360LaunchLmsAssertAttempts, course360LaunchLmsAssertLessonAssessments, course360LaunchLmsGradeQuestion, course360LaunchLmsRedactBlocks, course360LaunchLmsRedactQuestion, course360LaunchLmsInlineFeedback } from "../lib/course360LaunchLms";
 import { z } from "zod";
 import { and, desc, eq, isNull, sql, asc, isNotNull, max, inArray, notInArray, or } from "drizzle-orm";
 import { randomBytes } from "crypto";
@@ -855,6 +859,150 @@ async function requireActiveCohortEnrollment(
 
 // ─── Learner Router ───────────────────────────────────────────────────────────
 
+async function course360LaunchLmsCompleteLesson({ ctx, input }: { ctx: any; input: { lessonId: number; courseSlug: string } }): Promise<{ success: boolean }> {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [course] = await db.select().from(lmsCourses).where(eq(lmsCourses.slug, input.courseSlug)).limit(1);
+      if (!course) throw new TRPCError({ code: "NOT_FOUND" });
+      const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+      if (!activeOrgId || activeOrgId !== course.orgId) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "This course is not available in the active organization" });
+      }
+      const [lesson] = await db.select({ id: lmsLessons.id, courseId: lmsLessons.courseId, sectionId: lmsLessons.sectionId, contentBlocks: lmsLessons.contentBlocks, lessonStatus: lmsLessons.lessonStatus, previewMode: lmsLessons.previewMode })
+        .from(lmsLessons).where(eq(lmsLessons.id, input.lessonId)).limit(1);
+      if (!lesson || lesson.lessonStatus !== "published" || lesson.previewMode === "preview_hide_after_purchase") throw new TRPCError({ code: "NOT_FOUND", message: "Published lesson not found" });
+      let lessonCourseId = lesson.courseId;
+      if (!lessonCourseId && lesson.sectionId) {
+        const [section] = await db.select({ courseId: lmsSections.courseId })
+          .from(lmsSections).where(eq(lmsSections.id, lesson.sectionId)).limit(1);
+        lessonCourseId = section?.courseId ?? null;
+      }
+      if (lessonCourseId !== course.id) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Lesson does not belong to this course" });
+      }
+      const enrollment = await getActiveEnrollment(db as any, ctx.user.id, course.id);
+      if (!enrollment) throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment required" });
+      course360LaunchLmsAssertFullEnrollment(enrollment);
+
+      await assertCourse360NativeLessonCompletion(db, ctx.user.id, course.id, input.lessonId, enrollment.id, { user: ctx.user, req: ctx.req, courseSlug: input.courseSlug });
+
+      const [organization] = await db.select({ cmeEnabled: organizations.cmeEnabled })
+        .from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
+      await course360LaunchLmsAssertLessonAssessments(db, { orgId: course.orgId, userId: ctx.user.id, courseId: course.id, enrollmentId: enrollment.id }, lesson, !!organization?.cmeEnabled);
+      const requiredQuizBlockIds = getRequiredGradedInlineQuizBlockIds(lesson.contentBlocks);
+      if (requiredQuizBlockIds.length > 0) {
+        const passedQuizAttempts = await db.select({ quizBlockId: lmsInlineQuizAttempts.quizBlockId })
+          .from(lmsInlineQuizAttempts)
+          .where(and(
+            eq(lmsInlineQuizAttempts.orgId, course.orgId),
+            eq(lmsInlineQuizAttempts.userId, ctx.user.id),
+            eq(lmsInlineQuizAttempts.enrollmentId, enrollment.id),
+            eq(lmsInlineQuizAttempts.courseId, course.id),
+            eq(lmsInlineQuizAttempts.lessonId, input.lessonId),
+            eq(lmsInlineQuizAttempts.passed, true),
+            inArray(lmsInlineQuizAttempts.quizBlockId, requiredQuizBlockIds),
+          ));
+        const passedQuizBlockIds = new Set(passedQuizAttempts.map((attempt) => attempt.quizBlockId));
+        if (requiredQuizBlockIds.some((blockId) => !passedQuizBlockIds.has(blockId))) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Pass each required lesson quiz before marking this lesson complete.",
+          });
+        }
+      }
+      const requiredSurveyBlockIds = organization?.cmeEnabled
+        ? getRequiredCmeSurveyBlockIds(lesson.contentBlocks)
+        : [];
+      if (requiredSurveyBlockIds.length > 0) {
+        const completedSurveyAttempts = await db.select({ quizBlockId: lmsInlineQuizAttempts.quizBlockId })
+          .from(lmsInlineQuizAttempts)
+          .where(and(
+            eq(lmsInlineQuizAttempts.orgId, course.orgId),
+            eq(lmsInlineQuizAttempts.userId, ctx.user.id),
+            eq(lmsInlineQuizAttempts.enrollmentId, enrollment.id),
+            eq(lmsInlineQuizAttempts.courseId, course.id),
+            eq(lmsInlineQuizAttempts.lessonId, input.lessonId),
+            eq(lmsInlineQuizAttempts.passed, true),
+            inArray(lmsInlineQuizAttempts.quizBlockId, requiredSurveyBlockIds),
+          ));
+        const completedBlockIds = new Set(completedSurveyAttempts.map((attempt) => attempt.quizBlockId));
+        if (requiredSurveyBlockIds.some((blockId) => !completedBlockIds.has(blockId))) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Please complete the required survey before marking this lesson complete" });
+        }
+      }
+
+      const [existing] = await db.select().from(lmsLessonProgress)
+        .where(and(eq(lmsLessonProgress.enrollmentId, enrollment.id), eq(lmsLessonProgress.lessonId, input.lessonId))).limit(1);
+      let wasAlreadyComplete = false;
+      if (existing) {
+        wasAlreadyComplete = !!existing.completedAt;
+        if (!existing.completedAt) {
+          await db.update(lmsLessonProgress).set({ status: "completed", completedAt: new Date() }).where(eq(lmsLessonProgress.id, existing.id));
+        }
+      } else {
+        await db.insert(lmsLessonProgress).values({
+          orgId: course.orgId,
+          enrollmentId: enrollment.id,
+          lessonId: input.lessonId,
+          status: "completed",
+          completedAt: new Date(),
+          lastAccessedAt: new Date(),
+        }).onDuplicateKeyUpdate({
+          // A concurrent open or completion write must retain the first
+          // completion timestamp instead of creating a duplicate row.
+          set: {
+            status: "completed",
+            completedAt: sql`COALESCE(${lmsLessonProgress.completedAt}, VALUES(${lmsLessonProgress.completedAt}))`,
+          },
+        });
+      }
+      await recalcProgress(db, enrollment.id);
+      // Log lesson completion to unified activity log (fire-and-forget)
+      if (!wasAlreadyComplete) {
+        const [lesson] = await db.select({ title: lmsLessons.title }).from(lmsLessons).where(eq(lmsLessons.id, input.lessonId)).limit(1);
+        db.insert(userActivityLogs).values({
+          userId: ctx.user.id,
+          eventType: 'lesson_complete',
+          description: `Completed lesson: ${lesson?.title ?? `Lesson #${input.lessonId}`} in ${course.title}`,
+          courseId: course.id,
+          lessonId: input.lessonId,
+          contentTitle: lesson?.title ?? null,
+          metadata: { courseSlug: input.courseSlug, courseTitle: course.title },
+        }).catch(() => {});
+        // Workflow evaluation always receives the server-resolved course organization
+        // and authenticated learner identity. The engine's idempotency key makes this
+        // safe even if two completion writes arrive concurrently.
+        void emitEmailWorkflowEvent({
+          orgId: course.orgId,
+          eventType: "lesson_completed",
+          sourceType: "lms_lesson",
+          sourceId: input.lessonId,
+          idempotencyKey: `lesson_completed:${course.orgId}:${enrollment.id}:${input.lessonId}`,
+          recipientEmail: ctx.user.email,
+          recipientName: ctx.user.name,
+          recipientUserId: ctx.user.id,
+          payload: { courseId: course.id, courseSlug: course.slug, lessonId: input.lessonId, lessonTitle: lesson?.title ?? null },
+        }).catch(() => {});
+
+        const [completedEnrollment] = await db.select({ completedAt: lmsEnrollments.completedAt })
+          .from(lmsEnrollments).where(eq(lmsEnrollments.id, enrollment.id)).limit(1);
+        if (completedEnrollment?.completedAt) {
+          void emitEmailWorkflowEvent({
+            orgId: course.orgId,
+            eventType: "course_completed",
+            sourceType: "lms_enrollment",
+            sourceId: enrollment.id,
+            idempotencyKey: `course_completed:${course.orgId}:${enrollment.id}`,
+            recipientEmail: ctx.user.email,
+            recipientName: ctx.user.name,
+            recipientUserId: ctx.user.id,
+            payload: { courseId: course.id, courseSlug: course.slug, courseTitle: course.title, enrollmentId: enrollment.id },
+          }).catch(() => {});
+        }
+      }
+      return { success: true };
+}
+
 export const lmsLearnerRouter = router({
   /** Resolve a lesson flashcard deck's authored cards and active-org Question Bank folder draws. */
   getInlineLessonFlashcardDeck: protectedProcedure
@@ -880,9 +1028,9 @@ export const lmsLearnerRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "An active enrollment is required" });
       }
 
-      const [lesson] = await db.select({ id: lmsLessons.id, courseId: lmsLessons.courseId, sectionId: lmsLessons.sectionId, contentBlocks: lmsLessons.contentBlocks })
+      const [lesson] = await db.select({ id: lmsLessons.id, courseId: lmsLessons.courseId, sectionId: lmsLessons.sectionId, contentBlocks: lmsLessons.contentBlocks, lessonStatus: lmsLessons.lessonStatus })
         .from(lmsLessons).where(eq(lmsLessons.id, input.lessonId)).limit(1);
-      if (!lesson) throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
+      if (!lesson || lesson.lessonStatus !== "published") throw new TRPCError({ code: "NOT_FOUND", message: "Published lesson not found" });
       const lessonCourseId = lesson.courseId ?? (lesson.sectionId
         ? (await db.select({ courseId: lmsSections.courseId }).from(lmsSections).where(eq(lmsSections.id, lesson.sectionId)).limit(1))[0]?.courseId
         : null);
@@ -897,7 +1045,9 @@ export const lmsLearnerRouter = router({
   getMyCourses: protectedProcedure.query(async ({ ctx }) => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-    const enrollments = await db.select().from(lmsEnrollments).where(eq(lmsEnrollments.userId, ctx.user.id)).orderBy(desc(lmsEnrollments.enrolledAt));
+    const orgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+    if (!orgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select a school to view your courses." });
+    const enrollments = await db.select().from(lmsEnrollments).where(and(eq(lmsEnrollments.userId, ctx.user.id), eq(lmsEnrollments.orgId, orgId))).orderBy(desc(lmsEnrollments.enrolledAt));
     if (enrollments.length === 0) return [];
     const courseIds = [...new Set(enrollments.map(e => e.courseId))];
     const coursesRaw = await db.select({ id: lmsCourses.id, slug: lmsCourses.slug, title: lmsCourses.title, coverImageUrl: lmsCourses.coverImageUrl, type: lmsCourses.type })
@@ -1083,7 +1233,7 @@ export const lmsLearnerRouter = router({
 
   /** Get a single lesson (must be enrolled or lesson is preview) */
   getLesson: protectedProcedure
-    .input(z.object({ lessonId: z.number() }))
+    .input(z.object({ lessonId: z.number(), isAdminPreview: z.boolean().optional() }))
     .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -1105,8 +1255,13 @@ export const lmsLearnerRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "This lesson is not available in the active organization" });
       }
       const isAdmin = ["site_owner","site_admin","admin","org_super_admin","org_admin","sub_admin"].includes(ctx.user.role);
+      let authorizedAuthorPreview = false;
+      if (input.isAdminPreview) {
+        await requireOrgAdmin(ctx.user.id, ctx.user.role, course.orgId);
+        authorizedAuthorPreview = true;
+      }
       // Block draft lessons from non-admin learners
-      if (!isAdmin && lesson.lessonStatus === "draft") {
+      if (!authorizedAuthorPreview && lesson.lessonStatus !== "published") {
         throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
       }
       const pm = lesson.previewMode ?? (lesson.isPreview ? "preview" : "none");
@@ -1143,7 +1298,8 @@ export const lmsLearnerRouter = router({
         const [q] = await db.select().from(lmsQuizzes).where(eq(lmsQuizzes.lessonId, lesson.id)).limit(1);
         if (q) {
           const questions = await db.select().from(lmsQuizQuestions).where(eq(lmsQuizQuestions.quizId, q.id)).orderBy(asc(lmsQuizQuestions.position));
-          quiz = { ...q, questions };
+          if (q.orgId !== course.orgId || q.courseId !== course.id) throw new TRPCError({ code: "FORBIDDEN", message: "This quiz needs school-owner review before learner delivery." });
+          quiz = { ...q, questions: authorizedAuthorPreview ? questions : course360LaunchLmsRedactQuestion(questions) };
         }
       }
 
@@ -1160,7 +1316,7 @@ export const lmsLearnerRouter = router({
         }
       }
 
-      return { ...lesson, quiz, linkedMediaAsset };
+      return { ...lesson, contentBlocks: authorizedAuthorPreview ? lesson.contentBlocks : course360LaunchLmsRedactBlocks(lesson.contentBlocks), quiz, linkedMediaAsset };
     }),
 
   /**
@@ -1200,10 +1356,8 @@ export const lmsLearnerRouter = router({
         .from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
       if (!organization) throw new TRPCError({ code: "NOT_FOUND", message: "Organization not found" });
 
-      const [enrollment] = await db.select({ id: lmsEnrollments.id, orgId: lmsEnrollments.orgId, courseId: lmsEnrollments.courseId })
-        .from(lmsEnrollments)
-        .where(and(eq(lmsEnrollments.userId, ctx.user.id), eq(lmsEnrollments.courseId, course.id)))
-        .limit(1);
+      const enrollment = await getActiveEnrollment(db as any, ctx.user.id, course.id);
+      course360LaunchLmsAssertFullEnrollment(enrollment);
       if (!enrollment || enrollment.orgId !== course.orgId || enrollment.courseId !== course.id) {
         throw new TRPCError({ code: "FORBIDDEN", message: "You are not enrolled in this course" });
       }
@@ -1282,6 +1436,7 @@ export const lmsLearnerRouter = router({
         requiresSurveyCompletion: result.requiresSurveyCompletion,
         surveyCompleted: result.surveyCompleted,
         passingScore: block.data.passingScore,
+        feedback: submittedResponses.map(response => ({ questionKey: response.questionKey, correctAnswer: result.nonScoringSurvey ? undefined : response.question.correctAnswer, explanation: course360LaunchLmsInlineFeedback(lesson.contentBlocks, block.id, response.questionKey, result.nonScoringSurvey).explanation })),
       };
     }),
 
@@ -1314,9 +1469,9 @@ export const lmsLearnerRouter = router({
         .limit(1);
       if (!enrollment) throw new TRPCError({ code: "FORBIDDEN", message: "You are not enrolled in this course" });
 
-      const [lesson] = await db.select({ courseId: lmsLessons.courseId, sectionId: lmsLessons.sectionId, contentBlocks: lmsLessons.contentBlocks })
+      const [lesson] = await db.select({ id: lmsLessons.id, courseId: lmsLessons.courseId, sectionId: lmsLessons.sectionId, contentBlocks: lmsLessons.contentBlocks, lessonStatus: lmsLessons.lessonStatus, previewMode: lmsLessons.previewMode })
         .from(lmsLessons).where(eq(lmsLessons.id, input.lessonId)).limit(1);
-      if (!lesson) throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
+      if (!lesson || lesson.lessonStatus !== "published" || lesson.previewMode === "preview_hide_after_purchase") throw new TRPCError({ code: "NOT_FOUND", message: "Published lesson not found" });
       let lessonCourseId = lesson.courseId;
       if (!lessonCourseId && lesson.sectionId) {
         const [section] = await db.select({ courseId: lmsSections.courseId })
@@ -1350,7 +1505,9 @@ export const lmsLearnerRouter = router({
         eq(lmsInlineQuizResponses.orgId, course.orgId),
         eq(lmsInlineQuizResponses.attemptId, attempt.id),
       ));
-      return { attempt, responses };
+      const block = getStoredInlineLessonQuizBlock(lesson.contentBlocks, input.quizBlockId);
+      const feedback = responses.map(response => ({ questionKey: response.questionKey, ...course360LaunchLmsInlineFeedback(lesson.contentBlocks, input.quizBlockId, response.questionKey, !!block?.data.isSurvey || !!block?.data.requireSurveyCompletion) }));
+      return { attempt, responses, feedback };
     }),
 
   /** Record a completed embedded flashcard deck using the learner's private Got It/Missed outcomes. */
@@ -1638,147 +1795,7 @@ export const lmsLearnerRouter = router({
   /** Mark a lesson complete */
   markLessonComplete: protectedProcedure
     .input(z.object({ lessonId: z.number(), courseSlug: z.string() }))
-    .mutation(async ({ ctx, input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const [course] = await db.select().from(lmsCourses).where(eq(lmsCourses.slug, input.courseSlug)).limit(1);
-      if (!course) throw new TRPCError({ code: "NOT_FOUND" });
-      const activeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
-      if (!activeOrgId || activeOrgId !== course.orgId) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "This course is not available in the active organization" });
-      }
-      const [lesson] = await db.select({ courseId: lmsLessons.courseId, sectionId: lmsLessons.sectionId, contentBlocks: lmsLessons.contentBlocks })
-        .from(lmsLessons).where(eq(lmsLessons.id, input.lessonId)).limit(1);
-      if (!lesson) throw new TRPCError({ code: "NOT_FOUND", message: "Lesson not found" });
-      let lessonCourseId = lesson.courseId;
-      if (!lessonCourseId && lesson.sectionId) {
-        const [section] = await db.select({ courseId: lmsSections.courseId })
-          .from(lmsSections).where(eq(lmsSections.id, lesson.sectionId)).limit(1);
-        lessonCourseId = section?.courseId ?? null;
-      }
-      if (lessonCourseId !== course.id) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Lesson does not belong to this course" });
-      }
-      const enrollment = await getActiveEnrollment(db as any, ctx.user.id, course.id);
-      if (!enrollment) throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment required" });
-
-      await assertCourse360NativeLessonCompletion(db, ctx.user.id, course.id, input.lessonId, enrollment.id, { user: ctx.user, req: ctx.req, courseSlug: input.courseSlug });
-
-      const [organization] = await db.select({ cmeEnabled: organizations.cmeEnabled })
-        .from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
-      const requiredQuizBlockIds = getRequiredGradedInlineQuizBlockIds(lesson.contentBlocks);
-      if (requiredQuizBlockIds.length > 0) {
-        const passedQuizAttempts = await db.select({ quizBlockId: lmsInlineQuizAttempts.quizBlockId })
-          .from(lmsInlineQuizAttempts)
-          .where(and(
-            eq(lmsInlineQuizAttempts.orgId, course.orgId),
-            eq(lmsInlineQuizAttempts.userId, ctx.user.id),
-            eq(lmsInlineQuizAttempts.enrollmentId, enrollment.id),
-            eq(lmsInlineQuizAttempts.courseId, course.id),
-            eq(lmsInlineQuizAttempts.lessonId, input.lessonId),
-            eq(lmsInlineQuizAttempts.passed, true),
-            inArray(lmsInlineQuizAttempts.quizBlockId, requiredQuizBlockIds),
-          ));
-        const passedQuizBlockIds = new Set(passedQuizAttempts.map((attempt) => attempt.quizBlockId));
-        if (requiredQuizBlockIds.some((blockId) => !passedQuizBlockIds.has(blockId))) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "Pass each required lesson quiz before marking this lesson complete.",
-          });
-        }
-      }
-      const requiredSurveyBlockIds = organization?.cmeEnabled
-        ? getRequiredCmeSurveyBlockIds(lesson.contentBlocks)
-        : [];
-      if (requiredSurveyBlockIds.length > 0) {
-        const completedSurveyAttempts = await db.select({ quizBlockId: lmsInlineQuizAttempts.quizBlockId })
-          .from(lmsInlineQuizAttempts)
-          .where(and(
-            eq(lmsInlineQuizAttempts.orgId, course.orgId),
-            eq(lmsInlineQuizAttempts.userId, ctx.user.id),
-            eq(lmsInlineQuizAttempts.enrollmentId, enrollment.id),
-            eq(lmsInlineQuizAttempts.courseId, course.id),
-            eq(lmsInlineQuizAttempts.lessonId, input.lessonId),
-            eq(lmsInlineQuizAttempts.passed, true),
-            inArray(lmsInlineQuizAttempts.quizBlockId, requiredSurveyBlockIds),
-          ));
-        const completedBlockIds = new Set(completedSurveyAttempts.map((attempt) => attempt.quizBlockId));
-        if (requiredSurveyBlockIds.some((blockId) => !completedBlockIds.has(blockId))) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Please complete the required survey before marking this lesson complete" });
-        }
-      }
-
-      const [existing] = await db.select().from(lmsLessonProgress)
-        .where(and(eq(lmsLessonProgress.enrollmentId, enrollment.id), eq(lmsLessonProgress.lessonId, input.lessonId))).limit(1);
-      let wasAlreadyComplete = false;
-      if (existing) {
-        wasAlreadyComplete = !!existing.completedAt;
-        if (!existing.completedAt) {
-          await db.update(lmsLessonProgress).set({ status: "completed", completedAt: new Date() }).where(eq(lmsLessonProgress.id, existing.id));
-        }
-      } else {
-        await db.insert(lmsLessonProgress).values({
-          orgId: course.orgId,
-          enrollmentId: enrollment.id,
-          lessonId: input.lessonId,
-          status: "completed",
-          completedAt: new Date(),
-          lastAccessedAt: new Date(),
-        }).onDuplicateKeyUpdate({
-          // A concurrent open or completion write must retain the first
-          // completion timestamp instead of creating a duplicate row.
-          set: {
-            status: "completed",
-            completedAt: sql`COALESCE(${lmsLessonProgress.completedAt}, VALUES(${lmsLessonProgress.completedAt}))`,
-          },
-        });
-      }
-      await recalcProgress(db, enrollment.id);
-      // Log lesson completion to unified activity log (fire-and-forget)
-      if (!wasAlreadyComplete) {
-        const [lesson] = await db.select({ title: lmsLessons.title }).from(lmsLessons).where(eq(lmsLessons.id, input.lessonId)).limit(1);
-        db.insert(userActivityLogs).values({
-          userId: ctx.user.id,
-          eventType: 'lesson_complete',
-          description: `Completed lesson: ${lesson?.title ?? `Lesson #${input.lessonId}`} in ${course.title}`,
-          courseId: course.id,
-          lessonId: input.lessonId,
-          contentTitle: lesson?.title ?? null,
-          metadata: { courseSlug: input.courseSlug, courseTitle: course.title },
-        }).catch(() => {});
-        // Workflow evaluation always receives the server-resolved course organization
-        // and authenticated learner identity. The engine's idempotency key makes this
-        // safe even if two completion writes arrive concurrently.
-        void emitEmailWorkflowEvent({
-          orgId: course.orgId,
-          eventType: "lesson_completed",
-          sourceType: "lms_lesson",
-          sourceId: input.lessonId,
-          idempotencyKey: `lesson_completed:${course.orgId}:${enrollment.id}:${input.lessonId}`,
-          recipientEmail: ctx.user.email,
-          recipientName: ctx.user.name,
-          recipientUserId: ctx.user.id,
-          payload: { courseId: course.id, courseSlug: course.slug, lessonId: input.lessonId, lessonTitle: lesson?.title ?? null },
-        }).catch(() => {});
-
-        const [completedEnrollment] = await db.select({ completedAt: lmsEnrollments.completedAt })
-          .from(lmsEnrollments).where(eq(lmsEnrollments.id, enrollment.id)).limit(1);
-        if (completedEnrollment?.completedAt) {
-          void emitEmailWorkflowEvent({
-            orgId: course.orgId,
-            eventType: "course_completed",
-            sourceType: "lms_enrollment",
-            sourceId: enrollment.id,
-            idempotencyKey: `course_completed:${course.orgId}:${enrollment.id}`,
-            recipientEmail: ctx.user.email,
-            recipientName: ctx.user.name,
-            recipientUserId: ctx.user.id,
-            payload: { courseId: course.id, courseSlug: course.slug, courseTitle: course.title, enrollmentId: enrollment.id },
-          }).catch(() => {});
-        }
-      }
-      return { success: true };
-    }),
+    .mutation(course360LaunchLmsCompleteLesson),
 
   /** Submit quiz answers */
   submitQuiz: protectedProcedure
@@ -1808,74 +1825,45 @@ export const lmsLearnerRouter = router({
       const enrollment = await getActiveEnrollment(db as any, ctx.user.id, course.id);
       if (!enrollment) throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment required" });
 
-      const [quiz] = await db.select().from(lmsQuizzes).where(eq(lmsQuizzes.lessonId, input.lessonId)).limit(1);
-      if (!quiz) throw new TRPCError({ code: "NOT_FOUND" });
-      const questions = await db.select().from(lmsQuizQuestions).where(eq(lmsQuizQuestions.quizId, quiz.id));
-
-      let correct = 0;
-      const results = questions.map(q => {
-        const given = input.answers[String(q.id)] ?? "";
-        const isCorrect = given.trim().toLowerCase() === q.correctAnswer.trim().toLowerCase();
-        if (isCorrect) correct++;
-        return { questionId: q.id, correct: isCorrect, correctAnswer: quiz.showAnswers ? q.correctAnswer : undefined, explanation: quiz.showAnswers ? q.explanation : undefined };
-      });
-      const score = questions.length > 0 ? Math.round((correct / questions.length) * 100) : 0;
-      const passed = score >= quiz.passingScore;
-
-      // The unique enrollment/lesson key gives concurrent submissions one
-      // authoritative row while retaining the number of actual attempts.
-      await db.insert(lmsLessonProgress).values({
-        orgId: course.orgId,
-        enrollmentId: enrollment.id,
-        lessonId: input.lessonId,
-        status: passed ? "completed" : "in_progress",
-        lastAccessedAt: new Date(),
-        quizScore: score,
-        quizPassed: passed,
-        completedAt: passed ? new Date() : null,
-        attempts: 1,
-      }).onDuplicateKeyUpdate({
-        set: {
-          status: passed ? "completed" : sql`IF(${lmsLessonProgress.status} = 'not_started', 'in_progress', ${lmsLessonProgress.status})`,
-          lastAccessedAt: new Date(),
-          quizScore: score,
-          quizPassed: passed,
-          completedAt: passed
-            ? sql`COALESCE(${lmsLessonProgress.completedAt}, VALUES(${lmsLessonProgress.completedAt}))`
-            : lmsLessonProgress.completedAt,
+      course360LaunchLmsAssertFullEnrollment(enrollment);
+      const [publishedLesson] = await db.select().from(lmsLessons).where(eq(lmsLessons.id, input.lessonId)).limit(1);
+      if (!publishedLesson || publishedLesson.lessonStatus !== "published" || publishedLesson.previewMode === "preview_hide_after_purchase") throw new TRPCError({ code: "NOT_FOUND", message: "Published assessment not found." });
+      const submission = await db.transaction(async tx => {
+        // Serialize attempt limits for this exact persisted entitlement, across workers.
+        const [locked] = await tx.select().from(lmsEnrollments).where(and(eq(lmsEnrollments.id, enrollment.id), eq(lmsEnrollments.userId, ctx.user.id), eq(lmsEnrollments.orgId, course.orgId), eq(lmsEnrollments.courseId, course.id))).for("update");
+        if (!locked || !["active", "completed"].includes(locked.status) || [locked.accessExpiresAt, locked.expiresAt].some(value => value != null && (!Number.isFinite(new Date(value).getTime()) || new Date(value).getTime() <= Date.now()))) throw new TRPCError({ code: "FORBIDDEN", message: "Current course access is required." });
+        const [quiz] = await tx.select().from(lmsQuizzes).where(and(eq(lmsQuizzes.lessonId, input.lessonId), eq(lmsQuizzes.courseId, course.id), eq(lmsQuizzes.orgId, course.orgId))).limit(1);
+        if (!quiz) throw new TRPCError({ code: "NOT_FOUND" });
+        const [progress] = await tx.select().from(lmsLessonProgress).where(and(eq(lmsLessonProgress.enrollmentId, enrollment.id), eq(lmsLessonProgress.lessonId, input.lessonId))).limit(1);
+        course360LaunchLmsAssertAttempts(quiz, Number(progress?.attempts ?? 0));
+        const questions = await tx.select().from(lmsQuizQuestions).where(and(eq(lmsQuizQuestions.quizId, quiz.id), eq(lmsQuizQuestions.orgId, course.orgId)));
+        if (!questions.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This quiz needs questions before submission. Ask the school owner for help." });
+        const knownIds = new Set(questions.map(question => String(question.id)));
+        if (Object.keys(input.answers).some(id => !knownIds.has(id))) throw new TRPCError({ code: "BAD_REQUEST", message: "Answers must belong to this assessment." });
+        let earned = 0, possible = 0;
+        const results = questions.map(question => {
+          const correct = course360LaunchLmsGradeQuestion(question, input.answers[String(question.id)] ?? "");
+          const points = Math.max(0, Number(question.points ?? 1)); possible += points; if (correct) earned += points;
+          const releaseAnswers = quiz.showAnswers && quiz.showCorrectAnswers && !quiz.showOnlyPercentage;
+          return { questionId: question.id, correct: quiz.showPerQuestionResult && !quiz.showOnlyPercentage ? correct : undefined, correctAnswer: releaseAnswers ? question.correctAnswer : undefined, explanation: releaseAnswers ? question.explanation : undefined };
+        });
+        const score = possible > 0 ? Math.round(earned / possible * 100) : 0;
+        const passed = possible > 0 && score >= quiz.passingScore;
+        // Assessment success alone must not bypass native/inline/CME completion gates.
+        await tx.insert(lmsLessonProgress).values({ orgId: course.orgId, enrollmentId: enrollment.id, lessonId: input.lessonId, status: "in_progress", lastAccessedAt: new Date(), quizScore: score, quizPassed: passed, completedAt: null, attempts: 1 }).onDuplicateKeyUpdate({ set: {
+          lastAccessedAt: new Date(), quizScore: score,
+          quizPassed: passed ? true : sql`${lmsLessonProgress.quizPassed}`,
           attempts: sql`${lmsLessonProgress.attempts} + 1`,
-        },
+        } });
+        const limit = quiz.allowRetakes === false ? 1 : Number(quiz.attemptsAllowed);
+        return { score, passed, passingScore: quiz.passingScore, results, attemptsRemaining: limit > 0 ? Math.max(0, limit - Number(progress?.attempts ?? 0) - 1) : null };
       });
-      if (passed) {
-        await recalcProgress(db, enrollment.id);
-        void emitEmailWorkflowEvent({
-          orgId: course.orgId,
-          eventType: "lesson_completed",
-          sourceType: "lms_lesson_quiz",
-          sourceId: input.lessonId,
-          idempotencyKey: `lesson_completed:${course.orgId}:${enrollment.id}:${input.lessonId}`,
-          recipientEmail: ctx.user.email,
-          recipientName: ctx.user.name,
-          recipientUserId: ctx.user.id,
-          payload: { courseId: course.id, courseSlug: course.slug, lessonId: input.lessonId, quizId: quiz.id, quizScore: score },
-        }).catch(() => {});
-        const [completedEnrollment] = await db.select({ completedAt: lmsEnrollments.completedAt })
-          .from(lmsEnrollments).where(eq(lmsEnrollments.id, enrollment.id)).limit(1);
-        if (completedEnrollment?.completedAt) {
-          void emitEmailWorkflowEvent({
-            orgId: course.orgId,
-            eventType: "course_completed",
-            sourceType: "lms_enrollment",
-            sourceId: enrollment.id,
-            idempotencyKey: `course_completed:${course.orgId}:${enrollment.id}`,
-            recipientEmail: ctx.user.email,
-            recipientName: ctx.user.name,
-            recipientUserId: ctx.user.id,
-            payload: { courseId: course.id, courseSlug: course.slug, courseTitle: course.title, enrollmentId: enrollment.id },
-          }).catch(() => {});
-        }
+      let completionRequired: string | null = null;
+      if (submission.passed) {
+        try { await course360LaunchLmsCompleteLesson({ ctx, input: { lessonId: input.lessonId, courseSlug: input.courseSlug } }); }
+        catch (error) { if (error instanceof TRPCError && ["PRECONDITION_FAILED", "BAD_REQUEST"].includes(error.code)) completionRequired = error.message; else throw error; }
       }
-      return { score, passed, passingScore: quiz.passingScore, results };
+      return { ...submission, completionRequired };
     }),
 
   /** Enroll in a free course */
@@ -1886,12 +1874,19 @@ export const lmsLearnerRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const [course] = await db.select().from(lmsCourses).where(eq(lmsCourses.slug, input.courseSlug)).limit(1);
       if (!course) throw new TRPCError({ code: "NOT_FOUND" });
-      if (!course.isFree) throw new TRPCError({ code: "BAD_REQUEST", message: "This course requires payment" });
-      if (course.status !== "public") throw new TRPCError({ code: "FORBIDDEN" });
+      const selectedOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+      const publicScope = await resolvePublicOrganizationScope(db as any, ctx.req);
+      if (selectedOrgId !== course.orgId || !publicScope || publicScope.id !== course.orgId) throw new TRPCError({ code: "FORBIDDEN", message: "Open this course in its school and select that school before enrolling." });
+      if (!course.isFree || Number(course.price) !== 0) throw new TRPCError({ code: "BAD_REQUEST", message: "This course requires payment" });
+      if (course.status !== "public" || course.enrollmentClosed || (course.enrollmentCloseDate && new Date(course.enrollmentCloseDate).getTime() <= Date.now())) throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment is not open for this course." });
 
       const [existing] = await db.select().from(lmsEnrollments)
         .where(and(eq(lmsEnrollments.userId, ctx.user.id), eq(lmsEnrollments.courseId, course.id))).limit(1);
-      if (existing) return { enrollmentId: existing.id, alreadyEnrolled: true };
+      if (existing) {
+        const active = await getActiveEnrollment(db as any, ctx.user.id, course.id);
+        if (!active || active.enrollmentType !== "full" || existing.orgId !== course.orgId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Ask the school owner to review your existing enrollment before retrying." });
+        return { enrollmentId: existing.id, alreadyEnrolled: true };
+      }
 
       const [result] = await db.insert(lmsEnrollments).values({
         orgId: course.orgId, userId: ctx.user.id, courseId: course.id,
@@ -1934,272 +1929,10 @@ export const lmsLearnerRouter = router({
       promoCode: z.string().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const [course] = await db.select().from(lmsCourses).where(eq(lmsCourses.slug, input.courseSlug)).limit(1);
-      if (!course) throw new TRPCError({ code: "NOT_FOUND" });
-
-      // Block checkout if enrollment close date has passed
-      if (course.enrollmentCloseDate && new Date(course.enrollmentCloseDate) < new Date()) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Enrollment is closed for this cohort" });
-      }
-
-      // DEBUG: log incoming pricingOptionId
-      console.log(`[createCheckout] courseSlug=${input.courseSlug} pricingOptionId=${input.pricingOptionId} (type=${typeof input.pricingOptionId})`);
-      // Resolve pricing: secondary option overrides primary course pricing
-      let pricingType: string = course.pricingType ?? (course.isFree ? "free" : "one_time");
-      let effectivePrice = course.price;
-      let effectiveDownPayment = course.downPayment ?? 0;
-      let effectiveInstallmentAmount = course.installmentAmount ?? 0;
-      let effectiveInstallmentCount = course.installmentCount ?? 0;
-      let effectiveInstallmentIntervalDays = course.installmentIntervalDays ?? 30;
-      let effectiveStripePriceId = course.stripePriceId;
-      let effectiveSubscriptionInterval = course.subscriptionInterval ?? "monthly";
-      let pricingOptionLabel: string | null = null;
-
-      if (input.pricingOptionId) {
-        const [opt] = await db.select().from(lmsPricingOptions)
-          .where(and(eq(lmsPricingOptions.id, input.pricingOptionId), eq(lmsPricingOptions.courseId, course.id), eq(lmsPricingOptions.isActive, true)))
-          .limit(1);
-        if (!opt) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing option not found" });
-        pricingType = opt.pricingType;
-        effectivePrice = opt.price;
-        effectiveDownPayment = opt.downPayment ?? 0;
-        effectiveInstallmentAmount = opt.installmentAmount ?? 0;
-        effectiveInstallmentCount = opt.installmentCount ?? 0;
-        effectiveInstallmentIntervalDays = opt.installmentIntervalDays ?? 30;
-        effectiveStripePriceId = opt.stripePriceId ?? null;
-        effectiveSubscriptionInterval = opt.subscriptionInterval ?? "monthly";
-        pricingOptionLabel = opt.label;
-      }
-
-      if (pricingType === "free") throw new TRPCError({ code: "BAD_REQUEST", message: "Use enrollFree for free courses" });
-
-      // ── Duplicate charge prevention ──────────────────────────────────────────
-      // If the user is already enrolled, return a special response so the
-      // frontend can redirect them to the player instead of creating a new
-      // Stripe session.
-      const [existingEnrollment] = await db
-        .select({ id: lmsEnrollments.id })
-        .from(lmsEnrollments)
-        .where(and(
-          eq(lmsEnrollments.userId, ctx.user.id),
-          eq(lmsEnrollments.courseId, course.id),
-        ))
-        .limit(1);
-      if (existingEnrollment) {
-        return { alreadyEnrolled: true as const, courseSlug: course.slug, checkoutUrl: null };
-      }
-
-      const Stripe = (await import("stripe")).default;
-      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
-
-      // Load per-org invoice settings
-      const _invoiceSettings = await getOrCreateOrgPaymentSettings(course.orgId).catch(() => null);
-      const [_orgRow] = await db.select({
-        name: organizations.name,
-        slug: organizations.slug,
-        customDomain: organizations.customDomain,
-        domainVerificationStatus: organizations.domainVerificationStatus,
-      }).from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
-      if (!_orgRow) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Organization not found" });
-      }
-      const organizationBaseUrl = getOrgBaseUrl(
-        _orgRow.slug,
-        _orgRow.customDomain,
-        _orgRow.domainVerificationStatus,
-      );
-      const _buildInvoiceOpts = (productLabel: string) => {
-        const prefix = _invoiceSettings?.invoicePrefix?.trim() || "";
-        const num = _invoiceSettings?.nextInvoiceNumber ?? 1;
-        const invoiceNum = prefix ? `${prefix}-${String(num).padStart(5, "0")}` : String(num).padStart(5, "0");
-        const descTemplate = _invoiceSettings?.purchaseDescriptionTemplate?.trim() || "";
-        const studentName = ctx.user.name ?? ctx.user.email ?? "Student";
-        const orgName = _orgRow?.name ?? "";
-        const description = descTemplate
-          ? descTemplate.replace(/\{courseName\}/g, productLabel).replace(/\{studentName\}/g, studentName).replace(/\{orgName\}/g, orgName)
-          : `${productLabel} — ${studentName}`;
-        return {
-          payment_intent_data: { description, metadata: { invoice_number: invoiceNum } },
-          invoice_creation: { enabled: true, invoice_data: { description, custom_fields: [{ name: "Invoice #", value: invoiceNum }] } },
-        };
-      };
-      const _invoiceOpts = _buildInvoiceOpts(course.title);
-      // Increment nextInvoiceNumber (fire-and-forget)
-      if (_invoiceSettings) {
-        const { orgPaymentSettings: _ops } = await import("../../drizzle/schema");
-        db.update(_ops).set({ nextInvoiceNumber: (_invoiceSettings.nextInvoiceNumber ?? 1) + 1 }).where(eq(_ops.orgId, course.orgId)).catch(() => {});
-      }
-
-      const orderBumpCheckout = await buildOrderBumpCheckoutLine(db, {
-        orderBumpId: input.orderBumpId,
-        triggerType: "course",
-        triggerProductId: course.id,
-        currency: course.currency,
-      });
-      const shippingOptions = orderBumpCheckout?.requiresShipping
-        ? { shipping_address_collection: { allowed_countries: ["US", "CA"] as any } }
-        : {};
-
-      // Create order record (use effective pricing — may come from secondary option)
-      const orderAmount = (pricingType === "payment_plan"
-        ? effectiveDownPayment
-        : effectivePrice * input.seats) + (orderBumpCheckout?.amount ?? 0);
-      const [orderResult] = await db.insert(lmsOrders).values({
-        userId: ctx.user.id, courseId: course.id,
-        amount: orderAmount,
-        affiliateId: null, seats: input.seats, status: "pending",
-      }).$returningId();
-
-      const commonMeta = {
-        user_id: ctx.user.id.toString(),
-        course_id: course.id.toString(),
-        order_id: orderResult.id.toString(),
-        affiliate_code: input.affiliateCode ?? "",
-        seats: input.seats.toString(),
-        pricing_type: pricingType,
-        trigger_order_type: "course",
-        ...orderBumpCheckout?.metadata,
-      };
-      const coursePath = `/courses/${encodeURIComponent(course.slug)}`;
-      const successUrl = `${organizationBaseUrl}${coursePath}/success?session_id={CHECKOUT_SESSION_ID}`;
-      const cancelUrl = `${organizationBaseUrl}${coursePath}`;
-
-      let session: any;
-
-      // Resolve promo code to a Stripe promotion code ID if provided
-      let discounts: Array<{ promotion_code: string }> | undefined;
-      if (input.promoCode) {
-        try {
-          const promoCodes = await stripe.promotionCodes.list({ code: input.promoCode.toUpperCase(), active: true, limit: 1 });
-          if (promoCodes.data[0]) discounts = [{ promotion_code: promoCodes.data[0].id }];
-        } catch { /* ignore — checkout still works without promo */ }
-      }
-      const promoOpts = discounts ? { discounts } : { allow_promotion_codes: true };
-
-      const productName = pricingOptionLabel ? `${course.title} — ${pricingOptionLabel}` : course.title;
-
-      if (pricingType === "one_time") {
-        // If the option has a pre-created Stripe Price ID, use it directly
-        const lineItem = effectiveStripePriceId
-          ? { price: effectiveStripePriceId, quantity: input.seats }
-          : {
-              price_data: {
-                currency: course.currency,
-                product_data: { name: productName, description: course.subtitle ?? undefined },
-                unit_amount: Math.round(Number(effectivePrice) * 100),
-              },
-              quantity: input.seats,
-            };
-        session = await stripe.checkout.sessions.create({
-          mode: "payment",
-          customer_email: ctx.user.email ?? undefined,
-          ...promoOpts,
-          line_items: [lineItem, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
-          success_url: successUrl, cancel_url: cancelUrl,
-          client_reference_id: ctx.user.id.toString(),
-          metadata: { ...commonMeta, pricing_option_id: input.pricingOptionId?.toString() ?? "" },
-          ...shippingOptions,
-        });
-
-      } else if (pricingType === "subscription") {
-        // Create or reuse a Stripe Price for this subscription option
-        let stripePriceId = effectiveStripePriceId;
-        if (!stripePriceId) {
-          const intervalMap: Record<string, "month" | "year"> = { monthly: "month", quarterly: "month", annual: "year" };
-          const intervalCountMap: Record<string, number> = { monthly: 1, quarterly: 3, annual: 1 };
-          const interval = effectiveSubscriptionInterval;
-          const stripeProduct = await stripe.products.create({
-            name: productName,
-            description: course.subtitle ?? undefined,
-            metadata: { course_id: course.id.toString() },
-          });
-          const stripePrice = await stripe.prices.create({
-            product: stripeProduct.id,
-            unit_amount: Math.round(Number(effectivePrice) * 100),
-            currency: course.currency,
-            recurring: { interval: intervalMap[interval], interval_count: intervalCountMap[interval] },
-          });
-          stripePriceId = stripePrice.id;
-          // Cache on the option row (or course if primary)
-          if (input.pricingOptionId) {
-            await db.update(lmsPricingOptions).set({ stripePriceId }).where(eq(lmsPricingOptions.id, input.pricingOptionId));
-          } else {
-            await db.update(lmsCourses).set({ stripePriceId }).where(eq(lmsCourses.id, course.id));
-          }
-        }
-        session = await stripe.checkout.sessions.create({
-          mode: "subscription",
-          customer_email: ctx.user.email ?? undefined,
-          ...promoOpts,
-          line_items: [{ price: stripePriceId, quantity: 1 }, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
-          success_url: successUrl, cancel_url: cancelUrl,
-          client_reference_id: ctx.user.id.toString(),
-          metadata: { ...commonMeta, pricing_option_id: input.pricingOptionId?.toString() ?? "" },
-          ...shippingOptions,
-          ..._invoiceOpts,
-        });
-
-      } else if (pricingType === "payment_plan") {
-        // Charge down payment now; installments handled via subscription
-        const downPayment = effectiveDownPayment;
-        const installmentAmount = effectiveInstallmentAmount;
-        const installmentCount = effectiveInstallmentCount;
-        const intervalDays = effectiveInstallmentIntervalDays;
-        const lineItems: any[] = [];
-        if (downPayment > 0) {
-          lineItems.push({
-            price_data: {
-              currency: course.currency,
-              product_data: { name: `${productName} — Down Payment` },
-              unit_amount: Math.round(Number(downPayment) * 100),
-            },
-            quantity: 1,
-          });
-        }
-        if (installmentAmount > 0 && installmentCount > 0) {
-          let stripePriceId = effectiveStripePriceId;
-          if (!stripePriceId) {
-            const stripeProduct = await stripe.products.create({
-              name: `${productName} — Installment`,
-              metadata: { course_id: course.id.toString() },
-            });
-            const intervalMonths = Math.round(intervalDays / 30) || 1;
-            const stripePrice = await stripe.prices.create({
-              product: stripeProduct.id,
-              unit_amount: Math.round(Number(installmentAmount) * 100),
-              currency: course.currency,
-              recurring: { interval: "month", interval_count: intervalMonths },
-            });
-            stripePriceId = stripePrice.id;
-            if (input.pricingOptionId) {
-              await db.update(lmsPricingOptions).set({ stripePriceId }).where(eq(lmsPricingOptions.id, input.pricingOptionId));
-            } else {
-              await db.update(lmsCourses).set({ stripePriceId }).where(eq(lmsCourses.id, course.id));
-            }
-          }
-          lineItems.push({ price: stripePriceId, quantity: 1 });
-        }
-        const hasInstallments = installmentAmount > 0 && installmentCount > 0;
-        session = await stripe.checkout.sessions.create({
-          mode: hasInstallments ? "subscription" : "payment",
-          customer_email: ctx.user.email ?? undefined,
-          ...promoOpts,
-          line_items: [...lineItems, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
-          success_url: successUrl, cancel_url: cancelUrl,
-          client_reference_id: ctx.user.id.toString(),
-          metadata: { ...commonMeta, installment_count: installmentCount.toString(), pricing_option_id: input.pricingOptionId?.toString() ?? "" },
-          ...shippingOptions,
-          ..._invoiceOpts,
-        });
-      } else {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown pricing type" });
-      }
-
-      if (!session) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to create checkout session" });
-      await db.update(lmsOrders).set({ stripeSessionId: session.id }).where(eq(lmsOrders.id, orderResult.id));
-      return { checkoutUrl: session.url, alreadyEnrolled: false as const };
+      // Live compatibility delegates to the durable, school-owned purchase path.
+      const { lmsCheckoutLearnerRouter } = await import("./lmsCheckoutRouter");
+      return course360LaunchCorrectiveCourseCheckout(ctx, input, value => lmsCheckoutLearnerRouter.createCaller(ctx).createHostedCheckoutSession(value));
+      // Retained former implementation is explicit and never an authority or fallback.
     }),
 
   /**
@@ -2218,205 +1951,10 @@ export const lmsLearnerRouter = router({
       referrer: z.string().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-
-      // 1. Create or find user account
-      const { getOrCreateUserByEmail } = await import('../db');
-      const { user } = await getOrCreateUserByEmail({
-        email: input.email.trim().toLowerCase(),
-        name: input.name.trim(),
-      });
-
-      // 2. Set session cookie — auto sign-in
-      const { sdk } = await import('../_core/sdk');
-      const { COOKIE_NAME, ONE_YEAR_MS } = await import('@shared/const');
-      const { getSessionCookieOptions } = await import('../_core/cookies');
-      const openId = `email:${input.email.trim().toLowerCase()}`;
-      // Persist openId on user row if not set
-      await db.update(users).set({ openId }).where(and(eq(users.id, user.id), isNull(users.openId)));
-      const sessionToken = await sdk.createSessionToken(openId, { name: input.name, expiresInMs: ONE_YEAR_MS });
-      const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
-
-      // 3. Save as lead in funnel_leads
-      try {
-        await db.insert(funnelLeads).values({
-          funnelId: 0,
-          funnelPageId: 0,
-          email: input.email.trim().toLowerCase(),
-          name: input.name.trim(),
-          userId: user.id,
-          source: "course_checkout",
-          sourcePage: `/courses/${input.courseSlug}`,
-          referrer: input.referrer ?? null,
-          ipAddress: (ctx.req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ?? null,
-          userAgent: ctx.req.headers['user-agent'] ?? null,
-        });
-      } catch { /* non-fatal — lead capture failure should not block checkout */ }
-
-      // 4. Create Stripe checkout session (same logic as createCheckout but with user.id)
-      const [course] = await db.select().from(lmsCourses).where(eq(lmsCourses.slug, input.courseSlug)).limit(1);
-      if (!course) throw new TRPCError({ code: "NOT_FOUND" });
-      if (course.enrollmentCloseDate && new Date(course.enrollmentCloseDate) < new Date()) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Enrollment is closed for this cohort" });
-      }
-
-      let pricingType: string = course.pricingType ?? (course.isFree ? "free" : "one_time");
-      let effectivePrice = course.price;
-      let effectiveDownPayment = course.downPayment ?? 0;
-      let effectiveInstallmentAmount = course.installmentAmount ?? 0;
-      let effectiveInstallmentCount = course.installmentCount ?? 0;
-      let effectiveInstallmentIntervalDays = course.installmentIntervalDays ?? 30;
-      let effectiveStripePriceId = course.stripePriceId;
-      let effectiveSubscriptionInterval = course.subscriptionInterval ?? "monthly";
-      let pricingOptionLabel: string | null = null;
-
-      if (input.pricingOptionId) {
-        const [opt] = await db.select().from(lmsPricingOptions)
-          .where(and(eq(lmsPricingOptions.id, input.pricingOptionId), eq(lmsPricingOptions.courseId, course.id), eq(lmsPricingOptions.isActive, true)))
-          .limit(1);
-        if (!opt) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing option not found" });
-        pricingType = opt.pricingType;
-        effectivePrice = opt.price;
-        effectiveDownPayment = opt.downPayment ?? 0;
-        effectiveInstallmentAmount = opt.installmentAmount ?? 0;
-        effectiveInstallmentCount = opt.installmentCount ?? 0;
-        effectiveInstallmentIntervalDays = opt.installmentIntervalDays ?? 30;
-        effectiveStripePriceId = opt.stripePriceId ?? null;
-        effectiveSubscriptionInterval = opt.subscriptionInterval ?? "monthly";
-        pricingOptionLabel = opt.label;
-      }
-
-      if (pricingType === "free") {
-        // Free course — just enroll directly
-        const existing = await db.select({ id: lmsEnrollments.id }).from(lmsEnrollments)
-          .where(and(eq(lmsEnrollments.userId, user.id), eq(lmsEnrollments.courseId, course.id))).limit(1);
-        if (!existing[0]) {
-          await db.insert(lmsEnrollments).values({ userId: user.id, courseId: course.id, status: "active", progressPercent: 0 });
-          try {
-            const [settings] = await db.select({ enrollmentEmailEnabled: platformSettings.enrollmentEmailEnabled, enrollmentEmailSubject: platformSettings.enrollmentEmailSubject, enrollmentEmailIntro: platformSettings.enrollmentEmailIntro }).from(platformSettings).limit(1);
-            if (settings?.enrollmentEmailEnabled !== false && course.sendEnrollmentEmail) {
-              const accessToken = await getOrCreateAccessToken(user.id);
-              await sendEnrollmentEmail({
-                to: { name: user.displayName || user.name || "Student", email: user.email! },
-                courseTitle: course.title,
-                courseSlug: course.slug,
-                customSubject: settings?.enrollmentEmailSubject,
-                customIntro: settings?.enrollmentEmailIntro,
-                accessToken,
-                orgId: course.orgId ?? null,
-              });
-            }
-          } catch {}
-        }
-        return { checkoutUrl: null, enrolled: true };
-      }
-
-      const Stripe = (await import("stripe")).default;
-      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
-
-      const [organization] = await db.select({
-        slug: organizations.slug,
-        customDomain: organizations.customDomain,
-        domainVerificationStatus: organizations.domainVerificationStatus,
-      }).from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
-      if (!organization) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Organization not found" });
-      }
-      const organizationBaseUrl = getOrgBaseUrl(
-        organization.slug,
-        organization.customDomain,
-        organization.domainVerificationStatus,
-      );
-
-      const orderBumpCheckout = await buildOrderBumpCheckoutLine(db, {
-        orderBumpId: input.orderBumpId,
-        triggerType: "course",
-        triggerProductId: course.id,
-        currency: course.currency,
-      });
-      const shippingOptions = orderBumpCheckout?.requiresShipping
-        ? { shipping_address_collection: { allowed_countries: ["US", "CA"] as any } }
-        : {};
-
-      const orderAmount = (pricingType === "payment_plan"
-        ? effectiveDownPayment
-        : effectivePrice * 1) + (orderBumpCheckout?.amount ?? 0);
-      const [orderResult] = await db.insert(lmsOrders).values({
-        userId: user.id, courseId: course.id,
-        amount: orderAmount, affiliateId: null, seats: 1, status: "pending",
-      }).$returningId();
-
-      const commonMeta = {
-        user_id: user.id.toString(),
-        course_id: course.id.toString(),
-        order_id: orderResult.id.toString(),
-        affiliate_code: "",
-        seats: "1",
-        pricing_type: pricingType,
-        trigger_order_type: "course",
-        ...orderBumpCheckout?.metadata,
-      };
-
-      const coursePath = `/courses/${encodeURIComponent(course.slug)}`;
-      const successUrl = `${organizationBaseUrl}${coursePath}/success?session_id={CHECKOUT_SESSION_ID}`;
-      const cancelUrl = `${organizationBaseUrl}${coursePath}`;
-
-      let discounts: Array<{ promotion_code: string }> | undefined;
-      if (input.promoCode) {
-        try {
-          const promoCodes = await stripe.promotionCodes.list({ code: input.promoCode.toUpperCase(), active: true, limit: 1 });
-          if (promoCodes.data[0]) discounts = [{ promotion_code: promoCodes.data[0].id }];
-        } catch { /* ignore */ }
-      }
-      const promoOpts = discounts ? { discounts } : { allow_promotion_codes: true };
-      const productName = pricingOptionLabel ? `${course.title} — ${pricingOptionLabel}` : course.title;
-
-      let session: any;
-      if (pricingType === "one_time") {
-        const lineItem = effectiveStripePriceId
-          ? { price: effectiveStripePriceId, quantity: 1 }
-          : { price_data: { currency: course.currency, product_data: { name: productName, description: course.subtitle ?? undefined }, unit_amount: Math.round(Number(effectivePrice) * 100) }, quantity: 1 };
-        session = await stripe.checkout.sessions.create({
-          mode: "payment",
-          customer_email: input.email,
-          ...promoOpts,
-          line_items: [lineItem, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
-          success_url: successUrl, cancel_url: cancelUrl,
-          client_reference_id: user.id.toString(),
-          metadata: { ...commonMeta, pricing_option_id: input.pricingOptionId?.toString() ?? "" },
-          ...shippingOptions,
-          ..._invoiceOpts,
-        });
-      } else if (pricingType === "subscription") {
-        let stripePriceId = effectiveStripePriceId;
-        if (!stripePriceId) {
-          const intervalMap: Record<string, "month" | "year"> = { monthly: "month", quarterly: "month", annual: "year" };
-          const intervalCountMap: Record<string, number> = { monthly: 1, quarterly: 3, annual: 1 };
-          const stripeProduct = await stripe.products.create({ name: productName, description: course.subtitle ?? undefined, metadata: { course_id: course.id.toString() } });
-          const stripePrice = await stripe.prices.create({ product: stripeProduct.id, unit_amount: Math.round(Number(effectivePrice) * 100), currency: course.currency, recurring: { interval: intervalMap[effectiveSubscriptionInterval], interval_count: intervalCountMap[effectiveSubscriptionInterval] } });
-          stripePriceId = stripePrice.id;
-          if (input.pricingOptionId) await db.update(lmsPricingOptions).set({ stripePriceId }).where(eq(lmsPricingOptions.id, input.pricingOptionId));
-          else await db.update(lmsCourses).set({ stripePriceId }).where(eq(lmsCourses.id, course.id));
-        }
-        session = await stripe.checkout.sessions.create({
-          mode: "subscription",
-          customer_email: input.email,
-          ...promoOpts,
-          line_items: [{ price: stripePriceId, quantity: 1 }, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
-          success_url: successUrl, cancel_url: cancelUrl,
-          client_reference_id: user.id.toString(),
-          metadata: { ...commonMeta, pricing_option_id: input.pricingOptionId?.toString() ?? "" },
-          ...shippingOptions,
-        });
-      } else {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Unsupported pricing type for guest checkout" });
-      }
-
-      if (!session) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to create checkout session" });
-      await db.update(lmsOrders).set({ stripeSessionId: session.id }).where(eq(lmsOrders.id, orderResult.id));
-      return { checkoutUrl: session.url, enrolled: false };
+      // An entered email never proves identity; no user/session writes occur here.
+      const { lmsCheckoutLearnerRouter } = await import("./lmsCheckoutRouter");
+      return lmsCheckoutLearnerRouter.createCaller(ctx).course360LaunchSchoolCommerceGuestCheckout(input);
+      // Retained former implementation is explicit and never called or used as fallback.
     }),
 
   /** Upgrade-prompt checkout — supports course / download / physical product with optional promo code */
@@ -2640,7 +2178,7 @@ export const lmsLearnerRouter = router({
           eq(lmsCertificates.userId, ctx.user.id),
           eq(lmsCertificates.courseId, course.id),
           eq(lmsCertificates.orgId, course.orgId),
-        )).limit(1);
+        )).orderBy(desc(lmsCertificates.id)).limit(1);
       return cert ?? null;
     }),
 
@@ -3680,7 +3218,7 @@ export const lmsGroupRouter = router({
           plan: orgSubscriptions.plan,
           status: orgSubscriptions.status,
         }).from(orgSubscriptions).where(eq(orgSubscriptions.orgId, orgId)).limit(1);
-        if (!canUseHiddenPrivateCourseVisibility(subscription?.plan, subscription?.status)) {
+        if (!canUseHiddenPrivateCourseVisibility(subscription?.plan, subscription?.status, subscription ?? null)) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Hidden and private course visibility requires an active Pro or Enterprise organization plan.",
@@ -4293,3 +3831,488 @@ export const lmsGroupRouter = router({
       return { byLesson };
     }),
 });
+
+
+/** Preservation-only former checkout implementations. Never called, exported, mounted, or used as a fallback. */
+type Course360RetainedCheckoutContext = TrpcContext & { user: NonNullable<TrpcContext["user"]> };
+async function course360RetainedCourseCheckout(ctx: Course360RetainedCheckoutContext, input: {
+  courseSlug: string; affiliateCode?: string; seats: number; origin: string;
+  orderBumpId?: number; pricingOptionId?: number; promoCode?: string;
+}) {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [course] = await db.select().from(lmsCourses).where(eq(lmsCourses.slug, input.courseSlug)).limit(1);
+      if (!course) throw new TRPCError({ code: "NOT_FOUND" });
+
+      // Block checkout if enrollment close date has passed
+      if (course.enrollmentCloseDate && new Date(course.enrollmentCloseDate) < new Date()) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Enrollment is closed for this cohort" });
+      }
+
+      // DEBUG: log incoming pricingOptionId
+      console.log(`[createCheckout] courseSlug=${input.courseSlug} pricingOptionId=${input.pricingOptionId} (type=${typeof input.pricingOptionId})`);
+      // Resolve pricing: secondary option overrides primary course pricing
+      let pricingType: string = course.pricingType ?? (course.isFree ? "free" : "one_time");
+      let effectivePrice = Number(course.price);
+      let effectiveDownPayment = Number(course.downPayment ?? 0);
+      let effectiveInstallmentAmount = Number(course.installmentAmount ?? 0);
+      let effectiveInstallmentCount = course.installmentCount ?? 0;
+      let effectiveInstallmentIntervalDays = course.installmentIntervalDays ?? 30;
+      let effectiveStripePriceId = course.stripePriceId;
+      let effectiveSubscriptionInterval = course.subscriptionInterval ?? "monthly";
+      let pricingOptionLabel: string | null = null;
+
+      if (input.pricingOptionId) {
+        const [opt] = await db.select().from(lmsPricingOptions)
+          .where(and(eq(lmsPricingOptions.id, input.pricingOptionId), eq(lmsPricingOptions.courseId, course.id), eq(lmsPricingOptions.isActive, true)))
+          .limit(1);
+        if (!opt) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing option not found" });
+        pricingType = opt.pricingType;
+        effectivePrice = Number(opt.price);
+        effectiveDownPayment = Number(opt.downPayment ?? 0);
+        effectiveInstallmentAmount = Number(opt.installmentAmount ?? 0);
+        effectiveInstallmentCount = opt.installmentCount ?? 0;
+        effectiveInstallmentIntervalDays = opt.installmentIntervalDays ?? 30;
+        effectiveStripePriceId = opt.stripePriceId ?? null;
+        effectiveSubscriptionInterval = opt.subscriptionInterval ?? "monthly";
+        pricingOptionLabel = opt.label;
+      }
+
+      if (pricingType === "free") throw new TRPCError({ code: "BAD_REQUEST", message: "Use enrollFree for free courses" });
+
+      // ── Duplicate charge prevention ──────────────────────────────────────────
+      // If the user is already enrolled, return a special response so the
+      // frontend can redirect them to the player instead of creating a new
+      // Stripe session.
+      const [existingEnrollment] = await db
+        .select({ id: lmsEnrollments.id })
+        .from(lmsEnrollments)
+        .where(and(
+          eq(lmsEnrollments.userId, ctx.user.id),
+          eq(lmsEnrollments.courseId, course.id),
+        ))
+        .limit(1);
+      if (existingEnrollment) {
+        return { alreadyEnrolled: true as const, courseSlug: course.slug, checkoutUrl: null };
+      }
+
+      const Stripe = (await import("stripe")).default;
+      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
+
+      // Load per-org invoice settings
+      const _invoiceSettings = await getOrCreateOrgPaymentSettings(course.orgId).catch(() => null);
+      const [_orgRow] = await db.select({
+        name: organizations.name,
+        slug: organizations.slug,
+        customDomain: organizations.customDomain,
+        domainVerificationStatus: organizations.domainVerificationStatus,
+      }).from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
+      if (!_orgRow) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Organization not found" });
+      }
+      const organizationBaseUrl = getOrgBaseUrl(
+        _orgRow.slug,
+        _orgRow.customDomain,
+        _orgRow.domainVerificationStatus,
+      );
+      const _buildInvoiceOpts = (productLabel: string) => {
+        const prefix = _invoiceSettings?.invoicePrefix?.trim() || "";
+        const num = _invoiceSettings?.nextInvoiceNumber ?? 1;
+        const invoiceNum = prefix ? `${prefix}-${String(num).padStart(5, "0")}` : String(num).padStart(5, "0");
+        const descTemplate = _invoiceSettings?.purchaseDescriptionTemplate?.trim() || "";
+        const studentName = ctx.user.name ?? ctx.user.email ?? "Student";
+        const orgName = _orgRow?.name ?? "";
+        const description = descTemplate
+          ? descTemplate.replace(/\{courseName\}/g, productLabel).replace(/\{studentName\}/g, studentName).replace(/\{orgName\}/g, orgName)
+          : `${productLabel} — ${studentName}`;
+        return {
+          payment_intent_data: { description, metadata: { invoice_number: invoiceNum } },
+          invoice_creation: { enabled: true, invoice_data: { description, custom_fields: [{ name: "Invoice #", value: invoiceNum }] } },
+        };
+      };
+      const _invoiceOpts = _buildInvoiceOpts(course.title);
+      // Increment nextInvoiceNumber (fire-and-forget)
+      if (_invoiceSettings) {
+        const { orgPaymentSettings: _ops } = await import("../../drizzle/schema");
+        db.update(_ops).set({ nextInvoiceNumber: (_invoiceSettings.nextInvoiceNumber ?? 1) + 1 }).where(eq(_ops.orgId, course.orgId)).catch(() => {});
+      }
+
+      const orderBumpCheckout = await buildOrderBumpCheckoutLine(db, {
+        orderBumpId: input.orderBumpId,
+        triggerType: "course",
+        triggerProductId: course.id,
+        currency: course.currency,
+      });
+      const shippingOptions = orderBumpCheckout?.requiresShipping
+        ? { shipping_address_collection: { allowed_countries: ["US", "CA"] as any } }
+        : {};
+
+      // Create order record (use effective pricing — may come from secondary option)
+      const orderAmount = (pricingType === "payment_plan"
+        ? effectiveDownPayment
+        : effectivePrice * input.seats) + (orderBumpCheckout?.amount ?? 0);
+      const [orderResult] = await db.insert(lmsOrders).values({
+        orgId: course.orgId, userId: ctx.user.id, courseId: course.id,
+        amount: orderAmount.toFixed(2),
+        affiliateId: null, seats: input.seats, status: "pending",
+      }).$returningId();
+
+      const commonMeta = {
+        user_id: ctx.user.id.toString(),
+        course_id: course.id.toString(),
+        order_id: orderResult.id.toString(),
+        affiliate_code: input.affiliateCode ?? "",
+        seats: input.seats.toString(),
+        pricing_type: pricingType,
+        trigger_order_type: "course",
+        ...orderBumpCheckout?.metadata,
+      };
+      const coursePath = `/courses/${encodeURIComponent(course.slug)}`;
+      const successUrl = `${organizationBaseUrl}${coursePath}/success?session_id={CHECKOUT_SESSION_ID}`;
+      const cancelUrl = `${organizationBaseUrl}${coursePath}`;
+
+      let session: any;
+
+      // Resolve promo code to a Stripe promotion code ID if provided
+      let discounts: Array<{ promotion_code: string }> | undefined;
+      if (input.promoCode) {
+        try {
+          const promoCodes = await stripe.promotionCodes.list({ code: input.promoCode.toUpperCase(), active: true, limit: 1 });
+          if (promoCodes.data[0]) discounts = [{ promotion_code: promoCodes.data[0].id }];
+        } catch { /* ignore — checkout still works without promo */ }
+      }
+      const promoOpts = discounts ? { discounts } : { allow_promotion_codes: true };
+
+      const productName = pricingOptionLabel ? `${course.title} — ${pricingOptionLabel}` : course.title;
+
+      if (pricingType === "one_time") {
+        // If the option has a pre-created Stripe Price ID, use it directly
+        const lineItem = effectiveStripePriceId
+          ? { price: effectiveStripePriceId, quantity: input.seats }
+          : {
+              price_data: {
+                currency: course.currency,
+                product_data: { name: productName, description: course.subtitle ?? undefined },
+                unit_amount: Math.round(Number(effectivePrice) * 100),
+              },
+              quantity: input.seats,
+            };
+        session = await stripe.checkout.sessions.create({
+          mode: "payment",
+          customer_email: ctx.user.email ?? undefined,
+          ...promoOpts,
+          line_items: [lineItem, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
+          success_url: successUrl, cancel_url: cancelUrl,
+          client_reference_id: ctx.user.id.toString(),
+          metadata: { ...commonMeta, pricing_option_id: input.pricingOptionId?.toString() ?? "" },
+          ...shippingOptions,
+        });
+
+      } else if (pricingType === "subscription") {
+        // Create or reuse a Stripe Price for this subscription option
+        let stripePriceId = effectiveStripePriceId;
+        if (!stripePriceId) {
+          const intervalMap: Record<string, "month" | "year"> = { monthly: "month", quarterly: "month", annual: "year" };
+          const intervalCountMap: Record<string, number> = { monthly: 1, quarterly: 3, annual: 1 };
+          const interval = effectiveSubscriptionInterval;
+          const stripeProduct = await stripe.products.create({
+            name: productName,
+            description: course.subtitle ?? undefined,
+            metadata: { course_id: course.id.toString() },
+          });
+          const stripePrice = await stripe.prices.create({
+            product: stripeProduct.id,
+            unit_amount: Math.round(Number(effectivePrice) * 100),
+            currency: course.currency,
+            recurring: { interval: intervalMap[interval], interval_count: intervalCountMap[interval] },
+          });
+          stripePriceId = stripePrice.id;
+          // Cache on the option row (or course if primary)
+          if (input.pricingOptionId) {
+            await db.update(lmsPricingOptions).set({ stripePriceId }).where(eq(lmsPricingOptions.id, input.pricingOptionId));
+          } else {
+            await db.update(lmsCourses).set({ stripePriceId }).where(eq(lmsCourses.id, course.id));
+          }
+        }
+        session = await stripe.checkout.sessions.create({
+          mode: "subscription",
+          customer_email: ctx.user.email ?? undefined,
+          ...promoOpts,
+          line_items: [{ price: stripePriceId, quantity: 1 }, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
+          success_url: successUrl, cancel_url: cancelUrl,
+          client_reference_id: ctx.user.id.toString(),
+          metadata: { ...commonMeta, pricing_option_id: input.pricingOptionId?.toString() ?? "" },
+          ...shippingOptions,
+          ..._invoiceOpts,
+        });
+
+      } else if (pricingType === "payment_plan") {
+        // Charge down payment now; installments handled via subscription
+        const downPayment = effectiveDownPayment;
+        const installmentAmount = effectiveInstallmentAmount;
+        const installmentCount = effectiveInstallmentCount;
+        const intervalDays = effectiveInstallmentIntervalDays;
+        const lineItems: any[] = [];
+        if (downPayment > 0) {
+          lineItems.push({
+            price_data: {
+              currency: course.currency,
+              product_data: { name: `${productName} — Down Payment` },
+              unit_amount: Math.round(Number(downPayment) * 100),
+            },
+            quantity: 1,
+          });
+        }
+        if (installmentAmount > 0 && installmentCount > 0) {
+          let stripePriceId = effectiveStripePriceId;
+          if (!stripePriceId) {
+            const stripeProduct = await stripe.products.create({
+              name: `${productName} — Installment`,
+              metadata: { course_id: course.id.toString() },
+            });
+            const intervalMonths = Math.round(intervalDays / 30) || 1;
+            const stripePrice = await stripe.prices.create({
+              product: stripeProduct.id,
+              unit_amount: Math.round(Number(installmentAmount) * 100),
+              currency: course.currency,
+              recurring: { interval: "month", interval_count: intervalMonths },
+            });
+            stripePriceId = stripePrice.id;
+            if (input.pricingOptionId) {
+              await db.update(lmsPricingOptions).set({ stripePriceId }).where(eq(lmsPricingOptions.id, input.pricingOptionId));
+            } else {
+              await db.update(lmsCourses).set({ stripePriceId }).where(eq(lmsCourses.id, course.id));
+            }
+          }
+          lineItems.push({ price: stripePriceId, quantity: 1 });
+        }
+        const hasInstallments = installmentAmount > 0 && installmentCount > 0;
+        session = await stripe.checkout.sessions.create({
+          mode: hasInstallments ? "subscription" : "payment",
+          customer_email: ctx.user.email ?? undefined,
+          ...promoOpts,
+          line_items: [...lineItems, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
+          success_url: successUrl, cancel_url: cancelUrl,
+          client_reference_id: ctx.user.id.toString(),
+          metadata: { ...commonMeta, installment_count: installmentCount.toString(), pricing_option_id: input.pricingOptionId?.toString() ?? "" },
+          ...shippingOptions,
+          ..._invoiceOpts,
+        });
+      } else {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown pricing type" });
+      }
+
+      if (!session) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to create checkout session" });
+      await db.update(lmsOrders).set({ stripeSessionId: session.id }).where(eq(lmsOrders.id, orderResult.id));
+      return { checkoutUrl: session.url, alreadyEnrolled: false as const };
+}
+async function course360RetainedGuestCheckout(ctx: TrpcContext, input: {
+  courseSlug: string; name: string; email: string; origin: string; referrer?: string;
+  pricingOptionId?: number; orderBumpId?: number; promoCode?: string;
+}) {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      // 1. Create or find user account
+      const { getOrCreateUserByEmail } = await import('../db');
+      const { user } = await getOrCreateUserByEmail({
+        email: input.email.trim().toLowerCase(),
+        name: input.name.trim(),
+      });
+
+      // 2. Set session cookie — auto sign-in
+      const { sdk } = await import('../_core/sdk');
+      const { COOKIE_NAME, ONE_YEAR_MS } = await import('@shared/const');
+      const { getSessionCookieOptions } = await import('../_core/cookies');
+      const openId = `email:${input.email.trim().toLowerCase()}`;
+      // Persist openId on user row if not set
+      await db.update(users).set({ openId }).where(and(eq(users.id, user.id), isNull(users.openId)));
+      const sessionToken = await sdk.createSessionToken(openId, { name: input.name, expiresInMs: ONE_YEAR_MS });
+      const cookieOptions = getSessionCookieOptions(ctx.req);
+      ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+
+      // 3. Save as lead in funnel_leads
+      const [course] = await db.select().from(lmsCourses).where(eq(lmsCourses.slug, input.courseSlug)).limit(1);
+      if (!course) throw new TRPCError({ code: "NOT_FOUND" });
+      try {
+        await db.insert(funnelLeads).values({
+          orgId: course.orgId,
+          pageId: 0,
+          email: input.email.trim().toLowerCase(),
+          name: input.name.trim(),
+          leadData: {
+            funnelId: 0, funnelPageId: 0, userId: user.id, source: "course_checkout",
+            sourcePage: `/courses/${input.courseSlug}`, referrer: input.referrer ?? null,
+            ipAddress: (typeof ctx.req.headers['x-forwarded-for'] === "string" ? ctx.req.headers['x-forwarded-for'].split(',')[0]?.trim() : undefined) ?? null,
+            userAgent: ctx.req.headers['user-agent'] ?? null,
+          },
+        });
+      } catch { /* non-fatal — lead capture failure should not block checkout */ }
+
+      // 4. Create Stripe checkout session (same logic as createCheckout but with user.id)
+      if (course.enrollmentCloseDate && new Date(course.enrollmentCloseDate) < new Date()) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Enrollment is closed for this cohort" });
+      }
+
+      let pricingType: string = course.pricingType ?? (course.isFree ? "free" : "one_time");
+      let effectivePrice = Number(course.price);
+      let effectiveDownPayment = Number(course.downPayment ?? 0);
+      let effectiveInstallmentAmount = Number(course.installmentAmount ?? 0);
+      let effectiveInstallmentCount = course.installmentCount ?? 0;
+      let effectiveInstallmentIntervalDays = course.installmentIntervalDays ?? 30;
+      let effectiveStripePriceId = course.stripePriceId;
+      let effectiveSubscriptionInterval = course.subscriptionInterval ?? "monthly";
+      let pricingOptionLabel: string | null = null;
+
+      if (input.pricingOptionId) {
+        const [opt] = await db.select().from(lmsPricingOptions)
+          .where(and(eq(lmsPricingOptions.id, input.pricingOptionId), eq(lmsPricingOptions.courseId, course.id), eq(lmsPricingOptions.isActive, true)))
+          .limit(1);
+        if (!opt) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing option not found" });
+        pricingType = opt.pricingType;
+        effectivePrice = Number(opt.price);
+        effectiveDownPayment = Number(opt.downPayment ?? 0);
+        effectiveInstallmentAmount = Number(opt.installmentAmount ?? 0);
+        effectiveInstallmentCount = opt.installmentCount ?? 0;
+        effectiveInstallmentIntervalDays = opt.installmentIntervalDays ?? 30;
+        effectiveStripePriceId = opt.stripePriceId ?? null;
+        effectiveSubscriptionInterval = opt.subscriptionInterval ?? "monthly";
+        pricingOptionLabel = opt.label;
+      }
+
+      if (pricingType === "free") {
+        // Free course — just enroll directly
+        const existing = await db.select({ id: lmsEnrollments.id }).from(lmsEnrollments)
+          .where(and(eq(lmsEnrollments.userId, user.id), eq(lmsEnrollments.courseId, course.id))).limit(1);
+        if (!existing[0]) {
+          await db.insert(lmsEnrollments).values({ orgId: course.orgId, userId: user.id, courseId: course.id, status: "active", progressPercent: "0" });
+          try {
+            const [settingsRow] = await db.select().from(platformSettings).limit(1);
+            const settings = settingsRow ? {
+              enrollmentEmailEnabled: course360LaunchCorrectiveLegacyBoolean(settingsRow, "enrollmentEmailEnabled"),
+              enrollmentEmailSubject: course360LaunchCorrectiveLegacyString(settingsRow, "enrollmentEmailSubject"),
+              enrollmentEmailIntro: course360LaunchCorrectiveLegacyString(settingsRow, "enrollmentEmailIntro"),
+            } : undefined;
+            if (settings?.enrollmentEmailEnabled !== false && course.sendEnrollmentEmail) {
+              const accessToken = await getOrCreateAccessToken(user.id);
+              await sendEnrollmentEmail({
+                to: { name: course360LaunchCorrectiveLegacyString(user, "displayName") || user.name || "Student", email: user.email! },
+                courseTitle: course.title,
+                courseSlug: course.slug,
+                customSubject: settings?.enrollmentEmailSubject,
+                customIntro: settings?.enrollmentEmailIntro,
+                accessToken,
+                orgId: course.orgId ?? null,
+              });
+            }
+          } catch {}
+        }
+        return { checkoutUrl: null, enrolled: true };
+      }
+
+      const Stripe = (await import("stripe")).default;
+      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
+
+      const [organization] = await db.select({
+        slug: organizations.slug,
+        customDomain: organizations.customDomain,
+        domainVerificationStatus: organizations.domainVerificationStatus,
+      }).from(organizations).where(eq(organizations.id, course.orgId)).limit(1);
+      if (!organization) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Organization not found" });
+      }
+      const organizationBaseUrl = getOrgBaseUrl(
+        organization.slug,
+        organization.customDomain,
+        organization.domainVerificationStatus,
+      );
+
+      const orderBumpCheckout = await buildOrderBumpCheckoutLine(db, {
+        orderBumpId: input.orderBumpId,
+        triggerType: "course",
+        triggerProductId: course.id,
+        currency: course.currency,
+      });
+      const shippingOptions = orderBumpCheckout?.requiresShipping
+        ? { shipping_address_collection: { allowed_countries: ["US", "CA"] as any } }
+        : {};
+
+      const orderAmount = (pricingType === "payment_plan"
+        ? effectiveDownPayment
+        : effectivePrice * 1) + (orderBumpCheckout?.amount ?? 0);
+      const [orderResult] = await db.insert(lmsOrders).values({
+        orgId: course.orgId, userId: user.id, courseId: course.id,
+        amount: orderAmount.toFixed(2), affiliateId: null, seats: 1, status: "pending",
+      }).$returningId();
+
+      const commonMeta = {
+        user_id: user.id.toString(),
+        course_id: course.id.toString(),
+        order_id: orderResult.id.toString(),
+        affiliate_code: "",
+        seats: "1",
+        pricing_type: pricingType,
+        trigger_order_type: "course",
+        ...orderBumpCheckout?.metadata,
+      };
+
+      const coursePath = `/courses/${encodeURIComponent(course.slug)}`;
+      const successUrl = `${organizationBaseUrl}${coursePath}/success?session_id={CHECKOUT_SESSION_ID}`;
+      const cancelUrl = `${organizationBaseUrl}${coursePath}`;
+
+      let discounts: Array<{ promotion_code: string }> | undefined;
+      if (input.promoCode) {
+        try {
+          const promoCodes = await stripe.promotionCodes.list({ code: input.promoCode.toUpperCase(), active: true, limit: 1 });
+          if (promoCodes.data[0]) discounts = [{ promotion_code: promoCodes.data[0].id }];
+        } catch { /* ignore */ }
+      }
+      const promoOpts = discounts ? { discounts } : { allow_promotion_codes: true };
+      const productName = pricingOptionLabel ? `${course.title} — ${pricingOptionLabel}` : course.title;
+
+      const _invoiceOpts: Record<string, never> = {}; // No guest invoice configuration was declared in this retained block.
+      let session: any;
+      if (pricingType === "one_time") {
+        const lineItem = effectiveStripePriceId
+          ? { price: effectiveStripePriceId, quantity: 1 }
+          : { price_data: { currency: course.currency, product_data: { name: productName, description: course.subtitle ?? undefined }, unit_amount: Math.round(Number(effectivePrice) * 100) }, quantity: 1 };
+        session = await stripe.checkout.sessions.create({
+          mode: "payment",
+          customer_email: input.email,
+          ...promoOpts,
+          line_items: [lineItem, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
+          success_url: successUrl, cancel_url: cancelUrl,
+          client_reference_id: user.id.toString(),
+          metadata: { ...commonMeta, pricing_option_id: input.pricingOptionId?.toString() ?? "" },
+          ...shippingOptions,
+          ..._invoiceOpts,
+        });
+      } else if (pricingType === "subscription") {
+        let stripePriceId = effectiveStripePriceId;
+        if (!stripePriceId) {
+          const intervalMap: Record<string, "month" | "year"> = { monthly: "month", quarterly: "month", annual: "year" };
+          const intervalCountMap: Record<string, number> = { monthly: 1, quarterly: 3, annual: 1 };
+          const stripeProduct = await stripe.products.create({ name: productName, description: course.subtitle ?? undefined, metadata: { course_id: course.id.toString() } });
+          const stripePrice = await stripe.prices.create({ product: stripeProduct.id, unit_amount: Math.round(Number(effectivePrice) * 100), currency: course.currency, recurring: { interval: intervalMap[effectiveSubscriptionInterval], interval_count: intervalCountMap[effectiveSubscriptionInterval] } });
+          stripePriceId = stripePrice.id;
+          if (input.pricingOptionId) await db.update(lmsPricingOptions).set({ stripePriceId }).where(eq(lmsPricingOptions.id, input.pricingOptionId));
+          else await db.update(lmsCourses).set({ stripePriceId }).where(eq(lmsCourses.id, course.id));
+        }
+        session = await stripe.checkout.sessions.create({
+          mode: "subscription",
+          customer_email: input.email,
+          ...promoOpts,
+          line_items: [{ price: stripePriceId, quantity: 1 }, ...(orderBumpCheckout ? [orderBumpCheckout.lineItem] : [])],
+          success_url: successUrl, cancel_url: cancelUrl,
+          client_reference_id: user.id.toString(),
+          metadata: { ...commonMeta, pricing_option_id: input.pricingOptionId?.toString() ?? "" },
+          ...shippingOptions,
+        });
+      } else {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Unsupported pricing type for guest checkout" });
+      }
+
+      if (!session) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to create checkout session" });
+      await db.update(lmsOrders).set({ stripeSessionId: session.id }).where(eq(lmsOrders.id, orderResult.id));
+      return { checkoutUrl: session.url, enrolled: false };
+}
