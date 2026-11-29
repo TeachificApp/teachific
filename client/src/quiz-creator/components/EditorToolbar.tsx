@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { course360LaunchPaidToolsQuizAuthorityFromRole } from "../lib/course360LaunchPaidToolsLicense";
 import { useQuizStore } from "../store/quizStore";
 import { downloadQuiz, openQuizFile } from "../lib/quizFile";
@@ -9,10 +9,11 @@ import {
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/useAuth";
 import { useOrgScope } from "@/hooks/useOrgScope";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScormImportDialog } from "./ScormImportDialog";
 import { useQuizCurrentCloudSave } from "../lib/useQuizCurrentCloudSave";
 import type { QuizFile } from "../types/quiz";
+import { Course360QuestionBankMergeReview, type Course360QuestionBankMergeReviewItem, type Course360QuestionBankMergeApproval } from "./Course360QuestionBankMergeReview";
 
 interface Props {
   onPreview: () => void;
@@ -35,6 +36,10 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
   const { user } = useAuth();
+  const [mergeReview, setMergeReview] = useState<{ reviews: Course360QuestionBankMergeReviewItem[]; quizId: number; draft: string; controls: string } | null>(null);
+  const [bankError, setBankError] = useState<string | null>(null);
+  const [bankBusy, setBankBusy] = useState(false);
+  const bankLock = useRef(false);
   const { orgId } = useOrgScope();
   const { saveCurrent } = useQuizCurrentCloudSave();
   const roleQuery = trpc.quizCreator.getMyRole.useQuery(undefined, { enabled: !!user, retry: false, staleTime: 0, refetchInterval: 30_000, refetchOnWindowFocus: true });
@@ -60,6 +65,11 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
   );
   const exportToQuestionBank = trpc.quizMaker.exportToQuestionBank.useMutation();
   const utils = trpc.useUtils();
+
+  const reviewControls = JSON.stringify([orgId, user?.id, quiz.meta.cloudId, targetBankId, targetFolderId, selectedQuestionIds, selectedTagIds]);
+  const latestReviewControls = useRef(reviewControls);
+  latestReviewControls.current = reviewControls;
+  useEffect(() => { setMergeReview(null); setBankError(null); }, [reviewControls, questionBankDialogOpen]);
 
   const handleCloudSave = async () => {
     setCloudSaving(true);
@@ -146,15 +156,28 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
 
   const handleQuestionBankExport = async () => {
     const quizId = (quiz.meta as any).cloudId as number | undefined;
-    if (!quizId || !targetBankId || selectedQuestionIds.length === 0) return;
+    if (bankLock.current || !quizId || !targetBankId || selectedQuestionIds.length === 0) return;
+    bankLock.current = true; setBankBusy(true); setBankError(null); setMergeReview(null);
     try {
       const currentQuizId = await saveCurrent();
+      await runQuestionBankExport(currentQuizId);
+    } catch (err) {
+      setBankError("Question Bank export failed: " + (err as Error).message);
+    } finally { bankLock.current = false; setBankBusy(false); }
+  };
+
+  const bankInput = (quizId: number) => ({ quizId, targetBankId: Number(targetBankId), folderId: targetFolderId ? Number(targetFolderId) : undefined, questionIds: selectedQuestionIds, tagIds: selectedTagIds });
+  const runQuestionBankExport = async (quizId: number, approvals?: Course360QuestionBankMergeApproval[]) => {
+      const input = bankInput(quizId);
+      const draft = JSON.stringify(useQuizStore.getState().quiz);
+      if (!approvals) {
+        const preview = await exportToQuestionBank.mutateAsync({ ...input, previewMerge: true });
+        if (latestReviewControls.current !== reviewControls) throw new Error("Export selection changed. Review the current selection again.");
+        if (preview.mergeReview?.length) { setMergeReview({ reviews: preview.mergeReview, quizId, draft, controls: reviewControls }); return; }
+      }
       const result = await exportToQuestionBank.mutateAsync({
-        quizId: currentQuizId,
-        targetBankId: Number(targetBankId),
-        folderId: targetFolderId ? Number(targetFolderId) : undefined,
-        questionIds: selectedQuestionIds,
-        tagIds: selectedTagIds,
+        ...input,
+        ...(approvals ? { mergeApprovals: approvals } : {}),
       });
       const summary = [
         result.exportedCount > 0 ? `${result.exportedCount} new question${result.exportedCount === 1 ? "" : "s"} added` : "",
@@ -162,9 +185,25 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
       ].filter(Boolean).join(" and ");
       alert(`${summary || "No questions changed"}. Question media and supported native settings are retained.`);
       setQuestionBankDialogOpen(false);
+  };
+
+  const reloadQuestionBankReview = async () => {
+    if (bankLock.current || !mergeReview) return;
+    bankLock.current = true; setBankBusy(true); setBankError(null);
+    try {
+      // Read the saved server preview only. Never save/load/replace the editor draft on stale recovery.
+      const preview = await exportToQuestionBank.mutateAsync({ ...bankInput(mergeReview.quizId), previewMerge: true });
+      setMergeReview({ ...mergeReview, reviews: preview.mergeReview ?? [] });
     } catch (err) {
-      alert("Question Bank export failed: " + (err as Error).message);
-    }
+      setBankError("Saved preview could not be refreshed: " + (err as Error).message);
+    } finally { bankLock.current = false; setBankBusy(false); }
+  };
+  const approveQuestionBankReview = async (approvals: Course360QuestionBankMergeApproval[]) => {
+    if (bankLock.current || !mergeReview || mergeReview.controls !== reviewControls || mergeReview.draft !== JSON.stringify(useQuizStore.getState().quiz)) return;
+    bankLock.current = true; setBankBusy(true); setBankError(null);
+    try { await runQuestionBankExport(mergeReview.quizId, approvals); }
+    catch (err) { setBankError("Existing questions were retained. " + (err as Error).message + " Reload the saved preview and review again; your editor draft is retained."); }
+    finally { bankLock.current = false; setBankBusy(false); }
   };
 
   const tierBadge = {
@@ -336,13 +375,15 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
         onImportComplete={handleImportComplete}
       />
 
-      <Dialog open={questionBankDialogOpen} onOpenChange={setQuestionBankDialogOpen}>
-        <DialogContent className="max-w-lg">
+      <Dialog open={questionBankDialogOpen} onOpenChange={open => { if (!bankLock.current) setQuestionBankDialogOpen(open); }}>
+        <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto" showCloseButton={!bankBusy} onEscapeKeyDown={event => { if (bankLock.current) event.preventDefault(); }} onInteractOutside={event => { if (bankLock.current) event.preventDefault(); }}>
           <DialogHeader>
             <DialogTitle>Export Quiz Questions to Question Bank</DialogTitle>
+            <DialogDescription>Preview duplicates and review exact saved content before approving replacement.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">Choose a Question Bank in the active organization and the questions to synchronize. Existing questions from this saved quiz are updated rather than duplicated; question media, choices, ordering, and matching data are retained when supported.</p>
+            <p className="text-sm text-teal-800">Existing content is retained by default. Duplicate questions require old-versus-proposed review and a fresh explicit replacement approval before any update.</p>
             <label className="grid gap-1.5 text-sm font-medium">
               Target Question Bank
               <select
@@ -396,12 +437,15 @@ export function EditorToolbar({ onPreview, onSettings, onLicense, onCloudOpen, o
               </div>
             )}
           </div>
+          {mergeReview && <Course360QuestionBankMergeReview reviews={mergeReview.reviews} busy={bankBusy} error={bankError} draftChanged={mergeReview.draft !== JSON.stringify(quiz)} onApprove={approvals => void approveQuestionBankReview(approvals)} onReload={() => void reloadQuestionBankReview()} onCancel={() => { setMergeReview(null); setBankError(null); }} />}
+          {!mergeReview && bankError && <p role="alert" className="text-red-800 text-sm">{bankError}</p>}
+          {bankBusy && !mergeReview && <p role="status">Checking selected saved questions…</p>}
           <DialogFooter>
-            <button type="button" onClick={() => setQuestionBankDialogOpen(false)} className="rounded-md border px-4 py-2 text-sm">Cancel</button>
+            <button type="button" disabled={bankBusy} onClick={() => setQuestionBankDialogOpen(false)} className="rounded-md border px-4 py-2 text-sm">Cancel</button>
             <button
               type="button"
               onClick={handleQuestionBankExport}
-              disabled={!targetBankId || selectedQuestionIds.length === 0 || exportToQuestionBank.isPending}
+              disabled={!targetBankId || selectedQuestionIds.length === 0 || exportToQuestionBank.isPending || bankBusy || !!mergeReview}
               className="org-primary-button rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
             >
               {exportToQuestionBank.isPending ? "Synchronizing..." : "Sync selected questions"}

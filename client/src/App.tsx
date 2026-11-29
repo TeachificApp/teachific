@@ -1,3 +1,4 @@
+import { Course360GuestPurchaseCheckout, Course360GuestPurchaseReview, Course360GuestPurchasePending, Course360GuestPurchaseDownloads } from "@/pages/Course360GuestPurchase";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -799,7 +800,11 @@ function FullScreenEditorRouter() {
   );
 }
 
+function Course360GuestPurchaseRouter() {
+  return <Switch><Route path="/guest-purchase/checkout/:contentType/:slug" component={Course360GuestPurchaseCheckout} /><Route path="/guest-purchase/review" component={Course360GuestPurchaseReview} /><Route path="/guest-purchase/pending" component={Course360GuestPurchasePending} /><Route path="/guest-purchase/downloads/:purchaseId" component={Course360GuestPurchaseDownloads} /><Route component={NotFound} /></Switch>;
+}
 function Router() {
+  if(window.location.pathname.startsWith("/guest-purchase/"))return <Course360GuestPurchaseRouter />;
   // If running on an org subdomain, serve the school portal directly
   const subdomain = getSubdomain();
   if (subdomain) {

@@ -1,3 +1,4 @@
+import { course360SyntheticAcknowledgement } from "./course360LaunchContinuationConsentFixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ transport: true, payment: true, ledger: true, bootstrap: "ready", prices: {} as Record<string, string>, create: vi.fn(), stripe: {} }));
 vi.mock("./db", () => ({ getDb: vi.fn(), getOrgIdForUserWithFallback: vi.fn() }));
@@ -32,18 +33,18 @@ describe("launch standalone actual mounted billing contracts", () => {
   });
   it.each(["starter", "builder", "pro"])("missing actual email transport blocks %s before reservation/provider access", async plan => {
     m.transport = false;
-    await expect(guest().createPlatformTrialCheckout({ name: "Owner", email: "owner@example.test", plan: plan as any, interval: "monthly", origin: "https://course360.app" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(guest().createPlatformTrialCheckout({ name: "Owner", email: "owner@example.test", plan: plan as any, interval: "monthly", origin: "https://course360.app" , billingAcknowledgement: course360SyntheticAcknowledgement})).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(m.create).not.toHaveBeenCalled();
   });
   it.each([["starter", "monthly"], ["starter", "annual"], ["builder", "monthly"], ["builder", "annual"], ["pro", "monthly"], ["pro", "annual"]] as const)("preserves %s %s trusted selection/card trial and returns real reserved eligibility", async (plan, interval) => {
-    expect(await guest().createPlatformTrialCheckout({ name: "Owner", email: "OWNER@example.test", plan, interval, origin: "https://course360.app" })).toEqual({ url: "https://checkout.stripe.test/local", billingDisclosure: { trialEligible: false, trialDays: 0, firstChargeTiming: "at_checkout" } });
+    expect(await guest().createPlatformTrialCheckout({ name: "Owner", email: "OWNER@example.test", plan, interval, origin: "https://course360.app" , billingAcknowledgement: course360SyntheticAcknowledgement})).toEqual({ url: "https://checkout.stripe.test/local", billingDisclosure: { trialEligible: false, trialDays: 0, firstChargeTiming: "at_checkout" } });
     expect(m.create.mock.calls[0][0]).toMatchObject({ orgId: null, userId: null, product: "signup", selection: plan, interval, email: "owner@example.test", trialEligible: true,
       params: { payment_method_collection: "always", payment_method_types: ["card"], line_items: [{ price: `price_${plan}_${interval}`, quantity: 1 }], subscription_data: { trial_period_days: 14 } } });
   });
   it("missing selected catalog price and foreign host fail before checkout without changing existing offers", async () => {
     delete m.prices.pro_annual;
-    await expect(guest().createPlatformTrialCheckout({ name: "Owner", email: "owner@example.test", plan: "pro", interval: "annual", origin: "https://course360.app" })).rejects.toThrow("Price not found");
-    await expect(guest().createPlatformTrialCheckout({ name: "Owner", email: "owner@example.test", plan: "starter", interval: "monthly", origin: "https://foreign.course360.app" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(guest().createPlatformTrialCheckout({ name: "Owner", email: "owner@example.test", plan: "pro", interval: "annual", origin: "https://course360.app" , billingAcknowledgement: course360SyntheticAcknowledgement})).rejects.toThrow("Price not found");
+    await expect(guest().createPlatformTrialCheckout({ name: "Owner", email: "owner@example.test", plan: "starter", interval: "monthly", origin: "https://foreign.course360.app" , billingAcknowledgement: course360SyntheticAcknowledgement})).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(m.create).not.toHaveBeenCalled();
   });
 });

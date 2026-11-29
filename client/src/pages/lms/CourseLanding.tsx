@@ -1004,6 +1004,7 @@ export default function CourseLanding() {
   const [guestName, setGuestName] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
   const [guestSubmitting, setGuestSubmitting] = useState(false);
+  const [guestTermsAccepted, setGuestTermsAccepted] = useState(false);
   // Cross-product availability waitlist state
   const [waitlistOpen, setWaitlistOpen] = useState(false);
   const [waitlistName, setWaitlistName] = useState("");
@@ -1120,6 +1121,7 @@ export default function CourseLanding() {
     setGuestPricingOptionId(pricingOptionId);
     setGuestName("");
     setGuestEmail("");
+    setGuestTermsAccepted(false);
     setGuestModalOpen(true);
   };
 
@@ -1148,18 +1150,24 @@ export default function CourseLanding() {
 
   const handleGuestCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!slug || !guestName.trim() || !guestEmail.trim() || isDraft) return;
+    if (!slug || !guestName.trim() || !guestEmail.trim() || isDraft || !guestTermsAccepted) return;
     setGuestSubmitting(true);
     try {
-      await guestCheckoutRegister.mutateAsync({
+      const result = await guestCheckoutRegister.mutateAsync({
         courseSlug: slug,
         name: guestName.trim(),
         email: guestEmail.trim(),
+        termsAccepted: true,
         pricingOptionId: guestPricingOptionId,
         orderBumpId: selectedOrderBumpId,
         promoCode: promoCode ?? undefined,
         origin: window.location.origin,
       });
+      const destination=result.checkoutUrl ?? result.reviewUrl;
+      if(destination)window.location.assign(destination);
+    } catch {
+      // Existing mutation error control renders the actionable failure. Do not
+      // leak the rejected submission as an unhandled browser promise.
     } finally {
       setGuestSubmitting(false);
     }
@@ -1422,10 +1430,11 @@ export default function CourseLanding() {
           <p role="status" className="text-xs text-teal-700">
             Your email alone never signs you in or changes an existing account. Guest purchase needs a secure payment-to-email-proof link; if checkout is not ready, contact the school owner. Already have an account? <Link href={getLoginUrl(`/courses/${slug}?checkout=1${guestPricingOptionId ? `&pricingOptionId=${guestPricingOptionId}` : ""}`)} className="underline">Sign in to continue</Link>.
           </p>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={guestTermsAccepted} onChange={event=>setGuestTermsAccepted(event.target.checked)} />I reviewed the selected school price and terms and agree to mailbox verification and explicit recipient acceptance. This does not sign me in or change an existing account.</label>
           <Button
             type="submit"
             className="w-full bg-teal-600 hover:bg-teal-700 text-white"
-            disabled={guestSubmitting}
+            disabled={guestSubmitting || !guestTermsAccepted}
           >
             {guestSubmitting ? "Setting up…" : "Continue to Checkout"}
           </Button>

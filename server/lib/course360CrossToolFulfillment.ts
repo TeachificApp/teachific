@@ -38,6 +38,7 @@ import {
 import { course360AppSubscriptionTier } from "./course360WebhookAppEntitlement";
 import { generateUniqueOrgSlug } from "../../shared/slugUtils";
 import { course360LaunchOnboardingPending, deliverCourse360LaunchOnboarding } from "./course360LaunchOnboarding";
+import { course360LaunchContinuationLockIdentities } from "./course360LaunchContinuationIdentityWriters";
 
 type Reservation = typeof checkouts.$inferSelect;
 function packageSpec(record: Reservation) {
@@ -187,10 +188,11 @@ async function newSchool(
     .limit(1);
   const existing = !!user;
   if (!user) {
+    const newOpenId = `checkout_${randomUUID().replace(/-/g, "")}`;
     await db
       .insert(users)
       .values({
-        openId: `checkout_${randomUUID().replace(/-/g, "")}`,
+        openId: newOpenId,
         email,
         name: spec.metadata.signup_name || email.split("@")[0],
         role: "user",
@@ -200,10 +202,13 @@ async function newSchool(
     [user] = await db
       .select()
       .from(users)
-      .where(eq(users.email, email))
+      .where(eq(users.openId, newOpenId))
       .limit(1);
   }
   if (!user) throw new Error("Package school account unavailable");
+  user = (await course360LaunchContinuationLockIdentities(db, [user.id])).get(user.id)!;
+  if (user.email?.trim().toLowerCase() !== email) throw new Error("Checkout owner identity changed; authenticated reconciliation required");
+
   const name = `${user.name || spec.metadata.signup_name || email.split("@")[0]}'s School`;
   const slug = await generateUniqueOrgSlug(
     name,

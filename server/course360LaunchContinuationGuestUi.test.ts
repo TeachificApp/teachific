@@ -1,0 +1,38 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+const state = vi.hoisted(() => ({ user: null as any, loading: false, reviewData: null as any, reviewError: null as any, setupError: null as any, review: vi.fn(), setup: vi.fn(), accept: vi.fn(), download: vi.fn(), recovery: vi.fn(), details: null as any }));
+vi.mock("@/lib/trpc", () => ({ trpc: {
+  auth: { me: { useQuery: () => ({ data: state.user, isLoading: state.loading, refetch: vi.fn(async () => ({ data: state.user })) }) } },
+  lmsCheckout: { getCheckoutPageDetails: { useQuery: () => ({ data: state.details, isLoading: false }) } },
+  lmsCheckoutLearner: {
+    course360GuestReview: { useMutation: () => ({ data: state.reviewData, error: state.reviewError, mutate: state.review, isPending: state.loading }) },
+    course360GuestSetupAndAccept: { useMutation: () => ({ mutate: state.setup, isPending: false, error: state.setupError }) },
+    course360GuestAccept: { useMutation: () => ({ mutate: state.accept, isPending: false }) },
+    course360GuestRecovery: { useMutation: () => ({ mutate: state.recovery, isPending: false }) },
+    course360GuestCheckout: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+    course360GuestDownloads: { useQuery: () => ({ data: [{ productId: 61, title: "Original file", maxDownloads: 2, count: 0, files: [{ id: 91, fileName: "original.pdf" }] }], isLoading: false, refetch: vi.fn() }) },
+    course360GuestDownload: { useMutation: () => ({ mutate: state.download, isPending: false }) },
+  },
+} }));
+vi.mock("wouter", () => ({ Link: ({ children, href, ...rest }: any) => React.createElement("a", { href, ...rest }, children), useRoute: () => [true, { contentType: "course", slug: "original-course", purchaseId: "11111111-1111-4111-8111-111111111111" }] }));
+import { Course360GuestPurchaseReview, Course360GuestPurchasePending, Course360GuestPurchaseDownloads, Course360GuestPurchaseCheckout } from "../client/src/pages/Course360GuestPurchase";
+const token = `c360gp1.${"a".repeat(64)}`;
+beforeEach(() => {
+  vi.clearAllMocks(); window.history.replaceState(null, "", `/guest-purchase/review#token=${token}`);
+  state.user = null; state.loading = false; state.reviewError = null; state.setupError = null;
+  state.reviewData = { purchaseId: "11111111-1111-4111-8111-111111111111", schoolName: "Academy", recipientEmail: "recipient@example.test", items: [{ title: "Original course", family: "course", amountMinor: 2500, cutoff: null }], amountMinor: 2500, currency: "usd", expiresAt: Date.now() + 86400000, state: "paid_pending_proof", action: "setup_and_accept" };
+  state.details = { content: { title: "Original course", orgId: 7, price: "25.00", currency: "usd", pricingType: "one_time", enrollmentClosed: false }, org: { name: "Academy", purchaseTermsAgreement: "Original school terms" }, pricingOptions: [], orderBumps: [] };
+});
+afterEach(cleanup);
+describe("rendered guest recipient review and purchase acceptance", () => {
+  it("reviews proof from fragment by POST mutation without consuming it or putting it in sign-in URL", async () => { state.reviewData.action = "sign_in_and_accept"; render(React.createElement(Course360GuestPurchaseReview)); await waitFor(() => expect(state.review).toHaveBeenCalledWith({ token })); const link = screen.getByText(/Sign in in a new tab/); expect(link.getAttribute("href")).not.toContain(token); expect(link.getAttribute("target")).toBe("_blank"); expect(state.accept).not.toHaveBeenCalled(); });
+  it("new account setup is disabled until explicit purchase consent and submits own password only on action", () => { render(React.createElement(Course360GuestPurchaseReview)); const button = screen.getByRole("button", { name: "Set password and accept this purchase" }); expect((button as HTMLButtonElement).disabled).toBe(true); fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "New Learner" } }); fireEvent.change(screen.getByLabelText("Initial password"), { target: { value: "A strong initial password" } }); fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(button); expect(state.setup).toHaveBeenCalledWith({ token, name: "New Learner", password: "A strong initial password", acceptPurchase: true }, expect.any(Object)); expect(state.accept).not.toHaveBeenCalled(); });
+  it("existing verified identity gets explicit purchase acceptance, no password setup field", () => { state.user = { id: 101, email: "recipient@example.test" }; state.reviewData.action = "sign_in_and_accept"; render(React.createElement(Course360GuestPurchaseReview)); expect(screen.queryByLabelText("Initial password")).toBeNull(); fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(screen.getByRole("button", { name: "Accept this purchase" })); expect(state.accept).toHaveBeenCalledWith({ token, acceptPurchase: true }, expect.any(Object)); expect(state.setup).not.toHaveBeenCalled(); });
+  it("shows loading and safe expired/replay errors with recovery navigation", () => { state.loading = true; state.reviewError = { message: "Invalid or expired purchase link." }; state.reviewData = null; render(React.createElement(Course360GuestPurchaseReview)); expect(screen.getByRole("status").textContent).toContain("Loading"); expect(screen.getByRole("alert").textContent).toContain("expired"); expect(screen.getByText("Purchase or mailbox recovery").getAttribute("href")).toBe("/guest-purchase/pending"); });
+  it("fulfilled review removes consent form and shows exact accepted download page without resetting identity", () => { state.user = { id: 101, email: "recipient@example.test" }; state.reviewData.state = "fulfilled"; state.reviewData.items = [{ title: "Original file", family: "download", amountMinor: 1000 }]; render(React.createElement(Course360GuestPurchaseReview)); expect(screen.queryByRole("checkbox")).toBeNull(); expect(screen.getByText("Open your accepted school content").getAttribute("href")).toBe(`/guest-purchase/downloads/${state.reviewData.purchaseId}`); });
+  it("mailbox recovery requires recipient and school, never offers reset/login proof", () => { window.history.replaceState(null, "", "/guest-purchase/pending?school=7"); render(React.createElement(Course360GuestPurchasePending)); fireEvent.change(screen.getByLabelText("Purchase recipient email"), { target: { value: "recipient@example.test" } }); fireEvent.click(screen.getByRole("button", { name: "Request mailbox link" })); expect(state.recovery).toHaveBeenCalledWith({ email: "recipient@example.test", orgId: 7 }); expect(screen.getByText(/Checkout return is not proof of payment/)).toBeTruthy(); });
+  it("guest Checkout renders original offer and school terms without excluding other offerings", () => { render(React.createElement(Course360GuestPurchaseCheckout)); expect(screen.getByText(/25.00 USD/)).toBeTruthy(); expect(screen.getByText("Original school terms")).toBeTruthy(); expect(screen.getByText(/Recurring, trial, installment, team and shared-coupon/)).toBeTruthy(); expect((screen.getByRole("button", { name: "Continue to secure purchase" }) as HTMLButtonElement).disabled).toBe(true); });
+  it("download controls call exact purchase/file mounted counter-aware procedure", () => { render(React.createElement(Course360GuestPurchaseDownloads)); fireEvent.click(screen.getByRole("button", { name: "original.pdf" })); expect(state.download).toHaveBeenCalledWith({ purchaseId: "11111111-1111-4111-8111-111111111111", fileId: 91 }); expect(screen.getByText(/2 allowed/)).toBeTruthy(); });
+});

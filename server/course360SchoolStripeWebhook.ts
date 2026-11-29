@@ -1,3 +1,4 @@
+import { dispatchCourse360ContinuationSchoolInbox } from "./lib/course360LaunchContinuationInbox";
 import express from "express";
 import type { Request, Response } from "express";
 import { and, eq } from "drizzle-orm";
@@ -11,7 +12,7 @@ import { course360LaunchSchoolCommerceFinancialPolicy } from "./lib/course360Lau
 
 export const COURSE360_SCHOOL_STRIPE_WEBHOOK_PATH = "/api/webhooks/stripe/school/:endpointId";
 export const COURSE360_SCHOOL_STRIPE_EVENTS = [
-  "checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed",
+  "checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "checkout.session.expired",
   "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted", "customer.subscription.paused", "customer.subscription.resumed",
   "invoice.paid", "invoice.payment_failed",
   "charge.refunded", "refund.created", "refund.updated", "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed",
@@ -43,6 +44,8 @@ export async function handleCourse360SchoolStripeWebhook(req: Request, res: Resp
       return res.status(200).json({ received: true, policy: course360LaunchSchoolCommerceFinancialPolicy(event.type) });
     }
     if (event.type.startsWith("checkout.session.")) {
+      const continuation = await dispatchCourse360ContinuationSchoolInbox({db,event,verifiedOrgId:endpoint.orgId,verifiedAccountId:verifiedAccountId!,endpointId:req.params.endpointId,verifiedLivemode:endpoint.livemode,gateway:endpoint.gateway});
+      if(continuation.handled)return res.status(200).json({received:true,state:"completed",duplicate:continuation.duplicate});
       if (!COURSE360_SCHOOL_STRIPE_EVENTS.includes(event.type)) return res.status(200).json({ received: true, ignored: true });
       if (object.metadata?.type === "membership" || object.metadata?.membership_plan_id) throw new Error("Native membership Checkout requires an immutable server reservation adapter");
       if (object.metadata?.type !== COURSE360_HOSTED_CHECKOUT_FAMILY) return res.status(200).json({ received: true, ignored: true });

@@ -1,3 +1,4 @@
+import { course360SyntheticAcknowledgement } from "./course360LaunchContinuationConsentFixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName } from "drizzle-orm";
 import { appVersions, organizations } from "../drizzle/schema";
@@ -21,7 +22,7 @@ beforeEach(() => { vi.clearAllMocks(); m.versions = []; m.school = [{ id: 7, isA
 describe("actual app checkout selection contract", () => {
   it.each(["studio", "creator", "quiz_creator"] as const)("preserves every %s SKU and interval in existing durable checkout contract", async app => {
     for (const accessTier of ["web", "desktop", "bundle"] as const) for (const interval of ["monthly", "annual"] as const) {
-      const input = { accessTier, interval, origin: "https://course360.app" };
+      const input = { accessTier, interval, origin: "https://course360.app" , billingAcknowledgement: course360SyntheticAcknowledgement};
       const result = app === "studio" ? await caller().createStudioSingleCheckout(input) : app === "creator" ? await caller().createCreatorSingleCheckout(input) : await caller().createQuizCreatorCheckout(input);
       expect(result.checkoutUrl).toBe("https://checkout.example.test/session");
       const [checkout] = m.create.mock.calls.at(-1)!;
@@ -35,16 +36,16 @@ describe("actual app checkout selection contract", () => {
   });
   it("accepts only exact selected-school subdomain or verified custom domain", async () => {
     for (const origin of ["https://selected.course360.app", "https://selected.example.test"]) {
-      await caller().createStudioSingleCheckout({ accessTier: "bundle", interval: "annual", origin });
+      await caller().createStudioSingleCheckout({ accessTier: "bundle", interval: "annual", origin, billingAcknowledgement: course360SyntheticAcknowledgement });
       expect(m.create.mock.calls.at(-1)?.[0].params.success_url).toBe(`${origin}/studio?upgraded=1`);
     }
-    for (const origin of ["https://other.course360.app", "https://other.example.test", "http://selected.example.test", "https://user:pass@selected.example.test"]) await expect(caller().createStudioSingleCheckout({ accessTier: "web", interval: "monthly", origin })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const origin of ["https://other.course360.app", "https://other.example.test", "http://selected.example.test", "https://user:pass@selected.example.test"]) await expect(caller().createStudioSingleCheckout({ accessTier: "web", interval: "monthly", origin, billingAcknowledgement: course360SyntheticAcknowledgement })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     m.school[0].domainVerificationStatus = "pending";
-    await expect(caller().createStudioSingleCheckout({ accessTier: "web", interval: "monthly", origin: "https://selected.example.test" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller().createStudioSingleCheckout({ accessTier: "web", interval: "monthly", origin: "https://selected.example.test" , billingAcknowledgement: course360SyntheticAcknowledgement})).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
   it("rejects an unknown SKU and unauthenticated checkout before provider reservation", async () => {
-    await expect(caller().createStudioSingleCheckout({ accessTier: "fake", interval: "monthly", origin: "https://course360.app" } as any)).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await expect(stripeRouter.createCaller({ user: null } as any).createStudioSingleCheckout({ accessTier: "web", interval: "monthly", origin: "https://course360.app" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(caller().createStudioSingleCheckout({ accessTier: "fake", interval: "monthly", origin: "https://course360.app" , billingAcknowledgement: course360SyntheticAcknowledgement} as any)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(stripeRouter.createCaller({ user: null } as any).createStudioSingleCheckout({ accessTier: "web", interval: "monthly", origin: "https://course360.app" , billingAcknowledgement: course360SyntheticAcknowledgement})).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(m.create).not.toHaveBeenCalled();
   });
 });

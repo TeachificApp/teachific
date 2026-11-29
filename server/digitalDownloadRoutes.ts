@@ -1,3 +1,4 @@
+import { course360ContinuationGuestFileDelivery } from "./lib/course360LaunchContinuationDownloadRoute";
 import { Router, Request, Response } from "express";
 import { getOrderByToken, getDigitalProduct, incrementDownloadCount, logDownload } from "./lmsDb";
 import { storageGet } from "./storage";
@@ -6,8 +7,8 @@ import { course360LaunchSchoolCommerceTokenAccess } from "./lib/course360LaunchS
 import { createContext } from "./_core/context";
 import { requireCourse360LaunchSchoolCommerceLearner } from "./lib/course360LaunchSchoolCommerce";
 import { hasCourse360SourceEntitlement } from "./lib/course360HostedCheckoutEntitlements";
-import { digitalProductFiles, digitalProducts } from "../drizzle/schema";
-import { eq } from "drizzle-orm";
+import { digitalProductFiles, digitalProducts, users, orgMembers } from "../drizzle/schema";
+import { and,eq } from "drizzle-orm";
 
 const router = Router();
 router.get("/file/:fileId", async (req: Request, res: Response) => {
@@ -27,6 +28,21 @@ router.get("/file/:fileId", async (req: Request, res: Response) => {
       allowed = true;
     }
     if (!allowed) return res.status(403).json({ error: "Current download access is required. Contact the school owner for recovery." });
+    // Preview is a CURRENT persisted administrator capability, not a browser
+    // flag or stale cookie/global-role count bypass. Legacy independent access stays.
+    if(req.query.preview === "1") {
+      const [actor]=await connection.select().from(users).where(eq(users.id,ctx.user!.id)).limit(1);
+      const members=await connection.select().from(orgMembers).where(and(eq(orgMembers.orgId,product.orgId),eq(orgMembers.userId,ctx.user!.id)));
+      if(!actor || members.length!==1 || !(["site_owner","site_admin"].includes(actor.role) || ["org_super_admin","org_admin","sub_admin"].includes(members[0].role)))return res.status(403).json({error:"Current exact-school preview administrator required."});
+      await requireOrgAdmin(actor.id, actor.role, product.orgId);
+    }
+    if(req.query.preview !== "1") {
+      const counted = await course360ContinuationGuestFileDelivery(connection, req, {orgId:product.orgId,userId:ctx.user!.id,productId:product.id,fileId:file.id});
+      if(counted.guestOnly) {
+        if(!counted.url)return res.status(403).json({error:"Exact current guest purchase access is required."});
+        res.setHeader("Cache-Control", "private, no-store");return res.redirect(302,counted.url);
+      }
+    }
     const { url } = await storageGet(file.fileKey);
     res.setHeader("Cache-Control", "private, no-store");
     return res.redirect(302, url);

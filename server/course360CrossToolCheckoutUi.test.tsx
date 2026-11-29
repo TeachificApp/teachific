@@ -1,3 +1,5 @@
+import { course360ReviewSyntheticBilling } from "./course360LaunchContinuationConsentActions";
+import { course360SyntheticDisclosureApi } from "./course360LaunchContinuationConsentFixtures";
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +16,7 @@ const boundary = vi.hoisted(() => ({
   useMutation: vi.fn(),
   auth: { user: null as any, loading: false },
 }));
-vi.mock("@/lib/trpc", () => ({ trpc: { billing: {
+vi.mock("@/lib/trpc", () => ({ trpc: { billing: { getCheckoutDisclosure: course360SyntheticDisclosureApi,
   getCrossToolOffers: { useQuery: (...args: any[]) => {
     React.useState(null); boundary.useQuery(...args);
     return { ...boundary.query, refetch: boundary.refetch };
@@ -42,7 +44,11 @@ function identity(name = "  Avery School Owner  ", email = "  avery@example.inva
   fireEvent.change(within(dialog()).getByRole("textbox", { name: "Your name" }), { target: { value: name } });
   fireEvent.change(within(dialog()).getByRole("textbox", { name: "Email address" }), { target: { value: email } });
 }
-function consent() { fireEvent.click(within(dialog()).getByRole("checkbox")); }
+async function consent() {
+ const terms=within(dialog()).getByLabelText(/I agree to create a separate new school/);
+ fireEvent.click(terms);
+ if((terms as HTMLInputElement).checked && (within(dialog()).getByLabelText("Your name") as HTMLInputElement).value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((within(dialog()).getByLabelText("Email address") as HTMLInputElement).value.trim()))await course360ReviewSyntheticBilling(dialog());
+}
 function forceSubmit() { fireEvent.submit(within(dialog()).getByRole("textbox", { name: "Your name" }).closest("form")!); }
 
 beforeEach(() => {
@@ -114,7 +120,7 @@ describe("Course360 actual public checkout adapter catalog boundary", () => {
 
   it("blocks readiness drift in an open dialog and recovers only after retry", async () => {
     const view = render(<Course360CrossToolCheckout />);
-    await select("pro", "annual"); identity(); consent(); expect(submitButton().disabled).toBe(false);
+    await select("pro", "annual"); identity(); await consent(); expect(submitButton().disabled).toBe(false);
     boundary.query = { ...readyQuery(), data: catalog({ ready: false, reason: "Catalog expired" }) };
     view.rerender(<Course360CrossToolCheckout />);
     expect(submitButton().disabled).toBe(true);
@@ -130,7 +136,7 @@ describe("Course360 actual public checkout adapter catalog boundary", () => {
   it("fresh pre-submit readiness loss prevents mutation and preserves the selected annual offer", async () => {
     boundary.refetch.mockResolvedValue({ data: catalog({ ready: false }), error: null });
     const navigate = vi.fn(); render(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
-    await select("builder", "annual"); identity(); consent(); fireEvent.click(submitButton());
+    await select("builder", "annual"); identity(); await consent(); fireEvent.click(submitButton());
     await waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toContain("Package availability changed"));
     expect(boundary.refetch).toHaveBeenCalledTimes(1); expect(boundary.mutateAsync).not.toHaveBeenCalled(); expect(navigate).not.toHaveBeenCalled();
     expect(dialog().textContent).toContain("$1,599.97 USD each year, billed all at once");
@@ -143,7 +149,7 @@ describe("Course360 latest-result race boundary", () => {
     boundary.refetch.mockImplementation(() => new Promise(resolve => { resolveCatalog = resolve; }));
     const navigate = vi.fn();
     const view = render(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
-    await select("pro", "annual"); identity(); consent(); forceSubmit();
+    await select("pro", "annual"); identity(); await consent(); forceSubmit();
     boundary.query = { ...readyQuery(), data: catalog({ ready: false }) };
     view.rerender(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
     await act(async () => resolveCatalog({ data: catalog(), error: null }));
@@ -174,12 +180,12 @@ describe("Course360 actual new-school identity and trial consent", () => {
     render(<Course360CrossToolCheckout />); await select();
     forceSubmit(); expect(boundary.mutateAsync).not.toHaveBeenCalled();
     expect(within(dialog()).getByRole("alert").textContent).toContain("Enter your name and a valid email");
-    identity("", "valid@example.invalid"); consent(); forceSubmit(); expect(submitButton().disabled).toBe(true);
+    identity("", "valid@example.invalid"); await consent(); forceSubmit(); expect(submitButton().disabled).toBe(true);
     identity("Owner", "not-an-email"); forceSubmit(); expect(submitButton().disabled).toBe(true);
-    identity(); consent(); // remove previously checked consent
+    identity(); await consent(); // remove previously checked consent
     forceSubmit(); expect(submitButton().disabled).toBe(true);
     expect(boundary.refetch).not.toHaveBeenCalled(); expect(boundary.mutateAsync).not.toHaveBeenCalled();
-    consent(); expect(submitButton().disabled).toBe(false);
+    await consent(); expect(submitButton().disabled).toBe(false);
   });
 
   it.each([
@@ -189,25 +195,25 @@ describe("Course360 actual new-school identity and trial consent", () => {
     ["pro", "annual", "pro_creator_web", "$2,497.00 USD each year, billed all at once"],
   ] as const)("delivers only exact new-school fields for %s %s after explicit confirmation", async (key, interval, offer, amount) => {
     const navigate = vi.fn(); render(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
-    await select(key, interval); identity(); consent();
+    await select(key, interval); identity(); await consent();
     expect(dialog().textContent).toContain(amount); expect(boundary.mutateAsync).not.toHaveBeenCalled();
     fireEvent.click(submitButton());
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(stripeUrl));
     expect(boundary.refetch).toHaveBeenCalledTimes(1); expect(boundary.mutateAsync).toHaveBeenCalledTimes(1);
-    expect(boundary.mutateAsync).toHaveBeenCalledWith({ target: "new_school", offer, interval, name: "Avery School Owner", email: "avery@example.invalid", origin: window.location.origin });
-    expect(Object.keys(boundary.mutateAsync.mock.calls[0][0]).sort()).toEqual(["email", "interval", "name", "offer", "origin", "target"]);
+    expect(boundary.mutateAsync).toHaveBeenCalledWith({ target: "new_school", offer, interval, name: "Avery School Owner", email: "avery@example.invalid", origin: window.location.origin, billingAcknowledgement:expect.objectContaining({version:1,accepted:true,quoteToken:expect.any(String),disclosureHash:expect.any(String)}) });
+    expect(Object.keys(boundary.mutateAsync.mock.calls[0][0]).sort()).toEqual(["billingAcknowledgement", "email", "interval", "name", "offer", "origin", "target"]);
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
   it("cancel/back restores focus, makes no calls, and keeps annual selection for reopening", async () => {
-    render(<Course360CrossToolCheckout />); await select("pro", "annual"); identity(); consent();
+    render(<Course360CrossToolCheckout />); await select("pro", "annual"); identity(); await consent();
     fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel / back to packages" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(packageButton("pro"));
     expect(screen.getByRole("button", { name: "Annual" }).getAttribute("aria-pressed")).toBe("true");
     expect(boundary.refetch).not.toHaveBeenCalled(); expect(boundary.mutateAsync).not.toHaveBeenCalled();
     await select("pro"); expect(dialog().textContent).toContain("$2,497.00 USD each year");
-    expect((within(dialog()).getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+    expect((within(dialog()).getByLabelText(/I agree to create a separate new school/) as HTMLInputElement).checked).toBe(false);
     expect((within(dialog()).getByRole("textbox", { name: "Your name" }) as HTMLInputElement).value).toBe("");
   });
 
@@ -227,7 +233,7 @@ describe("Course360 actual checkout delivery resilience", () => {
     boundary.refetch.mockImplementation(() => new Promise(resolve => { resolveCatalog = resolve; }));
     boundary.mutateAsync.mockImplementation(() => new Promise(resolve => { resolveCheckout = resolve; }));
     const navigate = vi.fn(); render(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
-    await select(); identity(); consent();
+    await select(); identity(); await consent();
     forceSubmit(); forceSubmit(); forceSubmit();
     expect(boundary.refetch).toHaveBeenCalledTimes(1); expect(boundary.mutateAsync).not.toHaveBeenCalled();
     expect(submitButton().disabled).toBe(true);
@@ -247,22 +253,27 @@ describe("Course360 actual checkout delivery resilience", () => {
   it("renders checkout error, preserves consent/identity/annual selection and permits explicit retry", async () => {
     boundary.mutateAsync.mockRejectedValueOnce(new Error("Secure checkout delivery temporarily unavailable."));
     const navigate = vi.fn(); render(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
-    await select("pro", "annual"); identity(); consent(); fireEvent.click(submitButton());
+    await select("pro", "annual"); identity(); await consent(); fireEvent.click(submitButton());
     await waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toContain("Secure checkout delivery temporarily unavailable"));
     expect(navigate).not.toHaveBeenCalled(); expect(submitButton().disabled).toBe(false);
     expect(dialog().textContent).toContain("$2,497.00 USD each year");
     expect((within(dialog()).getByRole("textbox", { name: "Your name" }) as HTMLInputElement).value).toBe("  Avery School Owner  ");
-    expect((within(dialog()).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog()).getByLabelText(/I agree to create a separate new school/) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(dialog()).getByRole("button", { name: "Retry secure checkout" }));
     await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
     expect(boundary.refetch).toHaveBeenCalledTimes(2); expect(boundary.mutateAsync).toHaveBeenCalledTimes(2);
-    expect(boundary.mutateAsync.mock.calls[1][0]).toEqual(boundary.mutateAsync.mock.calls[0][0]);
+    const firstRequest = boundary.mutateAsync.mock.calls[0][0], retryRequest = boundary.mutateAsync.mock.calls[1][0];
+    const { quoteToken: firstQuote, ...firstAck } = firstRequest.billingAcknowledgement;
+    const { quoteToken: retryQuote, ...retryAck } = retryRequest.billingAcknowledgement;
+    expect({ ...retryRequest, billingAcknowledgement: retryAck }).toEqual({ ...firstRequest, billingAcknowledgement: firstAck });
+    expect(firstQuote).toEqual(expect.any(String)); expect(retryQuote).toEqual(expect.any(String));
+    expect(retryQuote).not.toBe(firstQuote); // Every attempt uses newly issued expiry/signature, not stale token reuse.
   });
 
   it("refetch delivery errors prevent checkout and allow another explicit attempt", async () => {
     boundary.refetch.mockRejectedValueOnce(new Error("Package availability connection failed."));
     const navigate = vi.fn(); render(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
-    await select(); identity(); consent(); fireEvent.click(submitButton());
+    await select(); identity(); await consent(); fireEvent.click(submitButton());
     await waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toContain("Package availability connection failed"));
     expect(boundary.mutateAsync).not.toHaveBeenCalled(); expect(navigate).not.toHaveBeenCalled();
     fireEvent.click(submitButton()); await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
@@ -278,7 +289,7 @@ describe("Course360 actual checkout delivery resilience", () => {
   ])("rejects unsafe checkout delivery without navigation: %s", async url => {
     boundary.mutateAsync.mockResolvedValue({ url });
     const navigate = vi.fn(); render(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
-    await select(); identity(); consent(); fireEvent.click(submitButton());
+    await select(); identity(); await consent(); fireEvent.click(submitButton());
     await waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toContain("unsafe destination"));
     expect(boundary.mutateAsync).toHaveBeenCalledTimes(1); expect(navigate).not.toHaveBeenCalled();
     expect(submitButton().disabled).toBe(false); expect(screen.queryByText(/payment successful/i)).toBeNull();
@@ -287,7 +298,7 @@ describe("Course360 actual checkout delivery resilience", () => {
   it("navigation failure is visible and unlocks a retry without an access grant", async () => {
     const navigate = vi.fn(() => { throw new Error("Browser checkout navigation failed."); });
     render(<Course360CrossToolCheckout navigateToCheckout={navigate} />);
-    await select(); identity(); consent(); fireEvent.click(submitButton());
+    await select(); identity(); await consent(); fireEvent.click(submitButton());
     await waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toContain("Browser checkout navigation failed"));
     expect(submitButton().disabled).toBe(false); expect(screen.queryByText(/payment successful/i)).toBeNull();
   });
@@ -312,9 +323,9 @@ describe("Course360 actual Landing mount and existing-school boundary", () => {
     expect(dialog().textContent).toContain("Course360™ Builder + Creator Web · Monthly billing");
     expect((within(dialog()).getByRole("textbox", { name: "Your name" }) as HTMLInputElement).value).toBe("");
     expect((within(dialog()).getByRole("textbox", { name: "Email address" }) as HTMLInputElement).value).toBe("");
-    identity(); consent(); fireEvent.click(submitButton());
+    identity(); await consent(); fireEvent.click(submitButton());
     await waitFor(() => expect(boundary.mutateAsync).toHaveBeenCalledTimes(1));
-    expect(boundary.mutateAsync).toHaveBeenCalledWith({ target: "new_school", offer: "builder_creator_web", interval: "monthly", name: "Avery School Owner", email: "avery@example.invalid", origin: window.location.origin });
+    expect(boundary.mutateAsync).toHaveBeenCalledWith({ target: "new_school", offer: "builder_creator_web", interval: "monthly", name: "Avery School Owner", email: "avery@example.invalid", origin: window.location.origin, billingAcknowledgement:expect.objectContaining({version:1,accepted:true,quoteToken:expect.any(String),disclosureHash:expect.any(String)}) });
     await waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toContain("offline delivery boundary"));
     expect(boundary.auth.user).toEqual({ id: 77, orgId: 999, name: "Existing Owner", email: "stored@example.invalid", role: "platform_admin" });
     expect(container.textContent).not.toMatch(/payment successful|trial activated|access granted/i);

@@ -5,6 +5,9 @@ import { formatCourse360Dollars } from "@shared/course360PriceDisplay";
 import { formatCourse360BrandName } from "@shared/course360DisplayBrand";
 import { Course360CrossToolOffers, type Course360CrossToolSelection } from "./Course360CrossToolOffers";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useCourse360CheckoutConsent } from "@/hooks/useCourse360CheckoutConsent";
+import { Course360CheckoutConsent } from "./Course360CheckoutConsent";
+import type { Course360CheckoutAcknowledgement } from "@shared/course360CheckoutConsent";
 
 /** Checkout delivery is navigation, never evidence of payment or permission. */
 export function isCourse360StripeCheckoutUrl(value: unknown): value is string {
@@ -41,6 +44,8 @@ export function Course360CrossToolCheckout({ navigateToCheckout = url => window.
   const submissionLock = useRef(false);
   const opener = useRef<HTMLElement | null>(null);
   const identityId = useId();
+  const validIdentity = name.trim().length > 0 && name.trim().length <= 100 && email.trim().length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const consent = useCourse360CheckoutConsent(selection && validIdentity ? { target: "package_new_school", product: "package", selection: selection.offerKey, interval: selection.interval, name: name.trim(), email: email.trim(), origin: window.location.origin } : null);
   const authoritativeReady = (data: typeof catalog.data) => data?.ready === true &&
     data.catalogReady === true && data.provisioningReady === true;
   const ready = authoritativeReady(catalog.data) && !catalog.isLoading && !catalog.isFetching && !catalog.error;
@@ -87,13 +92,16 @@ export function Course360CrossToolCheckout({ navigateToCheckout = url => window.
       if (fresh.error || !authoritativeReady(fresh.data) || !latestAuthority.current) {
         throw new Error("Package availability changed. Retry package availability before continuing.");
       }
-      const result = await checkout.mutateAsync({
+      const billingAcknowledgement = await consent.prepare();
+      const submitCheckout = checkout.mutateAsync as (input: { target: "new_school"; offer: NonNullable<typeof selection>["offerKey"]; interval: "monthly" | "annual"; name: string; email: string; origin: string; billingAcknowledgement: Course360CheckoutAcknowledgement }) => ReturnType<typeof checkout.mutateAsync>;
+      const result = await submitCheckout({
         target: "new_school",
         offer: selection.offerKey,
         interval: selection.interval,
         name: trimmedName,
         email: trimmedEmail,
         origin: window.location.origin,
+        billingAcknowledgement,
       });
       if (!isCourse360StripeCheckoutUrl(result.url)) {
         throw new Error("Secure checkout returned an unsafe destination. No navigation occurred. Please try again.");
@@ -112,8 +120,6 @@ export function Course360CrossToolCheckout({ navigateToCheckout = url => window.
   };
   const offer = selection ? COURSE360_CROSS_TOOL_OFFERS[selection.offerKey] : null;
   const annual = selection?.interval === "annual";
-  const validIdentity = name.trim().length > 0 && name.trim().length <= 100 && email.trim().length <= 320 &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const renewal = offer ? `${formatCourse360Dollars(offer[annual ? "annual" : "monthly"])} USD ${annual ? "each year, billed all at once (not monthly installments)" : "each month"}` : "";
 
   return <>
@@ -154,6 +160,8 @@ export function Course360CrossToolCheckout({ navigateToCheckout = url => window.
               onChange={event => setTermsAccepted(event.target.checked)} className="mt-1 c360-accent focus-visible:outline focus-visible:outline-2 c360-focus-outline" />
             <span>I agree to create a separate new school and accept the card-required 14-day trial with automatic renewal at {renewal}, unless cancelled before renewal.</span>
           </label>
+          <Course360CheckoutConsent consent={consent} disabled={pending} />
+          <p className="text-xs text-slate-700">The current server disclosure governs whether this purchase has an introductory trial. Prior trial history can mean a charge at Checkout; review the exact terms above before continuing.</p>
           {!ready && <div role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
             <p>{catalog.isFetching ? "Checking current package availability…" : "Package checkout is no longer confirmed ready. Recheck availability to continue."}</p>
             <button type="button" disabled={pending || catalog.isFetching} onClick={retryCatalog} className="mt-2 font-semibold underline">Retry package availability</button>
@@ -162,7 +170,7 @@ export function Course360CrossToolCheckout({ navigateToCheckout = url => window.
           {pending && <p role="status" className="text-sm c360-text">Checking availability and opening secure Stripe Checkout…</p>}
           <div className="flex flex-col-reverse sm:flex-row justify-end gap-3">
             <button type="button" disabled={pending} onClick={closeDialog} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 c360-focus-outline disabled:opacity-60">Cancel / back to packages</button>
-            <button type="submit" disabled={pending || !ready || !validIdentity || !termsAccepted}
+            <button type="submit" disabled={pending || !ready || !validIdentity || !termsAccepted || !consent.accepted || consent.loading}
               className="rounded-lg c360-action px-4 py-2 text-sm font-semibold text-white c360-hover-action disabled:bg-slate-200 disabled:text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 c360-focus-outline">
               {pending ? "Opening secure checkout…" : error ? "Retry secure checkout" : "Continue to secure Stripe Checkout"}
             </button>

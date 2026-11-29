@@ -1,3 +1,4 @@
+import { course360SyntheticAcknowledgement } from "./course360LaunchContinuationConsentFixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COURSE360_CROSS_TOOL_OFFERS } from "../shared/course360CrossToolOffers";
 import { course360StripeCents } from "../shared/course360Pricing";
@@ -72,7 +73,7 @@ const target = () => ({
   target: "existing_school" as const,
   offer: "builder_creator_web" as const,
   interval: "monthly" as const,
-  origin: "https://course360.app",
+  origin: "https://course360.app", billingAcknowledgement: course360SyntheticAcknowledgement,
 });
 let run = 0;
 beforeEach(() => {
@@ -160,7 +161,7 @@ describe("mounted billing public package contract", () => {
         interval: "annual",
         name: "New",
         email: "new@example.test",
-        origin: "https://course360.app",
+        origin: "https://course360.app", billingAcknowledgement: course360SyntheticAcknowledgement,
       })
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(m.create).not.toHaveBeenCalled();
@@ -173,7 +174,7 @@ describe("mounted billing public package contract", () => {
         interval: "annual",
         name: " New ",
         email: "OWNER@example.test",
-        origin: "https://course360.app",
+        origin: "https://course360.app", billingAcknowledgement: course360SyntheticAcknowledgement,
       })
     ).toEqual({ url: "https://checkout.stripe.test/mock" });
     const checkout = m.create.mock.calls[0][0];
@@ -243,7 +244,7 @@ describe("mounted billing public package contract", () => {
               interval: "monthly",
               name: "Owner",
               email: "owner@example.test",
-              origin: "https://course360.app",
+              origin: "https://course360.app", billingAcknowledgement: course360SyntheticAcknowledgement,
             };
       if (kind === "new_org") input.orgId = 8;
       if (kind === "new_price") input.priceId = "price_cheaper";
@@ -301,7 +302,7 @@ describe("mounted billing public package contract", () => {
       interval: "monthly",
       name: "Owner",
       email: "owner@example.test",
-      origin: "https://course360.app",
+      origin: "https://course360.app", billingAcknowledgement: course360SyntheticAcknowledgement,
     });
     expect(m.create.mock.calls[0][0]).toMatchObject({
       orgId: null,
@@ -318,7 +319,7 @@ describe("mounted billing public package contract", () => {
         interval: "monthly",
         name: "Owner",
         email: "owner@example.test",
-        origin: "https://foreign.course360.app",
+        origin: "https://foreign.course360.app", billingAcknowledgement: course360SyntheticAcknowledgement,
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(m.create).not.toHaveBeenCalled();
@@ -336,7 +337,7 @@ describe("package onboarding transport readiness", () => {
   it("fails closed before Stripe checkout when account-setup email is unconfigured", async () => {
     onboarding.configured = false;
     expect(await guest().getCrossToolOffers()).toMatchObject({ ready: false, catalogReady: false, reason: "Package account setup email is not configured." });
-    await expect(guest().createCrossToolCheckout({ target: "new_school", offer: "pro_creator_web", interval: "annual", name: "New", email: "new@example.test", origin: "https://course360.app" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(guest().createCrossToolCheckout({ target: "new_school", offer: "pro_creator_web", interval: "annual", name: "New", email: "new@example.test", origin: "https://course360.app" , billingAcknowledgement: course360SyntheticAcknowledgement})).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(m.create).not.toHaveBeenCalled();
     expect(m.prices).not.toHaveBeenCalled();
   });

@@ -1,0 +1,24 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
+import { digitalPurchases } from "../drizzle/schema";
+import { course360EntitlementTargets as targets, course360EntitlementSources as sources } from "./lib/course360HostedCheckoutTables";
+import { hostedCanonicalFingerprint } from "./lib/course360HostedCheckoutEntitlements";
+const m=vi.hoisted(()=>({deliver:vi.fn()}));
+vi.mock("./lib/course360LaunchContinuationGuestDownload",()=>({deliverCourse360GuestDownload:m.deliver}));
+import { course360ContinuationGuestFileDelivery } from "./lib/course360LaunchContinuationDownloadRoute";
+let db:ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
+const input={orgId:7,userId:101,productId:61,fileId:81},req={hostname:"academy.course360.app"};
+const targetId=createHash("sha256").update(JSON.stringify([7,101,"download",61])).digest("hex");
+const canonical={id:1,userId:101,productId:61,stripeCheckoutSessionId:"cs_guest",stripePaymentIntentId:null};
+beforeEach(()=>{vi.clearAllMocks();db=course360LaunchCorrectiveRegressionDb();db.seed(targets,[{id:targetId,canonicalId:1,projection:hostedCanonicalFingerprint("download",canonical)}]);db.seed(digitalPurchases,[canonical]);db.seed(sources,[{id:"guest-source",targetId,purchaseId:"guest:purchase1",orgId:7,userId:101,family:"download",resourceId:61,status:"active",cutoff:null,subscriptionId:null}]);m.deliver.mockResolvedValue({url:"https://storage.example.test/expiring-synthetic"});});
+describe("mounted generic download route guest-only count authority",()=>{
+ it("guest-only canonical projection delegates exact purchase/identity/file authority",async()=>{expect(await course360ContinuationGuestFileDelivery(db,req,input)).toMatchObject({guestOnly:true,url:"https://storage.example.test/expiring-synthetic"});expect(m.deliver).toHaveBeenCalledWith(db,req,101,"purchase1",81);});
+ it("immutable guest count exhaustion propagates instead of falling back to canonical receipt",async()=>{m.deliver.mockRejectedValue(new Error("Configured purchase download limit reached"));await expect(course360ContinuationGuestFileDelivery(db,req,input)).rejects.toThrow("limit");expect(m.deliver).toHaveBeenCalledTimes(1);});
+ it.each(["expired","suspended"])("%s guest-only source blocks old generic delivery",async variant=>{if(variant==="expired")db.rows(sources)[0].cutoff=new Date(1);else db.rows(sources)[0].status="suspended";expect(await course360ContinuationGuestFileDelivery(db,req,input)).toEqual({guestOnly:true,url:null});expect(m.deliver).not.toHaveBeenCalled();});
+ it("independent legacy/manual canonical remains eligible without consuming guest count",async()=>{db.rows(digitalPurchases).push({...canonical,id:2,stripeCheckoutSessionId:"cs_independent"});expect(await course360ContinuationGuestFileDelivery(db,req,input)).toEqual({guestOnly:false});expect(m.deliver).not.toHaveBeenCalled();});
+ it("current independent managed source remains eligible without guest count consumption",async()=>{db.rows(sources).push({...db.rows(sources)[0],id:"independent",purchaseId:"original-hosted"});expect(await course360ContinuationGuestFileDelivery(db,req,input)).toEqual({guestOnly:false});expect(m.deliver).not.toHaveBeenCalled();});
+ it("expired independent source cannot bypass active guest immutable count",async()=>{db.rows(sources).push({...db.rows(sources)[0],id:"independent",purchaseId:"original-hosted",cutoff:new Date(1)});await course360ContinuationGuestFileDelivery(db,req,input);expect(m.deliver).toHaveBeenCalledTimes(1);});
+ it("foreign school colliding canonical/source cannot choose recipient purchase",async()=>{expect(await course360ContinuationGuestFileDelivery(db,req,{...input,orgId:8})).toEqual({guestOnly:false});expect(m.deliver).not.toHaveBeenCalled();});
+ it("legacy no-managed-target delivery remains unchanged",async()=>{db.seed(targets,[]);expect(await course360ContinuationGuestFileDelivery(db,req,input)).toEqual({guestOnly:false});expect(m.deliver).not.toHaveBeenCalled();});
+});

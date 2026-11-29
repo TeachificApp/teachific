@@ -1,3 +1,4 @@
+import { course360SyntheticDisclosureApi } from "./course360LaunchContinuationConsentFixtures";
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -24,7 +25,7 @@ vi.mock("@/_core/hooks/useAuth", () => ({ useAuth: () => {
 } }));
 vi.mock("@/lib/trpc", async importOriginal => {
   const actual = await importOriginal<typeof import("../client/src/lib/trpc")>();
-  const billing = {
+  const billing = { getCheckoutDisclosure: course360SyntheticDisclosureApi,
     listPaidSchoolClaims: { useQuery: (...args: any[]) => {
       boundary.react.useState(null);
       boundary.useClaimsQuery(...args);
@@ -50,7 +51,7 @@ vi.mock("@/lib/trpc", async importOriginal => {
     if (key === "useUtils") return () => {
       boundary.react.useRef(null);
       return {
-        billing: { listPaidSchoolClaims: { cancel: boundary.cancel, invalidate: boundary.invalidateClaims } },
+        billing: { getCheckoutDisclosure: course360SyntheticDisclosureApi, listPaidSchoolClaims: { cancel: boundary.cancel, invalidate: boundary.invalidateClaims } },
         orgs: {
           myOrgs: { invalidate: boundary.invalidateOrgs },
           myAdminOrgs: { invalidate: boundary.invalidateAdminOrgs },

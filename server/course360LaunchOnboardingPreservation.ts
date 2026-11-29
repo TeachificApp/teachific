@@ -1,3 +1,4 @@
+import { restoreCourse360LaunchContinuationSource } from "./course360LaunchContinuationPreservation";
 import { restoreCourse360LaunchRepairIntegrationSource } from "./course360LaunchRepairIntegrationPreservation";
 import { createHash } from "node:crypto";
 /** Strict inverse for launch-onboarding repairs only. Compose BEFORE existing
@@ -407,6 +408,7 @@ export const COURSE360_LAUNCH_ONBOARDING_INVERSES = [
 ] as const;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 export function restoreCourse360LaunchOnboardingSource(path: string, source: string): string {
+ try { source=restoreCourse360LaunchContinuationSource(path,source); } catch { throw new Error(`Unexpected onboarding source bytes: ${path}`); }
   const entry = COURSE360_LAUNCH_ONBOARDING_INVERSES.find(item => item.path === path);
   if (!entry) return source;
   if (hash(source) === entry.baselineSha256) return source;

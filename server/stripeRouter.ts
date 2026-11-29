@@ -1,3 +1,8 @@
+import { users } from "../drizzle/schema";
+import { runCourse360ContinuationGuestJobs } from "./lib/course360LaunchContinuationInbox";
+import { course360CheckoutAcknowledgementSchema, course360CheckoutDisclosureRequestSchema } from "../shared/course360CheckoutConsent";
+import { course360ContinuationConsentService, resolveCourse360ContinuationConsentAuthority } from "./lib/course360LaunchContinuationConsentAuthority";
+import { getCourse360PaymentDb, getCourse360PaymentVerifiedIdentity } from "./lib/course360PaymentLedger";
 /**
  * Stripe Billing Router for Course360
  * Handles org subscription checkout, customer portal, and payment settings.
@@ -35,10 +40,10 @@ import { createCourse360PaymentCheckout, getCourse360PaymentAppAccess, claimCour
 import { course360CrossToolProcedures } from "./course360CrossToolProcedures";
 import { COURSE360_CROSS_TOOL_FAMILY } from "./lib/course360CrossToolCatalog";
 import { assertCourse360CrossToolRecovery } from "./lib/course360CrossToolFulfillment";
-import { getCourse360PaymentDb } from "./lib/course360PaymentLedger";
 import { isCourse360LaunchOnboardingConfigured } from "./lib/course360CrossToolOnboardingReadiness";
 import { getCourse360PaymentBootstrapStatus } from "./lib/course360PaymentBootstrap";
 import { getCourse360LaunchOnboardingSchoolReadiness } from "./lib/course360LaunchOnboardingCatalog";
+import { course360LaunchContinuationLeaveSchool } from "./lib/course360LaunchContinuationIdentityWriters";
 
 async function getDb() {
   const { getDb: _getDb } = await import("./db");
@@ -284,6 +289,13 @@ export async function getOrCreateOrgPaymentSettings(orgId: number) {
 }
 
 export const stripeRouter = router({
+  retryCourse360GuestJobs: protectedProcedure.input(z.object({limit:z.number().int().min(1).max(20).default(20)})).mutation(async({ctx,input})=>{
+    const db=await getDb();if(!db)throw new TRPCError({code:"PRECONDITION_FAILED",message:"Guest recovery is unavailable."});
+    await db.transaction(async tx=>{const [actor]=await tx.select().from(users).where(eq(users.id,ctx.user.id)).for("update").limit(1);if(!actor || !["site_owner","site_admin"].includes(actor.role))throw new TRPCError({code:"FORBIDDEN",message:"Current platform support authority required."});});
+    const result=await runCourse360ContinuationGuestJobs(db,undefined,input.limit);
+    return {attempted:result.length,completed:result.filter(job=>job.completed).length};
+  }),
+  getCheckoutDisclosure: publicProcedure.input(course360CheckoutDisclosureRequestSchema).mutation(async ({ctx,input}) => course360ContinuationConsentService().issue(input, await resolveCourse360ContinuationConsentAuthority(await getCourse360PaymentDb(), input, getCourse360PaymentVerifiedIdentity(), ctx.user?.id))),
   ...course360CrossToolProcedures({ signup: parseApprovedPlatformSignupOrigin, existing: resolveAppCapabilityCheckoutOrigin }),
   getSchoolSignupReadiness: publicProcedure.query(() => getCourse360LaunchOnboardingSchoolReadiness()),
   getPaymentConfiguration: publicProcedure.query(() => {
@@ -313,6 +325,7 @@ export const stripeRouter = router({
         plan: z.enum(["starter", "builder", "pro"]),
         interval: z.enum(["monthly", "annual"]),
         origin: z.string().url(),
+        billingAcknowledgement: course360CheckoutAcknowledgementSchema,
         blueprintInstallToken: z.string().min(32).max(255).optional(),
       })
     )
@@ -340,7 +353,7 @@ export const stripeRouter = router({
       if (!signupReadiness.ready) throw new TRPCError({ code: "PRECONDITION_FAILED", message: signupReadiness.reason ?? "School signup is not ready. Please retry after support restores the payment configuration." });
       const email = input.email.toLowerCase();
       const stripe = getStripe();
-      const session = await createCourse360PaymentCheckout({ orgId: null, userId: null, product: "signup", selection: input.plan, interval: input.interval, email, trialEligible: true, params: {
+      const session = await createCourse360PaymentCheckout({ orgId: null, userId: null, product: "signup", selection: input.plan, interval: input.interval, email, trialEligible: true, billingConsent: {request: {target:"new_school",product:"platform",selection:input.plan,interval:input.interval,origin:input.origin,name:input.name,email:input.email,...(input.blueprintInstallToken?{blueprintInstallToken:input.blueprintInstallToken}:{})},acknowledgement:input.billingAcknowledgement}, params: {
         mode: "subscription",
         payment_method_types: ["card"],
         // A saved card is mandatory even during the $0 introductory period so
@@ -492,6 +505,7 @@ export const stripeRouter = router({
         plan: z.enum(["starter", "builder", "pro"]),
         interval: z.enum(["monthly", "annual"]),
         origin: z.string().url(),
+        billingAcknowledgement: course360CheckoutAcknowledgementSchema,
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -549,6 +563,7 @@ export const stripeRouter = router({
           orgId: orgCtx.orgId, userId: ctx.user.id, product: "platform", selection: input.plan,
           interval: input.interval, previousSubscriptionId: sub?.stripeSubscriptionId,
           customerId: sub?.stripeCustomerId, trialEligible: isIntroductoryTrial,
+          billingConsent: {request:{target:"school",product:"platform",selection:input.plan,interval:input.interval,origin:input.origin},acknowledgement:input.billingAcknowledgement},
           params: {
             mode: "subscription", payment_method_types: ["card"], payment_method_collection: "always",
             line_items: [{ price: priceId, quantity: 1 }], allow_promotion_codes: true,
@@ -878,31 +893,7 @@ export const stripeRouter = router({
     .input(z.object({ orgId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
-      const { orgMembers } = await import("../drizzle/schema");
-      const { eq, and } = await import("drizzle-orm");
-      // Verify the user is actually a member (not an admin — admins cannot self-remove)
-      const [membership] = await db
-        .select()
-        .from(orgMembers)
-        .where(
-          and(
-            eq(orgMembers.orgId, input.orgId),
-            eq(orgMembers.userId, ctx.user.id)
-          )
-        )
-        .limit(1);
-      if (!membership) throw new TRPCError({ code: "NOT_FOUND", message: "Membership not found" });
-      if (["org_super_admin", "org_admin"].includes(membership.role)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Org admins cannot self-remove. Transfer ownership first." });
-      }
-      await db
-        .delete(orgMembers)
-        .where(
-          and(
-            eq(orgMembers.orgId, input.orgId),
-            eq(orgMembers.userId, ctx.user.id)
-          )
-        );
+      await db.transaction(tx => course360LaunchContinuationLeaveSchool(tx, ctx.user.id, input.orgId));
       return { success: true };
     }),
 
@@ -1181,6 +1172,7 @@ export const stripeRouter = router({
         tier: z.enum(["web", "desktop", "bundle"]),
         interval: z.enum(["monthly", "annual"]),
         origin: z.string().url(),
+        billingAcknowledgement: course360CheckoutAcknowledgementSchema,
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1195,7 +1187,7 @@ export const stripeRouter = router({
       const priceKey = `studio_${input.tier}_${input.interval}`;
       const priceId = STRIPE_PRICE_IDS[priceKey];
       if (!priceId) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Studio price not found. Please try again shortly." });
-      const session = await createCourse360PaymentCheckout({ orgId: orgCtx.orgId, userId: ctx.user.id, product: "studio", selection: input.tier, interval: input.interval, trialEligible: await course360PaymentAppTrialEligible(ctx.user.id, "studio"), params: {
+      const session = await createCourse360PaymentCheckout({ orgId: orgCtx.orgId, userId: ctx.user.id, product: "studio", selection: input.tier, interval: input.interval, trialEligible: await course360PaymentAppTrialEligible(ctx.user.id, "studio"), billingConsent: {request:{target:"standalone",product:"studio",selection:input.tier,interval:input.interval,origin:input.origin},acknowledgement:input.billingAcknowledgement}, params: {
         mode: "subscription",
         payment_method_types: ["card"],
         line_items: [{ price: priceId, quantity: 1 }],
@@ -1368,6 +1360,7 @@ export const stripeRouter = router({
         interval: z.enum(["monthly", "annual"]),
         accessTier: z.enum(["web", "desktop", "bundle"]).default("desktop"),
         origin: z.string().url(),
+        billingAcknowledgement: course360CheckoutAcknowledgementSchema,
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1382,7 +1375,7 @@ export const stripeRouter = router({
       const priceKey = `creator_${input.accessTier}_${input.interval}`;
       const priceId = STRIPE_PRICE_IDS[priceKey];
       if (!priceId) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Course360™ Creator price not found. Please try again shortly." });
-      const session = await createCourse360PaymentCheckout({ orgId: orgCtx.orgId, userId: ctx.user.id, product: "creator", selection: input.accessTier, interval: input.interval, trialEligible: await course360PaymentAppTrialEligible(ctx.user.id, "creator"), params: {
+      const session = await createCourse360PaymentCheckout({ orgId: orgCtx.orgId, userId: ctx.user.id, product: "creator", selection: input.accessTier, interval: input.interval, trialEligible: await course360PaymentAppTrialEligible(ctx.user.id, "creator"), billingConsent: {request:{target:"standalone",product:"creator",selection:input.accessTier,interval:input.interval,origin:input.origin},acknowledgement:input.billingAcknowledgement}, params: {
         mode: "subscription",
         payment_method_types: ["card"],
         line_items: [{ price: priceId, quantity: 1 }],
@@ -1421,6 +1414,7 @@ export const stripeRouter = router({
         interval: z.enum(["monthly", "annual"]),
         accessTier: z.enum(["web", "desktop", "bundle"]).default("desktop"),
         origin: z.string().url(),
+        billingAcknowledgement: course360CheckoutAcknowledgementSchema,
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1435,7 +1429,7 @@ export const stripeRouter = router({
       const priceKey = `studio_${input.accessTier}_${input.interval}`;
       const priceId = STRIPE_PRICE_IDS[priceKey];
       if (!priceId) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Course360™ Studio price not found. Please try again shortly." });
-      const session = await createCourse360PaymentCheckout({ orgId: orgCtx.orgId, userId: ctx.user.id, product: "studio", selection: input.accessTier, interval: input.interval, trialEligible: await course360PaymentAppTrialEligible(ctx.user.id, "studio"), params: {
+      const session = await createCourse360PaymentCheckout({ orgId: orgCtx.orgId, userId: ctx.user.id, product: "studio", selection: input.accessTier, interval: input.interval, trialEligible: await course360PaymentAppTrialEligible(ctx.user.id, "studio"), billingConsent: {request:{target:"standalone",product:"studio",selection:input.accessTier,interval:input.interval,origin:input.origin},acknowledgement:input.billingAcknowledgement}, params: {
         mode: "subscription",
         payment_method_types: ["card"],
         line_items: [{ price: priceId, quantity: 1 }],
@@ -1474,6 +1468,7 @@ export const stripeRouter = router({
         interval: z.enum(["monthly", "annual"]),
         accessTier: z.enum(["web", "desktop", "bundle"]).default("desktop"),
         origin: z.string().url(),
+        billingAcknowledgement: course360CheckoutAcknowledgementSchema,
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1488,7 +1483,7 @@ export const stripeRouter = router({
       const priceKey = `quiz_creator_${input.accessTier}_${input.interval}`;
       const priceId = STRIPE_PRICE_IDS[priceKey];
       if (!priceId) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Course360™ Quiz Creator price not found. Please try again shortly." });
-      const session = await createCourse360PaymentCheckout({ orgId: orgCtx.orgId, userId: ctx.user.id, product: "quiz_creator", selection: input.accessTier, interval: input.interval, trialEligible: await course360PaymentAppTrialEligible(ctx.user.id, "quiz_creator"), params: {
+      const session = await createCourse360PaymentCheckout({ orgId: orgCtx.orgId, userId: ctx.user.id, product: "quiz_creator", selection: input.accessTier, interval: input.interval, trialEligible: await course360PaymentAppTrialEligible(ctx.user.id, "quiz_creator"), billingConsent: {request:{target:"standalone",product:"quiz_creator",selection:input.accessTier,interval:input.interval,origin:input.origin},acknowledgement:input.billingAcknowledgement}, params: {
         mode: "subscription",
         payment_method_types: ["card"],
         line_items: [{ price: priceId, quantity: 1 }],

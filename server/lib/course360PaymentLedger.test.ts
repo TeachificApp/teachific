@@ -54,7 +54,7 @@ function fakeDb() {
     } }) }),
     select: () => { let table: any; let condition: any; let joined = false;
       const apply = () => joined ? bucket(orgMembers).filter(r => bucket(organizations).some(o => o.id === r.orgId && o.isActive)) : bucket(table).filter(r => matches(table, r, condition));
-      const chain: any = { from: (t: any) => { table = t; return chain; }, innerJoin: () => { joined = true; return chain; }, where: (c: any) => { condition = c; return chain; }, limit: async (n: number) => apply().slice(0, n), then: (resolve: any, reject: any) => Promise.resolve(apply()).then(resolve, reject) };
+      const chain: any = { for: () => chain, from: (t: any) => { table = t; return chain; }, innerJoin: () => { joined = true; return chain; }, where: (c: any) => { condition = c; return chain; }, limit: async (n: number) => apply().slice(0, n), then: (resolve: any, reject: any) => Promise.resolve(apply()).then(resolve, reject) };
       return chain;
     },
   };

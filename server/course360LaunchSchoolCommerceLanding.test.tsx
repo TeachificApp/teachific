@@ -142,6 +142,7 @@ describe("actual repaired school course landing CTA", () => {
     expect(host.querySelector("#gc-name")).toBeTruthy(); expect(host.querySelector("#gc-email")).toBeTruthy();
     expect(host.textContent).toContain("Your email alone never signs you in"); expect(host.textContent).toContain("Continue to Checkout");
     await edit(host.querySelector("#gc-name")!, "Fixture Guest"); await edit(host.querySelector("#gc-email")!, "fixture@example.test");
+    await act(async () => (host.querySelector("#gc-name")!.closest("form")!.querySelector("input[type=checkbox]") as HTMLInputElement).click());
     await act(async () => host.querySelector("#gc-name")!.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(mutationName).toBe("lmsCheckoutLearner.course360LaunchSchoolCommerceGuestCheckout");
   });

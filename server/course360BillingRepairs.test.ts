@@ -1,3 +1,4 @@
+import { course360SyntheticAcknowledgement } from "./course360LaunchContinuationConsentFixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COURSE360_PRICES, course360StripeCents } from "../shared/course360Pricing";
 import * as paymentTables from "./lib/course360PaymentTables";
@@ -36,13 +37,14 @@ vi.mock("./_core/env", () => ({
 }));
 import { course360LaunchCorrectiveRegressionDb } from "./course360LaunchCorrectiveRegressionDb";
 import { configureCourse360AppCapabilityLedger } from "./lib/course360AppCapabilities";
-import { organizations, orgMembers, userActiveOrg, users } from "../drizzle/schema";
+import { organizations, orgMembers, userActiveOrg, users, orgSubscriptions } from "../drizzle/schema";
 let syntheticDb: ReturnType<typeof course360LaunchCorrectiveRegressionDb>;
 const checkoutSessions = new Map<string, any>();
 function currentDb() {
   syntheticDb.seed(organizations, state.rows.map(row => ({ id: row.orgId, name: row.orgName, slug: row.orgSlug, customDomain: row.customDomain, domainVerificationStatus: row.domainVerificationStatus, isActive: state.orgActive })));
   syntheticDb.seed(orgMembers, state.rows.map((row, i) => ({ id: i + 1, orgId: row.orgId, userId: 7, role: row.orgId === state.activeOrgId ? state.role : row.role })));
   syntheticDb.seed(userActiveOrg, [{ userId: 7, orgId: state.activeOrgId }]);
+  syntheticDb.seed(orgSubscriptions, state.sub?[{...state.sub,orgId:state.activeOrgId}]:[]);
   syntheticDb.seed(users, [{ id: 7, role: "user", email: "owner@example.test", creatorAccess: "none", studioAccess: "none", quizCreatorAccess: "none" }]);
   return syntheticDb;
 }
@@ -92,9 +94,9 @@ vi.mock("./stripePlans", () => ({
   getStripe: () => ({
     checkout: { sessions: { create: state.checkout, retrieve: state.checkoutRetrieve } },
     prices: { retrieve: async (id: string) => {
-      const match = /^price_(starter|builder|pro)_(monthly|annual)$/.exec(id);
+      const match = /^price_(starter|builder|pro|studio_web|studio_desktop|studio_bundle|creator_web|creator_desktop|creator_bundle|quiz_creator_web|quiz_creator_desktop|quiz_creator_bundle)_(monthly|annual)$/.exec(id);
       if (!match) throw new Error("Unapproved synthetic catalog price");
-      const plan = match[1] as "starter" | "builder" | "pro", interval = match[2] as "monthly" | "annual";
+      const plan = match[1] as keyof typeof COURSE360_PRICES, interval = match[2] as "monthly" | "annual";
       return { id, active: true, livemode: false, currency: "usd", type: "recurring", unit_amount: course360StripeCents(COURSE360_PRICES[plan][interval]), billing_scheme: "per_unit", recurring: { interval: interval === "annual" ? "year" : "month", interval_count: 1, usage_type: "licensed" }, metadata: { course360_tier: plan }, product: { id: "prod_synthetic_school", active: true } };
     } },
     billingPortal: { sessions: { create: state.portal } },
@@ -120,7 +122,7 @@ import {
   confirmedPlatformBillingState,
   reusePendingSchoolCheckout,
 } from "./course360BillingState";
-const caller = () =>
+const rawCaller = () =>
   stripeRouter.createCaller({
     user: {
       id: 7,
@@ -129,6 +131,19 @@ const caller = () =>
       name: "Owner",
     },
   } as any);
+const caller = () => {
+ const api=rawCaller();
+ return new Proxy(api,{get(target,name){
+ const original=(target as any)[name];
+ if(!["createCheckoutSession","createPlatformTrialCheckout","createStudioCheckout","createCreatorSingleCheckout","createStudioSingleCheckout","createQuizCreatorCheckout"].includes(String(name)))return original;
+ return async(input:any)=>{
+ const product=String(name).includes("Platform")||name==="createCheckoutSession"?"platform":String(name).includes("CreatorSingle")?"creator":String(name).includes("Quiz")?"quiz_creator":"studio";
+ const request:any=name==="createPlatformTrialCheckout"?{target:"new_school",product:"platform",selection:input.plan,interval:input.interval,origin:input.origin,name:input.name,email:input.email}:{target:product==="platform"?"school":"standalone",product,selection:input.plan??input.accessTier??input.tier,interval:input.interval,origin:input.origin};
+ let billingAcknowledgement=course360SyntheticAcknowledgement;
+ try{const quote=await api.getCheckoutDisclosure(request);billingAcknowledgement={version:1,accepted:true,quoteToken:quote.quoteToken,disclosureHash:quote.disclosureHash};}catch{}
+ return original({...input,billingAcknowledgement});};
+ }});
+};
 const origin = "https://course360.app";
 const end = 2000000000;
 const subscription = (status = "active", tier = "pro", interval = "month") => ({
@@ -158,6 +173,7 @@ const subscription = (status = "active", tier = "pro", interval = "month") => ({
 });
 beforeEach(async () => {
   vi.clearAllMocks();
+  vi.stubEnv("JWT_SECRET","synthetic-consent-not-a-real-secret");
   syntheticDb = course360LaunchCorrectiveRegressionDb();
   checkoutSessions.clear();
   state.bootstrapState = "not_started";
@@ -270,7 +286,7 @@ describe("Course360 billing repairs (isolated provider mocks)", () => {
             plan: "pro",
             interval: "annual",
             origin,
-          }),
+        billingAcknowledgement: course360SyntheticAcknowledgement,          }),
         () => caller().changePlan({ plan: "builder", interval: "monthly" }),
         () => caller().cancelSubscription(),
         () => caller().reactivateSubscription(),
@@ -298,7 +314,7 @@ describe("Course360 billing repairs (isolated provider mocks)", () => {
           plan: "starter",
           interval: "monthly",
           origin,
-        })
+        billingAcknowledgement: course360SyntheticAcknowledgement,        })
       ).rejects.toMatchObject({ code: "CONFLICT" });
       expect(state.checkout).not.toHaveBeenCalled();
     }
@@ -314,7 +330,7 @@ describe("Course360 billing repairs (isolated provider mocks)", () => {
         plan: "starter",
         interval: "monthly",
         origin,
-      });
+        billingAcknowledgement: course360SyntheticAcknowledgement,      });
       const input = state.checkout.mock.calls[0][0];
       expect(input.customer).toBe("cus_B");
       expect(input.subscription_data.trial_period_days).toBeUndefined();
@@ -335,19 +351,19 @@ describe("Course360 billing repairs (isolated provider mocks)", () => {
         plan,
         interval: "annual",
         origin,
-      });
+        billingAcknowledgement: course360SyntheticAcknowledgement,      });
       expect(
         state.checkout.mock.calls[0][0].subscription_data.trial_period_days
       ).toBe(14);
-      await stripeRouter
-        .createCaller({ user: null } as any)
-        .createPlatformTrialCheckout({
+      const anonymous = stripeRouter.createCaller({ user: null } as any);
+      const anonymousQuote = await anonymous.getCheckoutDisclosure({target:"new_school",product:"platform",selection:plan,interval:"monthly",origin,name:"New owner",email:"new@example.test"});
+      await anonymous.createPlatformTrialCheckout({
           name: "New owner",
           email: "new@example.test",
           plan,
           interval: "monthly",
           origin,
-        });
+        billingAcknowledgement: {version:1,accepted:true,quoteToken:anonymousQuote.quoteToken,disclosureHash:anonymousQuote.disclosureHash},        });
       expect(state.checkout.mock.calls[1][0]).toMatchObject({
         metadata: { type: "platform_trial_signup" },
         payment_method_collection: "always",
@@ -364,7 +380,7 @@ describe("Course360 billing repairs (isolated provider mocks)", () => {
       plan: "starter" as const,
       interval: "monthly" as const,
       origin,
-    };
+        billingAcknowledgement: course360SyntheticAcknowledgement,    };
     const billing = caller();
     await billing.createCheckoutSession(input);
     await billing.createCheckoutSession(input);
@@ -554,17 +570,17 @@ describe("Course360 billing repairs (isolated provider mocks)", () => {
       tier: "bundle",
       interval: "monthly",
       origin,
-    });
+        billingAcknowledgement: course360SyntheticAcknowledgement,    });
     await caller().createCreatorSingleCheckout({
       accessTier: "web",
       interval: "annual",
       origin,
-    });
+        billingAcknowledgement: course360SyntheticAcknowledgement,    });
     await caller().createQuizCreatorCheckout({
       accessTier: "desktop",
       interval: "monthly",
       origin,
-    });
+        billingAcknowledgement: course360SyntheticAcknowledgement,    });
     for (const [input] of state.checkout.mock.calls) {
       expect(input.metadata.org_id).toBe("42");
       expect(input.subscription_data.metadata).toMatchObject({
@@ -578,7 +594,7 @@ describe("Course360 billing repairs (isolated provider mocks)", () => {
       caller().createStudioCheckout({
         tier: "web",
         interval: "monthly",
-        origin: "https://evil.test",
+        origin: "https://evil.test", billingAcknowledgement: course360SyntheticAcknowledgement,
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(state.checkout).toHaveBeenCalledTimes(3);

@@ -6150,3 +6150,17 @@
 
 - [x] Add a two-variant Course360 campaign A/B editor with a coupled 100% audience split and organization-branded variant delivery; enforce active Pro/Enterprise entitlement from the server for preview, draft, send, schedule, reschedule, and scheduled execution, and preserve an exit path for downgraded organizations to disable a saved test.
 - [x] Validate all remaining persisted email-campaign resource audience IDs against the active organization (groups, forms, digital products/bundles, physical products, communities, and quizzes) and expose safe active-organization course/quiz/purchase audience controls in the Campaign composer.
+
+
+## Course360™ bounded launch continuation — 2026-11-28 (offline source evidence only)
+
+These additive entries do not change the status of any inherited historical task or certify deployed/customer/provider journeys.
+
+- [x] Mount four guest recipient Checkout/review/pending/count-bound delivery pages at the actual root/school/custom-host router boundary; preserve existing content, offering controls and tenant constraints.
+- [x] Wire actual raw-signature school ingress to new-family durable Inbox transaction with guest/digital-bundle dispatch and after-commit proof jobs; retain rollback/replay behavior and current protected merchant binding. Operations scheduling and extra 0115 schema parity remain separate gates.
+- [x] Require actual fresh explicit server-disclosed billing acknowledgement on platform school/signup/package/standalone Checkout producers; recheck current identity/school/member/account/mode/catalog/trial history/reservation terms within durable reservation before writes/provider Checkout.
+- [x] Route guest-only generic file delivery through exact immutable guest purchase download counts and current recipient/source authority, without stripping independent eligible manual/legacy grants or permitting preview-query/stale-role bypass.
+- [x] Add same-transaction current actor/protected-owner authorization callbacks to four actual main-router deletion callers; retain identity-first numeric lock participation and synthetic no-live-deletion validation.
+- [x] Add actual Question Bank old/proposed review and deliberate exact-snapshot merge approvals while preserving default nonoverwrite and cancellation/draft protection.
+- [ ] Certify real MySQL/provider/mail/storage/root-school-custom-domain/deployed acceptance, routine durable retries/restore/rollback and complete retained unsupported guest offer adapters; no offering exclusion approved.
+- [ ] Await owner answers for Studio same-origin recording, abandoned-first-trial eligibility and refund/dispute entitlement policy; leave all three unchanged.

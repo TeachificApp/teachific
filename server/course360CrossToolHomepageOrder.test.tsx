@@ -1,3 +1,4 @@
+import { course360SyntheticDisclosureApi } from "./course360LaunchContinuationConsentFixtures";
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +25,7 @@ vi.mock("@/_core/hooks/useAuth", () => ({ useAuth: () => {
   React.useState(null);
   return boundary.auth;
 } }));
-vi.mock("@/lib/trpc", () => ({ trpc: { billing: {
+vi.mock("@/lib/trpc", () => ({ trpc: { billing: { getCheckoutDisclosure: course360SyntheticDisclosureApi,
   getCrossToolOffers: { useQuery: (...args: any[]) => {
     React.useState(null);
     boundary.useQuery(...args);

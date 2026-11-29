@@ -37,6 +37,7 @@ import {
 } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { revokeCourse360UserSessionsInTransaction, lockCourse360AuthUser } from "./lib/course360LaunchAuth";
+import { course360LaunchContinuationDiscoverSchools, course360LaunchContinuationLockSchools } from "./lib/course360LaunchContinuationIdentityWriters";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -176,10 +177,16 @@ export async function updateUser(userId: number, data: { name?: string; email?: 
     await tx.update(users).set({ ...data, ...(emailChanged ? { email: data.email!.trim().toLowerCase(), emailVerified: false, emailVerificationToken: null, emailVerificationExpiry: null } : {}) }).where(eq(users.id, userId));
   });
 }
-export async function deleteUser(userId: number) {
+export async function deleteUser(userId: number, authorize?: (tx: Parameters<typeof lockCourse360AuthUser>[0]) => Promise<void>) {
   const db = await getDb();
   if (!db) return;
-  await db.delete(users).where(eq(users.id, userId));
+  await db.transaction(async tx => {
+    // Callers may lock the current actor/target set in numeric order first.
+    if (authorize) await authorize(tx);
+    await lockCourse360AuthUser(tx, userId);
+    await revokeCourse360UserSessionsInTransaction(tx, userId);
+    await tx.delete(users).where(eq(users.id, userId));
+  });
 }
 export async function getPlatformSettings() {
   const db = await getDb();
@@ -264,12 +271,17 @@ export async function updateOrg(id: number, data: Partial<typeof organizations.$
   });
 }
 
-export async function deleteOrg(id: number) {
+export async function deleteOrg(id: number, authorize?: (tx: Parameters<typeof lockCourse360AuthUser>[0]) => Promise<void>, actorId?: number) {
   const db = await getDb();
   if (!db) return;
-  // Remove all members first, then delete the org
-  await db.delete(orgMembers).where(eq(orgMembers.orgId, id));
-  await db.delete(organizations).where(eq(organizations.id, id));
+  const identities = await course360LaunchContinuationDiscoverSchools(db, [id], actorId ? [actorId] : []);
+  await db.transaction(async tx => {
+    await course360LaunchContinuationLockSchools(tx, [id], identities);
+    if (authorize) await authorize(tx);
+    // Remove all members first, then delete the org, atomically.
+    await tx.delete(orgMembers).where(eq(orgMembers.orgId, id));
+    await tx.delete(organizations).where(eq(organizations.id, id));
+  });
 }
 
 export async function getOrgsByUserId(userId: number) {
@@ -987,14 +999,19 @@ export async function getOrgStorageUsage(orgId: number): Promise<{ usedBytes: nu
 }
 
 // ─── Delete Org (cascade) ──────────────────────────────────────────────────────
-export async function deleteOrgCascade(orgId: number) {
+export async function deleteOrgCascade(orgId: number, authorize?: (tx: Parameters<typeof lockCourse360AuthUser>[0]) => Promise<void>, actorId?: number) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  // Remove related rows before deleting the org
-  await db.delete(orgMembers).where(eq(orgMembers.orgId, orgId));
-  await db.delete(orgSubscriptions).where(eq(orgSubscriptions.orgId, orgId));
-  await db.delete(orgLimitOverrides).where(eq(orgLimitOverrides.orgId, orgId));
-  await db.delete(organizations).where(eq(organizations.id, orgId));
+  const identities = await course360LaunchContinuationDiscoverSchools(db, [orgId], actorId ? [actorId] : []);
+  await db.transaction(async tx => {
+    await course360LaunchContinuationLockSchools(tx, [orgId], identities);
+    if (authorize) await authorize(tx);
+    // Remove related rows before deleting the org, atomically.
+    await tx.delete(orgMembers).where(eq(orgMembers.orgId, orgId));
+    await tx.delete(orgSubscriptions).where(eq(orgSubscriptions.orgId, orgId));
+    await tx.delete(orgLimitOverrides).where(eq(orgLimitOverrides.orgId, orgId));
+    await tx.delete(organizations).where(eq(organizations.id, orgId));
+  });
 }
 
 // ─── Support Tickets ──────────────────────────────────────────────────────────

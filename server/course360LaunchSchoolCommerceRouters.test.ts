@@ -1,3 +1,4 @@
+vi.mock("./lib/course360LaunchAuthSecurity", () => ({ enforceCourse360AuthLimit: vi.fn(async()=>undefined) }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
 import * as schema from "../drizzle/schema";

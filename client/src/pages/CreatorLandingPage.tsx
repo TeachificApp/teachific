@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { course360AppPurchaseLoginPath, readCourse360AppPurchaseIntent, type Course360PurchaseTier } from "@shared/course360AppPurchaseIntent";
 import { Course360LaunchPaidToolsOfferSelection } from "@/components/Course360LaunchPaidToolsOfferSelection";
+import { Course360AppCheckoutReviewDialog } from "@/components/Course360AppCheckoutReviewDialog";
+import { isCourse360StripeCheckoutUrl } from "@/components/Course360CrossToolCheckout";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -171,13 +173,14 @@ export default function CreatorLandingPage() {
   const [billing, setBilling] = useState<"monthly" | "annual">(initialSelection?.interval ?? "monthly");
   const { user } = useAuth();
   const [, navigate] = useLocation();
+  const [checkoutReviewOpen, setCheckoutReviewOpen] = useState(false);
 
   const checkout = trpc.billing.createCreatorSingleCheckout.useMutation({
     onSuccess: (data) => {
-      if (data.checkoutUrl) {
+      if (isCourse360StripeCheckoutUrl(data.checkoutUrl)) {
         toast.success("Redirecting to Stripe checkout...");
-        window.open(data.checkoutUrl, "_blank");
-      }
+        window.open(data.checkoutUrl, "_blank", "noopener,noreferrer");
+      } else throw new Error("Secure Checkout returned an unsafe destination.");
     },
     onError: (err) => toast.error(err.message),
   });
@@ -188,7 +191,7 @@ export default function CreatorLandingPage() {
       return;
     }
     if (user) {
-      checkout.mutate({ interval: billing, accessTier, origin: window.location.origin });
+      setCheckoutReviewOpen(true);
     } else {
       navigate(course360AppPurchaseLoginPath({ app: "creator", tier: accessTier, interval: billing }));
     }
@@ -196,6 +199,7 @@ export default function CreatorLandingPage() {
 
   return (
     <div className="min-h-screen bg-[#0a0f1e] text-white font-sans">
+      <Course360AppCheckoutReviewDialog open={checkoutReviewOpen} onOpenChange={setCheckoutReviewOpen} app="creator" tier={accessTier} interval={billing} onSubmit={input => checkout.mutateAsync(input)} />
       {/* ── Nav ─────────────────────────────────────────────────────────────── */}
       <nav className="sticky top-0 z-50 border-b border-white/10 bg-[#0a0f1e]/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
@@ -222,7 +226,7 @@ export default function CreatorLandingPage() {
                 <Button
                   size="sm"
                   className="bg-[#24abbc] hover:bg-[#4ad9e0] text-white font-semibold"
-                  onClick={() => checkout.mutate({ interval: billing, accessTier, origin: window.location.origin })}
+                  onClick={() => handleCTA("pro")}
                   disabled={checkout.isPending}
                 >
                   {checkout.isPending ? "Redirecting..." : "Subscribe Now"}

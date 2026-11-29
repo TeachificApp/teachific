@@ -264,6 +264,7 @@ describe("Course360 custom-block enrollment dialogs", () => {
 
 describe("Course360 preserved actual enrollment dialog submissions", () => {
   it("retains guest identity and URL pricing option in a mocked checkout request", async () => {
+    mutation.mockResolvedValueOnce({type:"free",purchaseId:"synthetic",checkoutUrl:null,reviewUrl:null,state:"paid_pending_proof",requiresMailboxProof:true});
     authUser = null;
     window.history.replaceState({}, "", "/courses/synthetic-course?pricingOptionId=123");
     courseQuery = { data: syntheticCourse("public", [block("pricing_cta", { ctaText: "Owner checkout" })]), isLoading: false };
@@ -271,6 +272,7 @@ describe("Course360 preserved actual enrollment dialog submissions", () => {
     await act(async () => (host.querySelector("button") as HTMLButtonElement).click());
     await edit(host.querySelector("#gc-name")!, "Synthetic Guest");
     await edit(host.querySelector("#gc-email")!, "synthetic-guest@example.invalid");
+    await act(async () => (host.querySelector("#gc-name")!.closest("form")!.querySelector("input[type=checkbox]") as HTMLInputElement).click());
     await act(async () => host.querySelector("#gc-name")!.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(mutation).toHaveBeenCalledTimes(1);
     expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ courseSlug: "synthetic-course", name: "Synthetic Guest", email: "synthetic-guest@example.invalid", pricingOptionId: 123 }));

@@ -1,7 +1,9 @@
 import { TRPCError } from "@trpc/server";
 import type { TrpcContext } from "../_core/context";
 import { course360LaunchCorrectiveLegacyField, course360LaunchCorrectiveLegacyString, course360LaunchCorrectiveLegacyBoolean } from "../lib/course360LaunchCorrectiveLegacyFields";
-import { course360LaunchCorrectiveDownloadCheckout, course360LaunchCorrectiveDigitalBundleCheckout } from "../lib/course360LaunchCorrectiveCommerce";
+import { course360LaunchCorrectiveDownloadCheckout } from "../lib/course360LaunchCorrectiveCommerce";
+import { createCourse360DigitalBundleCheckout } from "../lib/course360LaunchContinuationDigitalBundleCheckout";
+import { hasCourse360DigitalBundleAuthority } from "../lib/course360LaunchContinuationDigitalBundleAuthority";
 import { z } from "zod";
 import { and, desc, eq, sql, asc } from "drizzle-orm";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
@@ -274,9 +276,9 @@ export const downloadsLearnerRouter = router({
 
   /** Create Stripe checkout session for a bundle */
   createBundleCheckout: protectedProcedure
-    .input(z.object({ bundleId: z.number() }))
+    .input(z.object({ bundleId: z.number().int().positive(), affiliateCode: z.string().max(128).regex(/^[A-Za-z0-9_-]+$/).optional(), promoCode: z.string().max(255).optional() }))
     .mutation(async ({ ctx, input }) => {
-      return course360LaunchCorrectiveDigitalBundleCheckout(ctx, input);
+      return createCourse360DigitalBundleCheckout(ctx, input);
     }),
 
   /** List published bundles */
@@ -331,12 +333,10 @@ export const downloadsLearnerRouter = router({
     .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) return { purchased: false };
-      const [purchase] = await db.select().from(digitalBundlePurchases)
-        .where(and(
-          eq(digitalBundlePurchases.userId, ctx.user.id),
-          eq(digitalBundlePurchases.bundleId, input.bundleId),
-        )).limit(1);
-      return { purchased: !!purchase };
+      const [bundle] = await db.select().from(digitalBundles).where(eq(digitalBundles.id, input.bundleId)).limit(1);
+      if (!bundle?.orgId) return { purchased: false };
+      await requireCourse360LaunchSchoolCommerceLearner(db, ctx, bundle.orgId);
+      return { purchased: await hasCourse360DigitalBundleAuthority(db, { orgId: bundle.orgId, userId: ctx.user.id, bundleId: bundle.id }) };
     }),
 });
 

@@ -60,6 +60,7 @@ import {
 import { resolveProtectedCourse360PurchaseGateway } from "../lib/course360SchoolStripeGateway";
 import { hasCourse360SourceEntitlement } from "../lib/course360HostedCheckoutEntitlements";
 import { assertCourse360LaunchSchoolCommerceHost, requireCourse360LaunchSchoolCommerceLearner } from "../lib/course360LaunchSchoolCommerce";
+import { course360GuestProcedures, guestCheckoutProcedure } from "../lib/course360LaunchContinuationGuestProcedures";
 // ─── Shared Types ─────────────────────────────────────────────────────────────
 
 export const CONTENT_TYPES = ["course", "download", "physical_product", "webinar", "membership", "membership_plan", "workshop", "bundle"] as const;
@@ -498,23 +499,14 @@ export const lmsCheckoutPublicRouter = router({
 // ─── Learner Router ───────────────────────────────────────────────────────────
 
 export const lmsCheckoutLearnerRouter = router({
+  ...course360GuestProcedures,
   /** Retained checkout-first guest UI must not establish a global identity from
    * name/email. Until its durable payment-to-proof adapter is integrated, give
    * actionable recovery without setting a cookie, verifying email or attaching accounts.
    */
   course360LaunchSchoolCommerceGuestCheckout: publicProcedure
-    .input(z.object({ courseSlug: z.string().min(1), name: z.string().min(1), email: z.string().email(), pricingOptionId: z.number().int().positive().optional(), orderBumpId: z.number().int().positive().optional(), promoCode: z.string().optional(), origin: z.string() }))
-    .mutation(async ({ input, ctx }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "School checkout is temporarily unavailable." });
-      const content = await resolveContentBySlug(db, "course", input.courseSlug);
-      if (!content?.isAvailable) throw new TRPCError({ code: "NOT_FOUND", message: "Course not available." });
-      await assertCourse360LaunchSchoolCommerceHost(db, ctx.req, content.orgId);
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Guest checkout needs a secure payment-to-email-proof recovery link. No account or payment has been created. You can sign in to purchase, or contact the school owner for checkout-first assistance." });
-    }),
-  /** Create a Stripe Checkout Session for any content type.
-   *  Supports: seat count (team pricing), order bump add-ons (multi-line-item).
-   */
+    .input(z.object({ courseSlug: z.string().min(1), name: z.string().min(1), email: z.string().email(), pricingOptionId: z.number().int().positive().optional(), orderBumpId: z.number().int().positive().optional(), promoCode: z.string().optional(), origin: z.string(), termsAccepted: z.boolean().optional() }))
+    .mutation(async ({ input, ctx }) => guestCheckoutProcedure({ contentType: "course", slug: input.courseSlug, name: input.name, email: input.email, pricingOptionId: input.pricingOptionId, selectedBumpIds: input.orderBumpId ? [input.orderBumpId] : [], promoCode: input.promoCode, origin: input.origin, termsAccepted: input.termsAccepted === true }, ctx.req)),
   createHostedCheckoutSession: protectedProcedure
     .input(z.object({
       contentType: z.enum(CONTENT_TYPES),
@@ -1035,3 +1027,16 @@ export const lmsCheckoutAdminRouter = router({
       return { success: true, config: parseConfig(template) };
     }),
 });
+
+/** Retained pre-continuation guest denial; never mounted or used as fallback. */
+async function course360ContinuationRetainedGuestDenial({ input, ctx }: { input: { courseSlug: string }; ctx: any }) {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "School checkout is temporarily unavailable." });
+      const content = await resolveContentBySlug(db, "course", input.courseSlug);
+      if (!content?.isAvailable) throw new TRPCError({ code: "NOT_FOUND", message: "Course not available." });
+      await assertCourse360LaunchSchoolCommerceHost(db, ctx.req, content.orgId);
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Guest checkout needs a secure payment-to-email-proof recovery link. No account or payment has been created. You can sign in to purchase, or contact the school owner for checkout-first assistance." });
+}
+  /** Create a Stripe Checkout Session for any content type.
+   *  Supports: seat count (team pricing), order bump add-ons (multi-line-item).
+   */

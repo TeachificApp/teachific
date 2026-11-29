@@ -1,3 +1,6 @@
+import { course360ReviewSyntheticBilling } from "./course360LaunchContinuationConsentActions";
+import { restoreCourse360LaunchContinuationSource } from "./course360LaunchContinuationPreservation";
+import { course360SyntheticDisclosureApi } from "./course360LaunchContinuationConsentFixtures";
 // @vitest-environment jsdom
 import React from "react";
 import { createHash } from "node:crypto";
@@ -40,7 +43,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
     state.registerOptions = options;
     return { mutate: state.register, isPending: state.registerPending };
   } } },
-  billing: { createPlatformTrialCheckout: { useMutation: () => {
+  billing: { getCheckoutDisclosure: course360SyntheticDisclosureApi, createPlatformTrialCheckout: { useMutation: () => {
     state.useCheckout();
     return { mutateAsync: state.checkout, isPending: state.checkoutPending };
   } } },
@@ -132,10 +135,11 @@ describe("rendered root registration exact dollar pricing and checkout-first bou
     fireEvent.change(intervalSelect(), { target: { value: interval } });
     expect(state.checkout).not.toHaveBeenCalled();
     expect(screen.getByText("A card is required now. Your plan begins charging automatically after the 14-day trial unless cancelled.")).toBeTruthy();
+    await course360ReviewSyntheticBilling();
     fireEvent.click(screen.getByRole("button", { name: "Continue to secure checkout" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Isolated checkout unavailable"));
     expect(state.checkout).toHaveBeenCalledTimes(1);
-    expect(state.checkout).toHaveBeenCalledWith({ name: "School Owner", email: "owner@example.test", plan, interval, origin: window.location.origin });
+    expect(state.checkout).toHaveBeenCalledWith({ name: "School Owner", email: "owner@example.test", plan, interval, origin: window.location.origin, billingAcknowledgement: expect.objectContaining({version:1,accepted:true,quoteToken:expect.any(String),disclosureHash:expect.any(String)}) });
     expect(state.checkout.mock.calls[0][0]).not.toHaveProperty("password");
     expect(state.checkout.mock.calls[0][0]).not.toHaveProperty("amount");
     expect(screen.queryByText("Check your inbox")).toBeNull();
@@ -295,7 +299,7 @@ describe("rendered neutral post-checkout account setup guidance", () => {
 });
 
 describe("byte-exact student branch source preservation supplements rendered behavior", () => {
-  const source = () => readFileSync(resolve(process.cwd(), "client/src/pages/auth/RegisterPage.tsx"), "utf8");
+  const source = () => restoreCourse360LaunchContinuationSource("client/src/pages/auth/RegisterPage.tsx", readFileSync(resolve(process.cwd(), "client/src/pages/auth/RegisterPage.tsx"), "utf8"));
   const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
   it.each([
     ["checkout/student handlers", "  const beginPlatformTrial = async () => {", "  if (success) {", "ee740853268defd8b3a626c8285f1ccc3da213a2e9482ace56e7f537bab3c930"],

@@ -1,3 +1,4 @@
+import { Course360AppCheckoutReviewDialog } from "@/components/Course360AppCheckoutReviewDialog";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -73,6 +74,7 @@ export default function CreatorDashboardPage() {
   const [selectedTemplate, setSelectedTemplate] = useState("blank");
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [showCheckoutReview, setShowCheckoutReview] = useState(false);
   const [upgradeInterval, setUpgradeInterval] = useState<"monthly" | "annual">("monthly");
   const activePage = "projects" as const;
 
@@ -421,10 +423,7 @@ export default function CreatorDashboardPage() {
               Cancel
             </Button>
             <Button
-              onClick={() => createCreatorSingleCheckout.mutate({
-                interval: upgradeInterval,
-                origin: window.location.origin,
-              })}
+              onClick={() => setShowCheckoutReview(true)}
               disabled={createCreatorSingleCheckout.isPending}
               className="bg-[#24abbc] hover:bg-[#4ad9e0] text-white font-semibold"
             >
@@ -461,6 +460,7 @@ export default function CreatorDashboardPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <Course360AppCheckoutReviewDialog open={showCheckoutReview} onOpenChange={setShowCheckoutReview} app="creator" tier="desktop" interval={upgradeInterval} onSubmit={input=>createCreatorSingleCheckout.mutateAsync(input)} />
     </div>
   );
 }

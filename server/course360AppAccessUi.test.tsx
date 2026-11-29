@@ -1,3 +1,5 @@
+import { course360ReviewSyntheticBilling } from "./course360LaunchContinuationConsentActions";
+import { course360SyntheticDisclosureApi } from "./course360LaunchContinuationConsentFixtures";
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +12,7 @@ vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: m.user, loading: fal
 vi.mock("@/lib/trpc", () => {
   const query = (get: () => any) => ({ useQuery: () => ({ data: get(), isLoading: false, error: m.queryError, refetch: m.refetch }) });
   const checkout = { useMutation: () => ({ mutateAsync: m.checkout, isPending: false }) };
-  return { trpc: { billing: { getStudioSubscription: query(() => m.studio), getAllSubscriptions: query(() => m.subs), getDesktopDownloads: query(() => m.download), getAppBillingRecovery: query(() => ({ subscriptions: [] })), createAppPortalSession: { useMutation: () => ({ mutate: m.portal, isPending: false }) }, createStudioSingleCheckout: checkout, createCreatorSingleCheckout: checkout, createQuizCreatorCheckout: checkout }, quizCreator: { getMyRole: query(() => m.role) }, auth: { logout: { useMutation: () => ({ mutate: vi.fn() }) } } } };
+  return { trpc: { billing: { getCheckoutDisclosure: course360SyntheticDisclosureApi, getStudioSubscription: query(() => m.studio), getAllSubscriptions: query(() => m.subs), getDesktopDownloads: query(() => m.download), getAppBillingRecovery: query(() => ({ subscriptions: [] })), createAppPortalSession: { useMutation: () => ({ mutate: m.portal, isPending: false }) }, createStudioSingleCheckout: checkout, createCreatorSingleCheckout: checkout, createQuizCreatorCheckout: checkout }, quizCreator: { getMyRole: query(() => m.role) }, auth: { logout: { useMutation: () => ({ mutate: vi.fn() }) } } } };
 });
 vi.mock("../client/src/pages/QuizCreatorPage", () => ({ default: () => <div>Actual gate accepted quiz editor</div> }));
 vi.mock("../client/src/pages/RecordEditPage", () => ({ default: () => <div>Recorder child</div> }));
@@ -108,7 +110,7 @@ describe("actual purchase intent and selector", () => {
     render(<Course360AppSkuSelector app="quiz_creator" />);
     expect((screen.getByLabelText("App access") as HTMLSelectElement).value).toBe("bundle"); expect((screen.getByLabelText("Billing interval") as HTMLSelectElement).value).toBe("annual");
     expect(m.checkout).not.toHaveBeenCalled(); fireEvent.click(screen.getByText("Continue with selected app access"));
-    await waitFor(() => expect(m.checkout).toHaveBeenCalledWith({ accessTier: "bundle", interval: "annual", origin: window.location.origin }));
+    await course360ReviewSyntheticBilling(); fireEvent.click(screen.getByText("Continue with selected app access")); await waitFor(() => expect(m.checkout).toHaveBeenCalledWith({ accessTier: "bundle", interval: "annual", origin: window.location.origin, billingAcknowledgement:expect.objectContaining({version:1,accepted:true,quoteToken:expect.any(String),disclosureHash:expect.any(String)}) }));
   });
   it.each([null, "", "javascript:alert(1)", "http://example.test/app.zip"])("client readiness rejects %s", value => expect(course360DesktopDownloadUrl(value)).toBeNull());
 });

@@ -20,6 +20,7 @@ import {
   orgMergeLogs,
   users,
 } from "../../drizzle/schema";
+import { course360LaunchContinuationDiscoverSchools, course360LaunchContinuationLockSchools, course360LaunchContinuationPlatformSchoolWriter } from "../lib/course360LaunchContinuationIdentityWriters";
 
 async function assertPlatformAdmin(ctx: { user: { role: string } }) {
   if (!isPlatformAdmin(ctx.user.role)) {
@@ -272,6 +273,8 @@ export const orgMergeRouter = router({
       const [targetOrg] = await db.select().from(organizations).where(eq(organizations.id, input.targetOrgId)).limit(1);
       if (!targetOrg) throw new TRPCError({ code: "NOT_FOUND", message: "Target organization not found" });
 
+      const identityIds = await course360LaunchContinuationDiscoverSchools(db, [input.sourceOrgId, input.targetOrgId], [ctx.user.id]);
+
       // Create merge log entry
       const now = Date.now();
       const [logRow] = await db.insert(orgMergeLogs).values({
@@ -289,6 +292,14 @@ export const orgMergeRouter = router({
       let slugConflictsResolved = 0;
 
       try {
+        return await db.transaction(async tx => {
+        const db = tx;
+        const boundary = await course360LaunchContinuationLockSchools(tx, [input.sourceOrgId, input.targetOrgId], identityIds);
+        const actor = boundary.locked.get(ctx.user.id)!;
+        course360LaunchContinuationPlatformSchoolWriter(actor, boundary.locked.values());
+        const sourceOrg = boundary.schools.get(input.sourceOrgId)!;
+        const targetOrg = boundary.schools.get(input.targetOrgId)!;
+        if (!sourceOrg.isActive || !targetOrg.isActive || sourceOrg.name !== input.confirmSourceOrgName) throw new TRPCError({ code: "CONFLICT", message: "Current active organizations/confirmation changed; refresh merge preview" });
         // ── Step 1: Handle org_members — skip duplicates, add new ones ────────
         const targetMemberUserIds = new Set(
           (await db.select({ userId: orgMembers.userId })
@@ -307,6 +318,7 @@ export const orgMergeRouter = router({
             await db.update(orgMembers)
               .set({ orgId: input.targetOrgId })
               .where(eq(orgMembers.id, member.id));
+            targetMemberUserIds.add(member.userId);
             membersMoved++;
           }
         }
@@ -330,8 +342,9 @@ export const orgMergeRouter = router({
               mergedCounts[table] = affected;
               totalRecords += affected;
             }
-          } catch {
-            // Table may not exist — skip silently
+          } catch (error) {
+            if ((error as { code?: string }).code !== "ER_NO_SUCH_TABLE") throw error;
+            // Optional legacy table is absent; never suppress a mutation failure.
           }
         }
 
@@ -353,7 +366,7 @@ export const orgMergeRouter = router({
             for (const row of conflictRows) {
               const newSlug = `${row.slug}-merged-${input.sourceOrgId}`;
               await db.execute(
-                sql.raw(`UPDATE \`${table}\` SET slug = '${newSlug}' WHERE id = ${row.id}`)
+                sql`UPDATE ${sql.raw(`\`${table}\``)} SET slug = ${newSlug} WHERE id = ${row.id}`
               );
               slugConflictsResolved++;
             }
@@ -366,24 +379,21 @@ export const orgMergeRouter = router({
               mergedCounts[table] = (mergedCounts[table] ?? 0) + affected;
               totalRecords += affected;
             }
-          } catch {
-            // Table may not exist — skip silently
+          } catch (error) {
+            if ((error as { code?: string }).code !== "ER_NO_SUCH_TABLE") throw error;
+            // Optional legacy table is absent; never suppress a mutation failure.
           }
         }
 
         // ── Step 4: Transfer ownership of source org's ownerId to target org ──
         // If the source org owner is not already in the target org, add them as org_admin
         if (sourceOrg.ownerId && !targetMemberUserIds.has(sourceOrg.ownerId)) {
-          try {
-            await db.insert(orgMembers).values({
-              orgId: input.targetOrgId,
-              userId: sourceOrg.ownerId,
-              role: "org_admin",
-              invitedBy: ctx.user.id,
-            });
-          } catch {
-            // May already exist after step 1
-          }
+          await db.insert(orgMembers).values({
+            orgId: input.targetOrgId,
+            userId: sourceOrg.ownerId,
+            role: "org_admin",
+            invitedBy: actor.id,
+          });
         }
 
         // ── Step 5: Deactivate source org ─────────────────────────────────────
@@ -422,6 +432,7 @@ export const orgMergeRouter = router({
           sourceOrgDeactivated: true,
           targetOrgName: targetOrg.name,
         };
+        });
 
       } catch (err) {
         // Mark log as failed

@@ -6683,3 +6683,8 @@ export * from "../server/lib/course360LaunchAuthTables";
 // Additive launch tables; SQL is authored only and requires reviewed installation.
 export { course360LaunchPaidToolsQuizKeys } from "../server/lib/course360LaunchRepairTables";
 export { course360LaunchPaidToolsDeliveries } from "../server/lib/course360LaunchRepairTables";
+
+// CREATE-only continuation additions; parent owns installed parity.
+export * from "../server/lib/course360LaunchContinuationGuestTables";
+export * from "../server/lib/course360LaunchContinuationDigitalBundleTables";
+export * from "../server/lib/course360LaunchContinuationInboxTables";

@@ -1,3 +1,4 @@
+import { restoreCourse360LaunchContinuationSource } from "./course360LaunchContinuationPreservation";
 import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
@@ -12,7 +13,7 @@ describe("exact final launch repair byte preservation", () => {
   });
   for (const entry of COURSE360_LAUNCH_REPAIR_INVERSES) {
     it(`${entry.path}: reconstructs independent inventory baseline exactly`, () => {
-      const current = readFileSync(entry.path, "utf8"), baseline = readFileSync(`${archive}/baseline/${entry.path}`, "utf8");
+      const current = restoreCourse360LaunchContinuationSource(entry.path, readFileSync(entry.path, "utf8")), baseline = readFileSync(`${archive}/baseline/${entry.path}`, "utf8");
       expect(entry.baselineSha256).toBe(inventory[entry.path]);
       expect(hash(current)).toBe(entry.approvedSha256);
       expect(restoreCourse360LaunchRepairSource(entry.path, current)).toBe(baseline);
@@ -20,7 +21,7 @@ describe("exact final launch repair byte preservation", () => {
       expect(restoreCourse360LaunchRepairSource(entry.path, baseline)).toBe(baseline);
     });
     it(`${entry.path}: rejects appended, missing and partial approved bytes`, () => {
-      const current = readFileSync(entry.path, "utf8"), fragment = entry.edits.find(edit => edit.after.length > 0)!;
+      const current = restoreCourse360LaunchContinuationSource(entry.path, readFileSync(entry.path, "utf8")), fragment = entry.edits.find(edit => edit.after.length > 0)!;
       expect(() => restoreCourse360LaunchRepairSource(entry.path, current + "\n")).toThrow();
       expect(() => restoreCourse360LaunchRepairSource(entry.path, current.replace(fragment.after, "/*unexpected removal*/"))).toThrow();
       expect(() => restoreCourse360LaunchRepairSource(entry.path, current.replace(fragment.after, fragment.before + "/*unreviewed partial*/"))).toThrow();

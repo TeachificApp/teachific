@@ -13,6 +13,7 @@ import { sendEmail } from "./sendgrid";
 import { buildOrgAdminNewPurchaseEmail, sendEmailViaOrg, buildFunnelPurchaseConfirmationEmail } from "./_core/email";
 import { courseEnrollmentHtml } from "./emailTemplates";
 import { course360LaunchOnboardingPending, deliverCourse360LaunchOnboarding } from "./lib/course360LaunchOnboarding";
+import { course360LaunchContinuationLockIdentities } from "./lib/course360LaunchContinuationIdentityWriters";
 import { getCourseById } from "./lmsDb";
 import { teachificPayDisputes, teachificPayCharges, organizations, users, digitalBundlePurchases, digitalBundleItems, digitalPurchases, membershipSubscriptions, orgMembers, orgInvoices, orgPaymentSettings, digitalProducts, digitalBundles, membershipPlans, blueprintPendingInstalls, blueprintReferralLinks, blueprintCommissions, lmsEnrollments, coupons, couponRedemptions, physicalProducts, physicalProductOrders, orgSubscriptions, platformTrialSignupFulfillments, userActiveOrg } from "../drizzle/schema";
 import { eq, and, inArray, sql } from "drizzle-orm";
@@ -395,8 +396,9 @@ export async function fulfillPlatformTrialSignup(session: Stripe.Checkout.Sessio
     let [user] = await tx.select().from(users).where(eq(users.email, email)).limit(1);
     const existingAccount = !!user;
     if (!user) {
+      const newOpenId = `checkout_${randomUUID().replace(/-/g, "")}`;
       await tx.insert(users).values({
-        openId: `checkout_${randomUUID().replace(/-/g, "")}`,
+        openId: newOpenId,
         name: requestedName || email.split("@")[0],
         email,
         loginMethod: "email",
@@ -405,9 +407,12 @@ export async function fulfillPlatformTrialSignup(session: Stripe.Checkout.Sessio
         emailVerified: false,
         lastSignedIn: new Date(),
       });
-      [user] = await tx.select().from(users).where(eq(users.email, email)).limit(1);
+      [user] = await tx.select().from(users).where(eq(users.openId, newOpenId)).limit(1);
     }
     if (!user) throw new Error("Could not create or resolve the checkout owner account");
+
+    user = (await course360LaunchContinuationLockIdentities(tx, [user.id])).get(user.id)!;
+    if (user.email?.trim().toLowerCase() !== email) throw new Error("Checkout owner identity changed; authenticated reconciliation required");
 
     const schoolOwnerName = (user.name || requestedName || email.split("@")[0]).trim();
     const orgName = `${schoolOwnerName}'s School`;

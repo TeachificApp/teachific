@@ -1,3 +1,4 @@
+import { course360CheckoutAcknowledgementSchema } from "../shared/course360CheckoutConsent";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { publicProcedure } from "./_core/trpc";
@@ -13,6 +14,7 @@ import { getOrgSubscription } from "./lmsDb";
 import { getStripe } from "./stripePlans";
 
 const common = {
+  billingAcknowledgement: course360CheckoutAcknowledgementSchema,
   offer: z.enum(["builder_creator_web", "pro_creator_web"]),
   interval: z.enum(["monthly", "annual"]),
   origin: z.string().url(),
@@ -150,6 +152,7 @@ export function course360CrossToolProcedures(origins: {
               previousSubscriptionId,
               customerId,
               trialEligible,
+              billingConsent: {request:input.target==="new_school"?{target:"package_new_school",product:"package",selection:input.offer,interval:input.interval,origin:input.origin,name:input.name,email:input.email}:{target:"package_existing_school",product:"package",selection:input.offer,interval:input.interval,origin:input.origin},acknowledgement:input.billingAcknowledgement},
               params: {
                 mode: "subscription",
                 payment_method_types: ["card"],

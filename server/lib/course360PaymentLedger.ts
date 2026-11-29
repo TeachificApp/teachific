@@ -1,3 +1,4 @@
+import { verifyCourse360ContinuationReservationConsent, type Course360BillingConsent } from "./course360LaunchContinuationConsentAuthority";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
@@ -10,6 +11,7 @@ import { course360AppSubscriptionTier, type Course360AppTier } from "./course360
 import { getOrgSubscriptionPeriodDates, getOrgSubscriptionTrialDates } from "./orgSubscriptionTrialDates";
 import { guardCourse360CrossToolOverlap } from "./course360CrossToolOverlap";
 import { course360LaunchCheckoutBillingDisclosure, type Course360LaunchBillingDisclosure } from "./course360LaunchOnboardingDisclosure";
+import { course360LaunchContinuationLockIdentities } from "./course360LaunchContinuationIdentityWriters";
 
 export type Course360PaymentDb = MySql2Database<any>;
 type Scope = { db: Course360PaymentDb; transactional: boolean };
@@ -56,7 +58,7 @@ async function membership(db: Course360PaymentDb, orgId: number, userId: number)
 export type Course360PaymentCheckoutInput = {
   orgId: number | null; userId: number | null; product: "platform" | "signup" | Course360AppProduct;
   selection: string; interval: "monthly" | "annual"; previousSubscriptionId?: string | null;
-  customerId?: string | null; trialEligible: boolean; email?: string;
+  customerId?: string | null; trialEligible: boolean; email?: string; billingConsent?: Course360BillingConsent;
   params: NonNullable<Parameters<Stripe["checkout"]["sessions"]["create"]>[0]>;
 };
 type Checkout = typeof tables.course360PaymentCheckouts.$inferSelect;
@@ -74,6 +76,7 @@ export async function reserveCourse360PaymentCheckout(input: Course360PaymentChe
   const slotId = hash(`${configured().accountId}:${configured().livemode}:${checkoutSlot(input)}`);
   const fingerprint = hash(JSON.stringify({ orgId: input.orgId, userId: input.userId, product: input.product, selection: input.selection, interval: input.interval, previous: input.previousSubscriptionId ?? null, customer: input.customerId ?? null, params: input.params }));
   return transaction(async db => {
+    await verifyCourse360ContinuationReservationConsent(db, input, identity());
     if (input.orgId && input.userId) await membership(db, input.orgId, input.userId);
     await guardCourse360CrossToolOverlap(db, input, identity());
     await db.insert(tables.course360PaymentSlots).values({ id: slotId }).onDuplicateKeyUpdate({ set: { id: slotId } });
@@ -84,6 +87,7 @@ export async function reserveCourse360PaymentCheckout(input: Course360PaymentChe
       if (!prior) throw new Error("Pending checkout reference missing; reconciliation required");
       if (["reserved", "open", "completing"].includes(prior.state)) {
         if (prior.fingerprint !== fingerprint) throw new Error("A checkout for this school/product is already pending; finish or expire it first");
+        await verifyCourse360ContinuationReservationConsent(db, input, identity());
         return prior;
       }
       if (prior.state === "completed" && input.product === "signup") throw new Error("School checkout already provisioned; authenticate normally");
@@ -96,7 +100,8 @@ export async function reserveCourse360PaymentCheckout(input: Course360PaymentChe
     const id = randomUUID();
     const trialId = checkoutSlot(input); // Never reset by expiration/cancellation or account-mode changes.
     const [history] = await db.select().from(tables.course360PaymentTrialHistory).where(eq(tables.course360PaymentTrialHistory.id, trialId)).limit(1);
-    const trial = input.trialEligible && !history;
+    const consent = await verifyCourse360ContinuationReservationConsent(db, input, identity());
+    const trial = (consent ? consent.trialEligible : input.trialEligible) && !history;
     if (trial) await db.insert(tables.course360PaymentTrialHistory).values({ id: trialId, orgId: input.orgId, userId: input.userId, product: input.product, reservationId: id });
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
     const metadata = { ...input.params.metadata, payment_reservation_id: id };
@@ -290,15 +295,20 @@ export async function listCourse360PaymentOwnerClaims(authenticatedUserId: numbe
 }
 export async function claimCourse360PaymentSchoolOwner(input: { claimId: string; authenticatedUserId: number }): Promise<number> {
   return transaction(async db => {
+    const user = (await course360LaunchContinuationLockIdentities(db, [input.authenticatedUserId])).get(input.authenticatedUserId)!;
+    const [candidate] = await db.select().from(tables.course360PaymentOwnerClaims).where(and(eq(tables.course360PaymentOwnerClaims.id, input.claimId), eq(tables.course360PaymentOwnerClaims.userId, input.authenticatedUserId))).limit(1);
+    if (!candidate) throw new Error("Normal authenticated, verified account ownership required");
+    const [school] = await db.select().from(organizations).where(and(eq(organizations.id, candidate.orgId), eq(organizations.ownerId, user.id))).for("update").limit(1);
+    if (!school?.isActive) throw new Error("Pending claim school ownership mismatch");
+    const [existingMember] = await db.select().from(orgMembers).where(and(eq(orgMembers.orgId, candidate.orgId), eq(orgMembers.userId, user.id))).for("update").limit(1);
     await lock(db, `claim:${input.claimId}`);
-    const [claim] = await db.select().from(tables.course360PaymentOwnerClaims).where(and(eq(tables.course360PaymentOwnerClaims.id, input.claimId), eq(tables.course360PaymentOwnerClaims.userId, input.authenticatedUserId))).limit(1);
-    const [user] = await db.select().from(users).where(eq(users.id, input.authenticatedUserId)).limit(1);
-    if (!claim || !user?.emailVerified || user.email?.trim().toLowerCase() !== claim.email) throw new Error("Normal authenticated, verified account ownership required");
+    const [claim] = await db.select().from(tables.course360PaymentOwnerClaims).where(and(eq(tables.course360PaymentOwnerClaims.id, input.claimId), eq(tables.course360PaymentOwnerClaims.userId, user.id))).for("update").limit(1);
+    if (!claim || claim.orgId !== candidate.orgId || !user.emailVerified || user.email?.trim().toLowerCase() !== claim.email) throw new Error("Normal authenticated, verified account ownership required");
     if (claim.state !== "pending") throw new Error("Paid-school ownership claim is no longer pending");
-    const [school] = await db.select().from(organizations).where(and(eq(organizations.id, claim.orgId), eq(organizations.ownerId, user.id))).limit(1);
-    if (!school) throw new Error("Pending claim school ownership mismatch");
-    await db.insert(orgMembers).values({ orgId: claim.orgId, userId: user.id, role: "org_super_admin", memberSubRole: "basic_member" }).onDuplicateKeyUpdate({ set: { role: "org_super_admin" } });
-    await db.update(tables.course360PaymentOwnerClaims).set({ state: "claimed", claimedAt: new Date() }).where(eq(tables.course360PaymentOwnerClaims.id, claim.id));
+    // A concurrent explicit membership is retained, never upgraded by old commerce.
+    if (!existingMember) await db.insert(orgMembers).values({ orgId: claim.orgId, userId: user.id, role: "org_super_admin", memberSubRole: "basic_member" });
+    const result = await db.update(tables.course360PaymentOwnerClaims).set({ state: "claimed", claimedAt: new Date() }).where(and(eq(tables.course360PaymentOwnerClaims.id, claim.id), eq(tables.course360PaymentOwnerClaims.state, "pending")));
+    if (affected(result) !== 1) throw new Error("Paid-school claim changed; refresh and retry");
     return claim.orgId; // No cookie, password reset, global role, or active-school mutation.
   });
 }

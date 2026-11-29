@@ -914,7 +914,12 @@ export const appRouter = router({
       }),
     delete: ownerProcedure
       .input(z.object({ userId: z.number() }))
-      .mutation(({ input }) => deleteUser(input.userId)),
+      .mutation(({ input, ctx }) => deleteUser(input.userId, async tx => {
+        const locked = await course360LaunchCorrectiveLockUsers(tx,[ctx.user.id,input.userId]);
+        const actor=locked.get(ctx.user.id)!;
+        if(actor.role!=="site_owner")throw new TRPCError({code:"FORBIDDEN",message:"Current site owner authority required."});
+        course360LaunchTenantOwnerGuard(actor,locked.get(input.userId)!.role);
+      })),
     getEnrollments: adminProcedure
       .input(z.object({ userId: z.number() }))
       .query(({ input }) => getEnrollmentsByUser(input.userId)),
@@ -1737,8 +1742,13 @@ export const appRouter = router({
 
     delete: adminProcedure
       .input(z.object({ id: z.number() }))
-      .mutation(async ({ input }) => {
-        await deleteOrg(input.id);
+      .mutation(async ({ input, ctx }) => {
+        await deleteOrg(input.id, async tx => {
+          const [actor]=await tx.select().from(users).where(eq(users.id,ctx.user.id)).limit(1);
+          if(!actor || !course360LaunchTenantPlatform(actor.role))throw new TRPCError({code:"FORBIDDEN",message:"Current platform administrator authority required."});
+          const [school]=await tx.select().from(organizations).where(eq(organizations.id,input.id)).limit(1);
+          if(school){const [owner]=await tx.select().from(users).where(eq(users.id,school.ownerId)).limit(1);if(owner)course360LaunchTenantOwnerGuard(actor,owner.role);}
+        }, ctx.user.id);
         return { success: true };
       }),
 
@@ -3802,7 +3812,12 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
       }),
     deleteUser: ownerProcedure
       .input(z.object({ userId: z.number() }))
-      .mutation(({ input }) => deleteUser(input.userId)),
+      .mutation(({ input, ctx }) => deleteUser(input.userId, async tx => {
+        const locked = await course360LaunchCorrectiveLockUsers(tx,[ctx.user.id,input.userId]);
+        const actor=locked.get(ctx.user.id)!;
+        if(actor.role!=="site_owner")throw new TRPCError({code:"FORBIDDEN",message:"Current site owner authority required."});
+        course360LaunchTenantOwnerGuard(actor,locked.get(input.userId)!.role);
+      })),
     bulkAddUsers: adminProcedure
       .input(z.object({
         orgId: z.number(),
@@ -4128,7 +4143,12 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
     // ── Delete Org ─────────────────────────────────────────────────────────────
     deleteOrg: adminProcedure
       .input(z.object({ orgId: z.number() }))
-      .mutation(({ input }) => deleteOrgCascade(input.orgId)),
+      .mutation(({ input, ctx }) => deleteOrgCascade(input.orgId, async tx => {
+        const [actor]=await tx.select().from(users).where(eq(users.id,ctx.user.id)).limit(1);
+        if(!actor || !course360LaunchTenantPlatform(actor.role))throw new TRPCError({code:"FORBIDDEN",message:"Current platform administrator authority required."});
+        const [school]=await tx.select().from(organizations).where(eq(organizations.id,input.orgId)).limit(1);
+        if(school){const [owner]=await tx.select().from(users).where(eq(users.id,school.ownerId)).limit(1);if(owner)course360LaunchTenantOwnerGuard(actor,owner.role);}
+      }, ctx.user.id)),
 
     endImpersonation: protectedProcedure
       .mutation(async ({ ctx }) => {

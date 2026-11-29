@@ -1,3 +1,4 @@
+import { restoreCourse360LaunchContinuationSource } from "./course360LaunchContinuationPreservation";
 import { createHash } from "node:crypto";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 /** Exact added launch repair inverse, composed BEFORE existing trademark/mobile inverses. */
@@ -5800,6 +5801,7 @@ export const COURSE360_LAUNCH_REPAIR_INVERSES = [
   }
 ] as const;
 export function restoreCourse360LaunchRepairSource(path: string, source: string): string {
+ source = restoreCourse360LaunchContinuationSource(path, source);
  const record = COURSE360_LAUNCH_REPAIR_INVERSES.find(item => item.path === path);
  if (!record) return source;
  if (hash(source) === record.baselineSha256) return source;

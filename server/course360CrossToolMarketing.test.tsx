@@ -1,3 +1,5 @@
+import { restoreCourse360LaunchContinuationSource } from "./course360LaunchContinuationPreservation";
+import { course360SyntheticDisclosureApi } from "./course360LaunchContinuationConsentFixtures";
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +16,7 @@ import { Course360ContentTrack } from "../client/src/components/Course360Marketi
 const auth = vi.hoisted(() => ({ user: null as any, loading: false }));
 vi.mock("@/_core/hooks/useAuth", () => ({ useAuth: () => auth }));
 // New public checkout service boundary only; actual landing and offer UI remain rendered.
-vi.mock("@/lib/trpc", () => ({ trpc: { billing: {
+vi.mock("@/lib/trpc", () => ({ trpc: { billing: { getCheckoutDisclosure: course360SyntheticDisclosureApi,
   getCrossToolOffers: { useQuery: () => ({ data: undefined, isLoading: true, isFetching: false, error: null, refetch: vi.fn() }) },
   createCrossToolCheckout: { useMutation: () => ({ mutateAsync: vi.fn(() => { throw new Error("Checkout forbidden in retained marketing fixture"); }), isPending: false }) },
 } } }));
@@ -24,7 +26,7 @@ const ready: NonNullable<Course360CrossToolOffersProps["readiness"]> = {
   builder_creator_web: { monthly: true, annual: true },
   pro_creator_web: { monthly: true, annual: true },
 };
-const source = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+const source = (path: string) => restoreCourse360LaunchContinuationSource(path, readFileSync(resolve(process.cwd(), path), "utf8"));
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 beforeEach(() => {
   auth.user = null; auth.loading = false;

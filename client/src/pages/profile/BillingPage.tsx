@@ -1,7 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { COURSE360_PRICES } from "@shared/course360Pricing";
 import { formatCourse360Dollars } from "@shared/course360PriceDisplay";
+import { useCourse360CheckoutConsent } from "@/hooks/useCourse360CheckoutConsent";
+import { Course360CheckoutConsent } from "@/components/Course360CheckoutConsent";
+import { isCourse360StripeCheckoutUrl } from "@/components/Course360CrossToolCheckout";
+import type { Course360CheckoutAcknowledgement } from "@shared/course360CheckoutConsent";
 import {
   canChangeCourse360Subscription,
   safeCourse360PostCheckoutPath,
@@ -150,6 +154,11 @@ export default function BillingPage() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [changePlanOpen, setChangePlanOpen] = useState(false);
   const [pendingPlan, setPendingPlan] = useState<"starter" | "builder" | "pro" | null>(null);
+  const [checkoutPlan, setCheckoutPlan] = useState<"starter" | "builder" | "pro" | null>(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const reviewLock = useRef(false);
+  const consent = useCourse360CheckoutConsent(checkoutPlan ? { target: "school", product: "platform", selection: checkoutPlan, interval: annual ? "annual" : "monthly", origin: window.location.origin } : null);
   const [enterpriseForm, setEnterpriseForm] = useState({
     teamSize: "",
     message: "",
@@ -191,13 +200,14 @@ export default function BillingPage() {
 
   const createCheckout = trpc.billing.createCheckoutSession.useMutation({
     onSuccess: data => {
-      if (data.url) {
+      if (isCourse360StripeCheckoutUrl(data.url)) {
         window.location.assign(data.url);
         toast.info("Redirecting to Stripe checkout...");
-      }
+      } else { setReviewError("Secure checkout returned an unsafe destination. No navigation occurred."); }
     },
     onError: err => {
       toast.error(err.message);
+      setReviewError(err.message);
       setLoadingPlan(null);
     },
     onSettled: () => setLoadingPlan(null),
@@ -296,12 +306,19 @@ export default function BillingPage() {
       return;
     }
     // First-time subscriber: go to Stripe checkout
-    setLoadingPlan(plan);
-    createCheckout.mutate({
-      plan,
-      interval: annual ? "annual" : "monthly",
-      origin: window.location.origin,
-    });
+    setCheckoutPlan(plan); setReviewError(null);
+  };
+
+  const submitReviewedCheckout = async () => {
+    if (!checkoutPlan || reviewLock.current || !consent.accepted || !subscription?.canManageBilling) return;
+    reviewLock.current = true;
+    setReviewBusy(true); setReviewError(null); setLoadingPlan(checkoutPlan);
+    try {
+      const billingAcknowledgement = await consent.prepare();
+      const submit = createCheckout.mutateAsync as (input: { plan: "starter" | "builder" | "pro"; interval: "monthly" | "annual"; origin: string; billingAcknowledgement: Course360CheckoutAcknowledgement }) => ReturnType<typeof createCheckout.mutateAsync>;
+      await submit({ plan: checkoutPlan, interval: annual ? "annual" : "monthly", origin: window.location.origin, billingAcknowledgement });
+    } catch (error) { setReviewError(error instanceof Error ? error.message : "Checkout terms could not be confirmed."); }
+    finally { reviewLock.current = false; setReviewBusy(false); setLoadingPlan(null); }
   };
 
   const handlePortal = () => {
@@ -779,6 +796,15 @@ export default function BillingPage() {
               {changePlan.isPending ? "Processing..." : "Confirm Change"}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={checkoutPlan !== null} onOpenChange={open => { if (!open && !reviewLock.current) setCheckoutPlan(null); }}>
+        <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto" showCloseButton={!reviewBusy} onEscapeKeyDown={event => { if (reviewLock.current) event.preventDefault(); }} onInteractOutside={event => { if (reviewLock.current) event.preventDefault(); }}>
+          <DialogHeader><DialogTitle>Review your school subscription Checkout</DialogTitle><DialogDescription>This starts a subscription for your selected school, not a school student purchase or an existing paid-plan change.</DialogDescription></DialogHeader>
+          <Course360CheckoutConsent consent={consent} disabled={reviewBusy} />
+          {reviewError && <p role="alert" className="text-red-800 text-sm">{reviewError}</p>}
+          <DialogFooter className="gap-2"><Button variant="outline" disabled={reviewBusy} onClick={() => setCheckoutPlan(null)}>Cancel / retain current billing</Button><Button disabled={reviewBusy || consent.loading || !consent.accepted} onClick={() => void submitReviewedCheckout()}>{reviewBusy ? "Checking reviewed terms…" : "Continue to reviewed Stripe Checkout"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

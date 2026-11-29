@@ -1,3 +1,4 @@
+import { restoreCourse360LaunchContinuationSource } from "./course360LaunchContinuationPreservation";
 import { createHash } from "node:crypto";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 /** Exact corrective overlay: compose BEFORE inherited integration/final inverses. */
@@ -136,6 +137,7 @@ export const COURSE360_LAUNCH_CORRECTIVE_COMMERCE_INVERSES = [
   }
 ] as const;
 export function restoreCourse360LaunchCorrectiveCommerceSource(path: string, source: string): string {
+ try { source = restoreCourse360LaunchContinuationSource(path, source); } catch { throw new Error(`Unexpected corrective commerce source bytes: ${path}`); }
   const record = COURSE360_LAUNCH_CORRECTIVE_COMMERCE_INVERSES.find(item => item.path === path);
   if (!record) return source;
   if (hash(source) === record.baselineSha256) return source;

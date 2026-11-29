@@ -1550,7 +1550,8 @@ export const quizMakerRouter = router({
         const choices = await tx.select().from(quizAnswerChoices).where(eq(quizAnswerChoices.questionId, existing.id)).orderBy(asc(quizAnswerChoices.id)).for("update");
         const tags = await tx.select().from(quizQuestionTags).where(eq(quizQuestionTags.questionId, existing.id)).orderBy(asc(quizQuestionTags.tagId)).for("update");
         const reviewHash = course360LaunchCorrectiveQuestionBankReview({ quizId: quiz.id, bankId: bank.id, question, existing, choices, tags, folderId: input.folderId ?? null, tagIds: input.tagIds });
-        reviews.push({ questionId: String(question.id), reviewHash, existing, choices, tags, proposed: question });
+        reviews.push({ questionId: String(question.id), reviewHash, existing, choices, tags, proposed: question,
+          proposedChoices: quizMakerChoicesForBank(question), proposedTarget: { folderId: input.folderId ?? null, tagIds: input.tagIds } });
         if (!input.previewMerge && !input.mergeApprovals?.some(approval => approval.questionId === String(question.id) && approval.reviewHash === reviewHash)) throw new TRPCError({ code: "CONFLICT", message: "Existing Question Bank content is retained; previewMerge and explicitly approve its exact reviewHash before resynchronizing." });
       }
       if (input.previewMerge) return { exportedCount: 0, updatedCount: 0, bankId: bank.id, mergeReview: reviews };

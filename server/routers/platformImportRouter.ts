@@ -28,6 +28,8 @@ import {
 import { eq, and, sql } from "drizzle-orm";
 import { createTeachableClient } from "../teachable";
 import { createKajabiClient } from "../kajabi";
+import { course360LaunchContinuationImportUser, course360LaunchContinuationImportLookup } from "../lib/course360LaunchContinuationIdentityWriters";
+import { course360LaunchCorrectiveLockUsers, course360LaunchCorrectiveSchoolAuthority } from "../lib/course360LaunchCorrectiveSecurity";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -46,6 +48,14 @@ function assertOrgAdmin(role: string) {
   if (!adminRoles.includes(role)) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Organization admin access required." });
   }
+}
+
+async function assertCurrentImportAuthority(actorId: number, orgId: number) {
+  const db = await requireDb();
+  await db.transaction(async tx => {
+    const actor = (await course360LaunchCorrectiveLockUsers(tx, [actorId])).get(actorId)!;
+    await course360LaunchCorrectiveSchoolAuthority(tx, actor, orgId, actorId);
+  });
 }
 
 function slugify(text: string): string {
@@ -167,6 +177,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .query(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -197,6 +208,7 @@ export const platformImportRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const client = createThinkificClient(input.subdomain, input.apiKey);
         // Validate credentials
         let siteName: string;
@@ -235,6 +247,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         await db
           .delete(thinkificIntegrations)
@@ -249,6 +262,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -271,45 +285,8 @@ export const platformImportRouter = router({
             if (!email) { skipped++; continue; }
             const fullName = `${tu.first_name ?? ""} ${tu.last_name ?? ""}`.trim() || email;
 
-            // Upsert user by email
-            const [existing] = await db
-              .select({ id: users.id })
-              .from(users)
-              .where(eq(users.email, email))
-              .limit(1);
-
-            let userId: number;
-            if (existing) {
-              userId = existing.id;
-              skipped++;
-            } else {
-              const openId = `thinkific_${tu.id}_${Date.now()}`;
-              const result = await db.insert(users).values({
-                openId,
-                name: fullName,
-                email,
-                loginMethod: "thinkific_import",
-                role: "member",
-                emailVerified: true,
-              });
-              userId = (result as unknown as { insertId: number }).insertId;
-              imported++;
-            }
-
-            // Ensure org membership
-            const [existingMember] = await db
-              .select({ id: orgMembers.id })
-              .from(orgMembers)
-              .where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, userId)))
-              .limit(1);
-
-            if (!existingMember) {
-              await db.insert(orgMembers).values({
-                orgId: input.orgId,
-                userId,
-                role: "member",
-              });
-            }
+            const result = await course360LaunchContinuationImportUser(db, { actorId: ctx.user.id, orgId: input.orgId, provider: "thinkific", externalId: tu.id, email, name: fullName });
+            if (result.created) imported++; else skipped++;
           } catch {
             errors++;
           }
@@ -335,6 +312,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -436,6 +414,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -466,11 +445,7 @@ export const platformImportRouter = router({
             for (const enr of enrollments) {
               try {
                 // Find local user by thinkific user_id (via openId pattern)
-                const [localUser] = await db
-                  .select({ id: users.id })
-                  .from(users)
-                  .where(sql`openId LIKE ${`thinkific_${enr.user_id}_%`}`)
-                  .limit(1);
+                const { user: localUser } = await course360LaunchContinuationImportLookup(db, "thinkific", input.orgId, enr.user_id);
                 if (!localUser) { skipped++; continue; }
 
                 const [existing] = await db
@@ -518,6 +493,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .query(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -547,6 +523,7 @@ export const platformImportRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const client = createTeachableClient(input.apiKey);
         let schoolName: string;
         try {
@@ -584,6 +561,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         await db
           .delete(teachableIntegrations)
@@ -598,6 +576,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -619,43 +598,8 @@ export const platformImportRouter = router({
             const email = tu.email?.toLowerCase().trim();
             if (!email) { skipped++; continue; }
 
-            const [existing] = await db
-              .select({ id: users.id })
-              .from(users)
-              .where(eq(users.email, email))
-              .limit(1);
-
-            let userId: number;
-            if (existing) {
-              userId = existing.id;
-              skipped++;
-            } else {
-              const openId = `teachable_${tu.id}_${Date.now()}`;
-              const result = await db.insert(users).values({
-                openId,
-                name: tu.name || email,
-                email,
-                loginMethod: "teachable_import",
-                role: "member",
-                emailVerified: true,
-              });
-              userId = (result as unknown as { insertId: number }).insertId;
-              imported++;
-            }
-
-            const [existingMember] = await db
-              .select({ id: orgMembers.id })
-              .from(orgMembers)
-              .where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, userId)))
-              .limit(1);
-
-            if (!existingMember) {
-              await db.insert(orgMembers).values({
-                orgId: input.orgId,
-                userId,
-                role: "member",
-              });
-            }
+            const result = await course360LaunchContinuationImportUser(db, { actorId: ctx.user.id, orgId: input.orgId, provider: "teachable", externalId: tu.id, email, name: tu.name || email });
+            if (result.created) imported++; else skipped++;
           } catch {
             errors++;
           }
@@ -680,6 +624,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -776,6 +721,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -795,11 +741,7 @@ export const platformImportRouter = router({
 
         for (const enr of allEnrollments) {
           try {
-            const [localUser] = await db
-              .select({ id: users.id })
-              .from(users)
-              .where(sql`openId LIKE ${`teachable_${enr.user_id}_%`}`)
-              .limit(1);
+            const { user: localUser } = await course360LaunchContinuationImportLookup(db, "teachable", input.orgId, enr.user_id);
             if (!localUser) { skipped++; continue; }
 
             // Find local course by teachable course id (approximation by position)
@@ -853,6 +795,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .query(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -882,6 +825,7 @@ export const platformImportRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const client = createKajabiClient(input.apiKey);
         let schoolName: string;
         try {
@@ -923,6 +867,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         await db
           .delete(kajabiIntegrations)
@@ -937,6 +882,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -959,43 +905,8 @@ export const platformImportRouter = router({
             if (!email) { skipped++; continue; }
             const fullName = `${member.first_name ?? ""} ${member.last_name ?? ""}`.trim() || email;
 
-            const [existing] = await db
-              .select({ id: users.id })
-              .from(users)
-              .where(eq(users.email, email))
-              .limit(1);
-
-            let userId: number;
-            if (existing) {
-              userId = existing.id;
-              skipped++;
-            } else {
-              const openId = `kajabi_${member.id}_${Date.now()}`;
-              const result = await db.insert(users).values({
-                openId,
-                name: fullName,
-                email,
-                loginMethod: "kajabi_import",
-                role: "member",
-                emailVerified: true,
-              });
-              userId = (result as unknown as { insertId: number }).insertId;
-              imported++;
-            }
-
-            const [existingMember] = await db
-              .select({ id: orgMembers.id })
-              .from(orgMembers)
-              .where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, userId)))
-              .limit(1);
-
-            if (!existingMember) {
-              await db.insert(orgMembers).values({
-                orgId: input.orgId,
-                userId,
-                role: "member",
-              });
-            }
+            const result = await course360LaunchContinuationImportUser(db, { actorId: ctx.user.id, orgId: input.orgId, provider: "kajabi", externalId: member.id, email, name: fullName });
+            if (result.created) imported++; else skipped++;
           } catch {
             errors++;
           }
@@ -1018,6 +929,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -1087,6 +999,7 @@ export const platformImportRouter = router({
       .input(z.object({ orgId: z.number() }))
       .mutation(async ({ ctx, input }) => {
         assertOrgAdmin(ctx.user.role);
+        await assertCurrentImportAuthority(ctx.user.id, input.orgId);
         const db = await requireDb();
         const [integration] = await db
           .select()
@@ -1109,11 +1022,7 @@ export const platformImportRouter = router({
             if (membership.state !== "active") { skipped++; continue; }
 
             // Find local user by Kajabi member id pattern
-            const [localUser] = await db
-              .select({ id: users.id, email: users.email })
-              .from(users)
-              .where(sql`${users.openId} LIKE ${`kajabi_${membership.member_id}_%`}`)
-              .limit(1);
+            const { user: localUser } = await course360LaunchContinuationImportLookup(db, "kajabi", input.orgId, membership.member_id);
             if (!localUser) { skipped++; continue; }
 
             const product = products.find(p => p.id === membership.product_id);

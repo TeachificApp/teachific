@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,10 @@ import { Eye, EyeOff, Loader2, CheckCircle2, Sparkles, Shield, Zap, Globe, Layer
 import { useOrgAuthBranding } from "@/hooks/useOrgAuthBranding";
 import { COURSE360_PLATFORM_LOGO_ALT, COURSE360_PLATFORM_LOGO_URL } from "@/config/platformBrand";
 import { COURSE360_PRICES } from "@shared/course360Pricing";
+import { useCourse360CheckoutConsent } from "@/hooks/useCourse360CheckoutConsent";
+import { Course360CheckoutConsent } from "@/components/Course360CheckoutConsent";
+import { isCourse360StripeCheckoutUrl } from "@/components/Course360CrossToolCheckout";
+import type { Course360CheckoutAcknowledgement } from "@shared/course360CheckoutConsent";
 
 const NAVY = "#0b1d35";
 const NAVY_MID = "#0f2847";
@@ -69,22 +73,32 @@ export default function RegisterPage() {
   const utils = trpc.useUtils();
   const claimInstall = trpc.blueprintReferrals.claimPendingInstall.useMutation();
   const startPlatformTrial = trpc.billing.createPlatformTrialCheckout.useMutation();
+  const validCheckoutIdentity = name.trim().length > 0 && name.trim().length <= 100 && email.trim().length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const consent = useCourse360CheckoutConsent(!isOrgSubdomain && validCheckoutIdentity ? { target: "new_school", product: "platform", selection: plan, interval, name: name.trim(), email: email.trim(), origin: window.location.origin, ...(blueprintToken ? { blueprintInstallToken: blueprintToken } : {}) } : null);
+  const checkoutLock = useRef(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
 
   const beginPlatformTrial = async () => {
+    if (checkoutLock.current || !consent.accepted) return;
+    checkoutLock.current = true; setCheckoutBusy(true);
     try {
-      const checkout = await startPlatformTrial.mutateAsync({
-        name,
-        email,
+      const billingAcknowledgement = await consent.prepare();
+      const submit = startPlatformTrial.mutateAsync as (input: { name: string; email: string; plan: "starter" | "builder" | "pro"; interval: "monthly" | "annual"; origin: string; blueprintInstallToken?: string; billingAcknowledgement: Course360CheckoutAcknowledgement }) => ReturnType<typeof startPlatformTrial.mutateAsync>;
+      const checkout = await submit({
+        name: name.trim(),
+        email: email.trim(),
         plan,
         interval,
         origin: window.location.origin,
         ...(blueprintToken ? { blueprintInstallToken: blueprintToken } : {}),
+        billingAcknowledgement,
       });
-      if (!checkout.url) throw new Error("Stripe checkout did not return a URL.");
+      if (!isCourse360StripeCheckoutUrl(checkout.url)) throw new Error("Stripe checkout did not return a safe URL.");
       window.location.assign(checkout.url);
     } catch (checkoutError) {
       const message = checkoutError instanceof Error ? checkoutError.message : "Unable to start the secure trial checkout.";
       setError(message);
+      checkoutLock.current = false; setCheckoutBusy(false);
     }
   };
 
@@ -385,10 +399,12 @@ export default function RegisterPage() {
                 <p className="text-xs text-slate-500">A card is required now. Your plan begins charging automatically after the 14-day trial unless cancelled.</p>
                 <p className="text-xs text-slate-500">{interval === "annual" ? "Annual billing charges the full yearly amount at once, not monthly." : "Monthly billing charges the selected monthly amount."}</p>
               </div>
+              <Course360CheckoutConsent consent={consent} disabled={checkoutBusy} />
+              <p className="text-xs text-slate-500">Current server terms confirm any introductory trial for these exact details. Prior trial history can require a charge at Checkout. School student registration remains separate.</p>
             </>}
             <Button
               type="submit"
-              disabled={register.isPending || claimInstall.isPending || startPlatformTrial.isPending}
+              disabled={register.isPending || claimInstall.isPending || startPlatformTrial.isPending || checkoutBusy || (!isOrgSubdomain && (!consent.accepted || consent.loading))}
               className="w-full h-11 font-semibold rounded-lg transition-all shadow-sm"
               style={{
                 background: isOrgSubdomain ? primary : `linear-gradient(135deg, ${TEAL} 0%, #15b8c0 100%)`,

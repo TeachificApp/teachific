@@ -8,7 +8,7 @@ vi.mock("@/hooks/useOrgScope",()=>({useOrgScope:()=>({orgId:10})}));
 vi.mock("../client/src/quiz-creator/lib/quizFile",()=>({downloadQuiz:seams.download,openQuizFile:vi.fn()}));
 vi.mock("../client/src/quiz-creator/lib/useQuizCurrentCloudSave",()=>({useQuizCurrentCloudSave:()=>({saveCurrent:vi.fn()})}));
 vi.mock("../client/src/quiz-creator/components/ScormImportDialog",()=>({ScormImportDialog:()=>null}));
-vi.mock("@/components/ui/dialog",()=>({Dialog:()=>null,DialogContent:()=>null,DialogFooter:()=>null,DialogHeader:()=>null,DialogTitle:()=>null}));
+vi.mock("@/components/ui/dialog",()=>({Dialog:()=>null,DialogContent:()=>null,DialogFooter:()=>null,DialogHeader:()=>null,DialogTitle:()=>null,DialogDescription:()=>null}));
 vi.mock("@/lib/trpc",()=>({trpc:{quizCreator:{getMyRole:{useQuery:()=>({data:seams.role,isFetching:false,error:null})},course360LaunchPaidToolsLicense:{useMutation:()=>({mutateAsync:seams.issue})},course360LaunchPaidToolsRecoverFileKey:{useQuery:()=>({refetch:seams.recover})}},quizBank:{listBanks:{useQuery:()=>({data:[]})},listTags:{useQuery:()=>({data:[]})},listFolders:{useQuery:()=>({data:[]})}},quizMaker:{exportToQuestionBank:{useMutation:()=>({})}},useUtils:()=>({})}}));
 import { EditorToolbar } from "../client/src/quiz-creator/components/EditorToolbar";
 import { useQuizStore } from "../client/src/quiz-creator/store/quizStore";
