@@ -1,3 +1,4 @@
+import { restoreCourse360WebinarSource } from "./course360LaunchWebinarPreservation";
 import { createHash } from "node:crypto";
 const hash=(source:string)=>createHash("sha256").update(source).digest("hex");
 /** Exact B1-B4 correction layer. Baseline or approved bytes only; preserved
@@ -164,6 +165,7 @@ export const COURSE360_REVIEW_FIX_NEW_PINS = [
   }
 ] as const;
 export function restoreCourse360LaunchReviewFixSource(path:string,source:string):string {
+ source=restoreCourse360WebinarSource(path,source);
  const record=COURSE360_REVIEW_FIX_INVERSES.find(item=>item.path===path);
  const pin=COURSE360_REVIEW_FIX_NEW_PINS.find(item=>item.path===path);
  if(!record) {

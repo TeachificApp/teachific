@@ -26,6 +26,7 @@ import { PublishDomainSelect } from "@/components/PublishDomainSelect";
 import { AfterPurchaseWorkflowEditor } from "@/components/AfterPurchaseWorkflowEditor";
 import { HidePricingOptionsToggle } from "@/components/HidePricingOptionsToggle";
 import { SdmsCmeConfigPanel, resolveWebinarActivityType } from "@/components/admin/SdmsCmeConfigPanel";
+import { readCourse360DuplicateSource, useCourse360WebinarDuplication } from "@/components/admin/Course360WebinarDuplicateDialog";
 
 // ── helpers ────────────────────────────────────────────────────────────────────
 function fmtDate(ts: number | null | undefined) {
@@ -45,6 +46,7 @@ function statusColor(status: string) {
 
 // ── WebinarsList ───────────────────────────────────────────────────────────────
 function WebinarsList({ onEdit }: { onEdit: (id: number) => void }) {
+  const duplication = useCourse360WebinarDuplication((draft) => onEdit(draft.id));
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
@@ -130,6 +132,25 @@ function WebinarsList({ onEdit }: { onEdit: (id: number) => void }) {
         </Button>
       </div>
 
+      {/* Mobile duplication shortcut: original table/actions remain intact. */}
+      {webinars.length > 0 && (
+        <div className="sm:hidden space-y-2">
+          {webinars.filter(w => typeFilter === "all" || w.type === typeFilter).map(w => {
+            const duplicateSource = readCourse360DuplicateSource(w);
+            if (!duplicateSource) return null;
+            return (
+              <div key={duplicateSource.id} className="flex items-center justify-between gap-2 rounded-lg border p-3">
+                <span className="text-sm font-medium truncate">{duplicateSource.title}</span>
+                <Button size="sm" variant="outline" disabled={duplication.isPending} onClick={() => duplication.requestDuplicate(w)}>
+                  <Copy className="w-3.5 h-3.5 mr-1" />Duplicate
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {duplication.dialog}
+
       {/* Table */}
       {isLoading ? (
         <div className="flex items-center justify-center py-16 text-gray-400">
@@ -184,6 +205,10 @@ function WebinarsList({ onEdit }: { onEdit: (id: number) => void }) {
                     <div className="flex gap-1 justify-end" onClick={e => e.stopPropagation()}>
                       <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => onEdit(w.id)}>
                         <Edit2 className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button size="icon" variant="ghost" className="h-7 w-7" title="Duplicate Webinar" aria-label={`Duplicate ${w.title}`}
+                        disabled={duplication.isPending} onClick={() => duplication.requestDuplicate(w)}>
+                        <Copy className="w-3.5 h-3.5" />
                       </Button>
                       <Button
                         size="icon" variant="ghost" className="h-7 w-7 text-red-500 hover:text-red-700"

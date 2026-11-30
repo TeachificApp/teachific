@@ -18,6 +18,8 @@ import {
 import { createWebinar, getCourseById, getWebinarById, updateWebinar, deleteWebinar, getWebinarRegistrations, getWebinarStats } from "../lmsDb";
 import { nanoid } from "nanoid";
 
+import { duplicateWebinarProcedure } from "./webinarDuplicationRouter";
+
 async function requireActiveWebinarAdmin(userId: number, role: string, webinarId: number) {
   const activeOrgId = await getOrgIdForUserWithFallback(userId, role);
   if (!activeOrgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select an active organization before managing webinars." });
@@ -132,6 +134,7 @@ async function assertWebinarAdminReferencesBelongToOrg(
 }
 
 export const webinarAdminRouter = router({
+  duplicate: duplicateWebinarProcedure,
   /** List all webinars for the current org, with CME status joined */
   list: protectedProcedure
     .input(z.object({ orgId: z.number().optional(), pageSize: z.number().optional() }).optional())

@@ -4,6 +4,7 @@ import { trpc } from "@/lib/trpc";
 import { useOrgScope } from "@/hooks/useOrgScope";
 import { getOrgWebinarUrl } from "@/lib/orgUrl";
 import { Button } from "@/components/ui/button";
+import { useCourse360WebinarDuplication } from "@/components/admin/Course360WebinarDuplicateDialog";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -47,6 +48,7 @@ import {
   EyeOff,
   ExternalLink,
   BarChart2,
+  Copy,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -60,6 +62,9 @@ function slugify(str: string) {
 export default function WebinarsPage() {
   const { orgId, orgs, ready } = useOrgScope();
   const [, navigate] = useLocation();
+  const duplication = useCourse360WebinarDuplication((draft, schoolHint) => {
+    navigate(`/lms/webinars/${draft.id}/edit${schoolHint ? `?orgId=${schoolHint}` : ""}`);
+  });
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [form, setForm] = useState({ title: "", slug: "", type: "evergreen" as "live" | "evergreen" });
@@ -167,6 +172,9 @@ export default function WebinarsPage() {
                           <DropdownMenuItem asChild>
                             <Link href={`/lms/webinars/${w.id}/edit`}><Edit className="w-4 h-4 mr-2" />Edit</Link>
                           </DropdownMenuItem>
+                          <DropdownMenuItem disabled={duplication.isPending} onClick={() => duplication.requestDuplicate(w)}>
+                            <Copy className="w-4 h-4 mr-2" />Duplicate
+                          </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => togglePublish.mutate({ id: w.id, isPublished: !w.isPublished })}>
                             {w.isPublished ? <><EyeOff className="w-4 h-4 mr-2" />Unpublish</> : <><Globe className="w-4 h-4 mr-2" />Publish</>}
                           </DropdownMenuItem>
@@ -238,6 +246,9 @@ export default function WebinarsPage() {
                             <DropdownMenuItem asChild>
                               <Link href={`/lms/webinars/${w.id}/edit`}><Edit className="w-4 h-4 mr-2" />Edit</Link>
                             </DropdownMenuItem>
+                            <DropdownMenuItem disabled={duplication.isPending} onClick={() => duplication.requestDuplicate(w)}>
+                              <Copy className="w-4 h-4 mr-2" />Duplicate
+                            </DropdownMenuItem>
                             <DropdownMenuItem asChild>
                               <Link href={`/lms/webinars/${w.id}/reports`}><BarChart2 className="w-4 h-4 mr-2" />Reports</Link>
                             </DropdownMenuItem>
@@ -262,6 +273,8 @@ export default function WebinarsPage() {
             </div>
           </>
         )}
+
+      {duplication.dialog}
 
       {/* Create Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
