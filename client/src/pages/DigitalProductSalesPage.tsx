@@ -17,8 +17,12 @@ import { Download, ShieldCheck, Clock, RefreshCw, Package, Check, Loader2, Zap }
 import { toast } from "sonner";
 import { OrderBumpOffer, OrderBumpInterstitial } from "@/components/OrderBumpOffer";
 
+import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
+import { Course360PublishedBlockContent } from "@/components/Course360PublishedVisibilityAdapters";
+
 // ─── Block renderer (simplified for sales page) ────────────────────────────────
 function renderBlock(block: any, idx: number) {
+  return <Course360PublishedBlockBoundary key={block.id ?? idx} data={block.data ?? {}}><Course360PublishedBlockContent render={() => {
   const d = block.data || {};
   switch (block.type) {
     case "banner": {
@@ -202,6 +206,7 @@ function renderBlock(block: any, idx: number) {
     default:
       return null;
   }
+  }} /></Course360PublishedBlockBoundary>;
 }
 
 // ─── Checkout Dialog ───────────────────────────────────────────────────────────

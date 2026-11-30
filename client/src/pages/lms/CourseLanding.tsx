@@ -29,6 +29,9 @@ import { injectUserParams, injectUserParamsIntoHtml, type UserParamSource } from
 import { getStoredAffiliateCode } from "@/pages/AffiliateRedirect";
 import { getLoginUrl } from "@/const";
 import { getSubdomain } from "@/hooks/useSubdomain";
+import { useContext } from "react";
+import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
+import { Course360PublishedBlockInstance, Course360PublishedBlockInstanceContext } from "@/components/Course360PublishedVisibilityAdapters";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -219,6 +222,10 @@ export function RenderBlock({ block, course, onEnroll, onEnrollWithOption, enrol
   onFreePreviewClick?: (lessonId: number) => void;
   isDraft?: boolean; onDraftNotify?: () => void;
 }) {
+  const publishedInstance = useContext(Course360PublishedBlockInstanceContext);
+  if (publishedInstance !== block) {
+    return <Course360PublishedBlockInstance block={block}><RenderBlock block={block} course={course} onEnroll={onEnroll} onEnrollWithOption={onEnrollWithOption} enrolling={enrolling} ctaText={ctaText} price={price} selectedPricingOptionId={selectedPricingOptionId} onSelectPricingOption={onSelectPricingOption} slug={slug} enrollment={enrollment} user={user} onFreePreviewClick={onFreePreviewClick} isDraft={isDraft} onDraftNotify={onDraftNotify} /></Course360PublishedBlockInstance>;
+  }
   const d = block.data;
   switch (block.type) {
     case "column_layout": {
@@ -1489,6 +1496,7 @@ export default function CourseLanding() {
           const bwMapCL: Record<string, string> = { xl: "1280px", lg: "1024px", md: "768px", sm: "640px" };
           const bwMaxCL = !isFullBleedCL && bwCL && bwCL !== "full" ? bwMapCL[bwCL] : null;
           return (
+            <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}>
             <div key={block.id} style={{ marginTop: block.data?.marginTop || undefined, marginBottom: block.data?.marginBottom || undefined, paddingTop: block.data?.paddingTop || undefined, paddingBottom: block.data?.paddingBottom || undefined, paddingLeft: block.data?.paddingLeft || undefined, paddingRight: block.data?.paddingRight || undefined }}>
               {bwMaxCL ? (
                 <div style={{ maxWidth: bwMaxCL, marginLeft: "auto", marginRight: "auto", width: "100%" }}>
@@ -1498,6 +1506,7 @@ export default function CourseLanding() {
                 <RenderBlock block={block} course={displayCourse} onEnroll={handleEnroll} onEnrollWithOption={handleEnrollWithOption} enrolling={enrolling || enrollFree.isPending || createCheckout.isPending} ctaText={ctaText} price={price} selectedPricingOptionId={selectedPricingOptionId} onSelectPricingOption={setSelectedPricingOptionId} slug={slug} enrollment={enrollment} user={user} onFreePreviewClick={handleFreePreviewClick} isDraft={isDraft} />
               )}
             </div>
+            </Course360PublishedBlockBoundary>
           );
         })}
         {/* Before-checkout order bump */}

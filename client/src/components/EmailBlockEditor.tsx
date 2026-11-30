@@ -7,6 +7,7 @@
  * Converts blocks to email-safe inline-CSS HTML via emailBlockToHtml().
  */
 import { useState, useCallback, useRef, useEffect } from "react";
+import { Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
 import {
   DndContext,
   closestCenter,
@@ -1502,10 +1503,12 @@ function EmailBlockEditorInner({ initialBlocks, onChange, _registerInsert }: Ema
                   onChange={(data) => updateBlock(selectedBlock.id, data)}
                 />
               ) : (
+                <Course360BlockVisibilityEditorContext.Provider value={selectedBlock.id}>
                 <BlockSettings
                   block={selectedBlock}
                   onChange={(data) => updateBlock(selectedBlock.id, data)}
                 />
+                </Course360BlockVisibilityEditorContext.Provider>
               )}
             </div>
           </div>

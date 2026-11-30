@@ -6,7 +6,11 @@ import type { Block } from "@/components/PageBuilder";
 import { getSubdomain } from "@/hooks/useSubdomain";
 import { useEffect } from "react";
 
+import { course360PublishedRenderer } from "@/components/Course360PublishedVisibilityAdapters";
+const course360PublishedOriginalPageRenderer = renderBlockPreview;
+
 export default function PublicPagePage() {
+  const renderBlockPreview = course360PublishedRenderer<Block>(course360PublishedOriginalPageRenderer);
   const [, pathFallbackParams] = useRoute("/school/:orgSlug/p/:slug");
   const [, publicParams] = useRoute("/p/:slug");
   const slug = pathFallbackParams?.slug ?? publicParams?.slug ?? "";

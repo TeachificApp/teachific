@@ -28,6 +28,7 @@ import {
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { BlockPreview, type Block } from "@/components/BlockPreview";
+import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 
 const LOGO = import.meta.env.VITE_APP_LOGO as string;
 
@@ -447,7 +448,9 @@ export default function CourseOverview() {
         {overviewTopBlocks.length > 0 && (
           <div className="bg-white rounded-xl overflow-hidden shadow-sm border border-gray-200">
             {overviewTopBlocks.map((block: Block) => (
+              <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}>
               <BlockPreview key={block.id} block={block} />
+              </Course360PublishedBlockBoundary>
             ))}
           </div>
         )}
@@ -473,7 +476,9 @@ export default function CourseOverview() {
         {overviewBlocks.length > 0 && (
           <div className="bg-white rounded-xl overflow-hidden shadow-sm border border-gray-200">
             {overviewBlocks.map((block: Block) => (
+              <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}>
               <BlockPreview key={block.id} block={block} />
+              </Course360PublishedBlockBoundary>
             ))}
           </div>
         )}
@@ -563,7 +568,9 @@ export default function CourseOverview() {
         {overviewBottomBlocks.length > 0 && (
           <div className="bg-white rounded-xl overflow-hidden shadow-sm border border-gray-200">
             {overviewBottomBlocks.map((block: Block) => (
+              <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}>
               <BlockPreview key={block.id} block={block} />
+              </Course360PublishedBlockBoundary>
             ))}
           </div>
         )}

@@ -10,6 +10,7 @@ import React, { useState, useCallback } from "react";
 import { Plus, Trash2, GripVertical, Type, Image, Video, List, Minus, AlertTriangle, Table2, Upload, Globe, ChevronDown, ChevronUp } from "lucide-react";
 import { BlockPreview, Block, BlockType } from "@/components/BlockPreview";
 import { Button } from "@/components/ui/button";
+import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
 
 // ─── Block catalog (subset relevant for assignments) ─────────────────────────
 const ASSIGNMENT_BLOCKS: { type: BlockType; label: string; icon: React.ReactNode; defaultData: Record<string, any> }[] = [
@@ -26,6 +27,8 @@ const ASSIGNMENT_BLOCKS: { type: BlockType; label: string; icon: React.ReactNode
 
 // ─── Inline block settings (simple key/value fields) ─────────────────────────
 function BlockSettings({ block, onUpdate }: { block: Block; onUpdate: (data: Record<string, any>) => void }) {
+  const visibilityEditorId = React.useContext(Course360BlockVisibilityEditorContext);
+  if (visibilityEditorId !== block.id) return <Course360BlockVisibilityEditor blockId={block.id} data={block.data ?? {}} onChange={onUpdate}><BlockSettings block={block} onUpdate={onUpdate} /></Course360BlockVisibilityEditor>;
   const d = block.data;
   const set = (key: string, val: any) => onUpdate({ ...d, [key]: val });
 

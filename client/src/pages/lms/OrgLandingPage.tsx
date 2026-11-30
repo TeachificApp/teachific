@@ -24,6 +24,9 @@ import {
 } from "lucide-react";
 
 // ─── Course Card ─────────────────────────────────────────────────────────────
+import { course360PublishedRenderer } from "@/components/Course360PublishedVisibilityAdapters";
+const course360PublishedOriginalOrgRenderer = renderBlockPreview;
+
 function CourseCard({
   course,
   accentColor,
@@ -128,6 +131,7 @@ const FEATURE_ICONS: Record<string, React.FC<LucideProps>> = {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function OrgLandingPage({ subdomainOrg, fallback }: { subdomainOrg: string; fallback?: React.ReactNode }) {
+  const renderBlockPreview = course360PublishedRenderer(course360PublishedOriginalOrgRenderer);
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const [showAllCourses, setShowAllCourses] = useState(false);

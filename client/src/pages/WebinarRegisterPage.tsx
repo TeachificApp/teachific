@@ -8,6 +8,9 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Clock, Users, CheckCircle, Video, Calendar } from "lucide-react";
 
+import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
+import { Course360PublishedBlockContent } from "@/components/Course360PublishedVisibilityAdapters";
+
 // ── Countdown Timer ──────────────────────────────────────────────────────────
 
 function useCountdown(targetDate: Date | null) {
@@ -63,6 +66,7 @@ function CountdownBlock({ targetDate }: { targetDate: Date }) {
 // ── Block Renderer (simplified for public page) ──────────────────────────────
 
 function renderPublicBlock(block: any, webinar: any) {
+  return <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}><Course360PublishedBlockContent render={() => {
   switch (block.type) {
     case "banner":
       return (
@@ -190,6 +194,7 @@ function renderPublicBlock(block: any, webinar: any) {
     default:
       return null;
   }
+  }} /></Course360PublishedBlockBoundary>;
 }
 
 function extractYouTubeId(url: string) {

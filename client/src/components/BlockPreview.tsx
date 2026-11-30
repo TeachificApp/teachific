@@ -17,6 +17,7 @@ import { handleCtaBtnClick } from "@/pages/lms/CourseLanding";
 import { applyVideoTrim } from "@/lib/videoTrim";
 import { MediaEmbedIframe } from "@/components/MediaEmbedIframe";
 import { RemainingSeatsBlock } from "@/components/RemainingSeatsBlock";
+import { Course360BlockVisibilityRender, Course360BlockVisibilityRenderContext } from "@/components/Course360BlockVisibilityIntegration";
 
 /**
  * Wraps an image element with the correct click action based on the CTAActionPicker behavior.
@@ -115,6 +116,8 @@ export const CC = ({ children, className = "", ...rest }: React.HTMLAttributes<H
 );
 
 export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnroll, onCheckoutPage }: { block: Block; coursePrice?: number; courseTitle?: string; courseId?: number; onEnroll?: (...args: any[]) => void; onCheckoutPage?: (...args: any[]) => void }) {
+  const visibilityRenderBlock = React.useContext(Course360BlockVisibilityRenderContext);
+  if (visibilityRenderBlock !== block) return <Course360BlockVisibilityRender block={block}><BlockPreview block={block} coursePrice={coursePrice} courseTitle={courseTitle} courseId={courseId} onEnroll={onEnroll} onCheckoutPage={onCheckoutPage} /></Course360BlockVisibilityRender>;
   const { user } = useAuth();
   const d = block.data ?? {};
   // Pre-compute pass-through URL for url_embed blocks (hooks must be at top level, not inside switch)

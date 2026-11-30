@@ -3,7 +3,11 @@ import { useParams } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { renderBlockPreview, type Block } from "@/components/PageBuilder";
 
+import { course360PublishedRenderer } from "@/components/Course360PublishedVisibilityAdapters";
+const course360PublishedOriginalFunnelRenderer = renderBlockPreview;
+
 export default function PublicFunnelPage() {
+  const renderBlockPreview = course360PublishedRenderer<Block>(course360PublishedOriginalFunnelRenderer);
   const { funnelSlug = "", pageSlug = "" } = useParams<{ funnelSlug: string; pageSlug: string }>();
   const result = trpc.funnel360Public.getPage.useQuery({ funnelSlug, pageSlug }, { enabled: !!funnelSlug && !!pageSlug, retry: false });
   const data = result.data;

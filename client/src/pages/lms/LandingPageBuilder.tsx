@@ -33,6 +33,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { trpc } from "@/lib/trpc";
 import { useOrgScope } from "@/hooks/useOrgScope";
+import { Course360LandingBlockAi } from "@/components/Course360LandingBlockAi";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -49,6 +50,7 @@ import { getOrgBaseUrl } from "@/lib/orgUrl";
 import { getSubdomain } from "@/hooks/useSubdomain";
 import { BlockPreview } from "@/components/BlockPreview";
 import { consumeLandingAiDraft, landingAiErrorMessage } from "@/lib/landingAiDraft";
+import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
 import {
   ArrowLeft, ArrowRight, Save, Eye, Plus, Trash2, GripVertical, Type, Image, Video,
   List, Quote, CreditCard, Minus, Columns, X, Palette, AlignLeft,
@@ -2420,6 +2422,8 @@ function FormEmbedFormPicker({ d, set }: { d: Record<string, any>; set: (field: 
 }
 
 export function BlockSettings({ block, onChange, lessonId, courseId }: { block: Block; onChange: (data: Record<string, any>) => void; lessonId?: number; courseId?: number }) {
+  const visibilityEditorId = React.useContext(Course360BlockVisibilityEditorContext);
+  if (visibilityEditorId !== block.id) return <Course360BlockVisibilityEditor blockId={block.id} data={block.data ?? {}} onChange={onChange}><BlockSettings block={block} onChange={onChange} lessonId={lessonId} courseId={courseId} /></Course360BlockVisibilityEditor>;
   const d = block.data ?? {};
   // Use refs to avoid stale closures with debounced inputs
   const dataRef = useRef(block.data ?? {});
@@ -6143,6 +6147,11 @@ export default function LandingPageBuilder() {
                 <button onClick={() => setSelectedId(null)} className="text-gray-400 hover:text-gray-600"><X size={14} /></button>
               </div>
               <div className="pl-4 pr-3 py-3">
+                <Course360LandingBlockAi
+                  key={`${orgId}:${numericCourseId}:${selectedBlock.id}`}
+                  courseId={numericCourseId} orgId={orgId} block={selectedBlock} pageBlocks={blocks}
+                  onApply={(data) => { pushUndo(blocks); updateBlock(selectedBlock.id, data); }}
+                />
                 <BlockSettings block={selectedBlock} onChange={(data) => updateBlock(selectedBlock.id, data)} courseId={numericCourseId} />
               </div>
             </>

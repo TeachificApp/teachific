@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useParams, useLocation } from "wouter";
 import { getSubdomain } from "@/hooks/useSubdomain";
+import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { getOrgBaseUrl } from "@/lib/orgUrl";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -567,6 +568,7 @@ export default function CourseSalesPage() {
       {blocks.length > 0 ? (
         <div>
           {blocks.map((block: any) => (
+            <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}>
             <div key={block.id} className={block.type === "banner" ? "" : "max-w-4xl mx-auto px-4 py-10"}>
               <RenderBlock
                 block={block}
@@ -578,6 +580,7 @@ export default function CourseSalesPage() {
                 course={course}
               />
             </div>
+            </Course360PublishedBlockBoundary>
           ))}
         </div>
       ) : (

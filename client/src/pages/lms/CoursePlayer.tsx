@@ -31,6 +31,7 @@ import { lessonHasRequiredGradedInlineQuiz } from "@shared/inlineLessonQuizCompl
 import { getVisibleInlineLessonQuizQuestionIndexes, inlineLessonQuizQuestionKey } from "@shared/inlineLessonQuizFlow";
 import LessonEffectPlayer, { fireLessonCompleteEffect } from "@/components/LessonEffectPlayer";
 import { BlockPreview, type Block } from "@/components/BlockPreview";
+import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 
 import LessonCommentSection from "@/components/LessonCommentSection";
 import CertificatePreviewBlock from "@/components/CertificatePreviewBlock";
@@ -2361,6 +2362,7 @@ export default function CoursePlayer() {
                   {contentBlocks.length > 0 && (
                     <div className="mt-4 space-y-4">
                       {contentBlocks.map((block: Block) => (
+                        <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}>{
                         block.type === "lesson_quiz" ? (
                           <InlineLessonQuiz
                             key={block.id}
@@ -2402,6 +2404,7 @@ export default function CoursePlayer() {
                             <BlockPreview block={block} playerColor={course.playerColor ?? primaryColor} />
                           </div>
                         )
+                        }</Course360PublishedBlockBoundary>
                       ))}
                     </div>
                   )}

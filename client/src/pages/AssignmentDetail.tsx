@@ -14,6 +14,7 @@ import { useRoute, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { BlockPreview } from "@/components/BlockPreview";
+import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -193,7 +194,9 @@ export default function AssignmentDetail() {
         {blocks.length > 0 && (
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
             {blocks.map((block: any) => (
+              <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}>
               <BlockPreview key={block.id} block={block} />
+              </Course360PublishedBlockBoundary>
             ))}
           </div>
         )}

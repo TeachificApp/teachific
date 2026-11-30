@@ -17,6 +17,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { course360LandingBlockAiRouter } from "./course360LandingBlockAiRouter";
 import { course360LaunchLmsQuestionType } from "../lib/course360LaunchLms";
 import { z } from "zod";
 import { and, desc, eq, isNull, sql, asc, isNotNull, max, inArray, or } from "drizzle-orm";
@@ -150,6 +151,7 @@ async function requireLegacyQuizGroupMappingOwnership(ctx: any, mappingId: numbe
 }
 
 export const lmsQuizLandingRouter = router({
+  aiReformatLandingBlock: course360LandingBlockAiRouter._def.procedures.aiReformatLandingBlock,
   // ── Quizzes ──
   listOrgQuizzes: protectedProcedure
     .input(z.object({ orgId: z.number() }))
@@ -1059,6 +1061,7 @@ Make ALL content specific and compelling based only on the course title, descrip
 // The rest of this extracted router is legacy quiz compatibility code and contains
 // procedure names that overlap newer, organization-scoped routers.
 export const lmsLandingPageRouter = router({
+  aiReformatLandingBlock: course360LandingBlockAiRouter._def.procedures.aiReformatLandingBlock,
   updateLandingPage: lmsQuizLandingRouter._def.procedures.updateLandingPage,
   getLandingPageBlocks: lmsQuizLandingRouter._def.procedures.getLandingPageBlocks,
   saveLandingPageBlocks: lmsQuizLandingRouter._def.procedures.saveLandingPageBlocks,

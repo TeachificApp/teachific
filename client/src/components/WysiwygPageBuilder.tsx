@@ -81,6 +81,7 @@ import {
 
 } from "lucide-react";
 import * as LucideIcons from "lucide-react";
+import { Course360BlockVisibilitySettings } from "@/components/Course360BlockVisibility";
 
 // ─── Re-use the same Block types from PageBuilder ────────────────────────────
 export type BlockType =
@@ -1033,6 +1034,7 @@ function PropertiesPanel({ block, onChange, onDelete, onDuplicate, onToggleVisib
 
       <ScrollArea className="flex-1">
         <div className="p-4 space-y-4">
+          <Course360BlockVisibilitySettings data={d} onChange={onChange} />
           {/* Block-specific properties */}
           {block.type === "banner" && <>
             <TextProp label="Headline Line 1" field="headline" data={d} onChange={onChange} placeholder="Your headline…" />

@@ -4,6 +4,8 @@ import { CheckCircle2, Loader2, Package, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { getSubdomain } from "@/hooks/useSubdomain";
+import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
+import { Course360PublishedBlockContent } from "@/components/Course360PublishedVisibilityAdapters";
 
 const DEFAULT_PRIMARY = "#189aa1";
 const DEFAULT_ACCENT = "#4ad9e0";
@@ -117,6 +119,7 @@ export default function PublicPhysicalProductSalesPage() {
   const scrollToCheckout = () => checkoutRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
 
   const renderLandingBlock = (block: { id: string; type: string; data: Record<string, unknown> }) => {
+    return <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}><Course360PublishedBlockContent render={() => {
     const data = block.data;
     const heading = htmlToPlainText(data.headline ?? data.heading ?? data.title);
     const text = htmlToPlainText(data.subheadline ?? data.text ?? data.content ?? data.description);
@@ -161,6 +164,7 @@ export default function PublicPhysicalProductSalesPage() {
       return <section key={block.id} className="mx-auto max-w-3xl px-5 py-10"><>{heading && <h2 className="text-2xl font-bold text-slate-950">{heading}</h2>}{text && <p className="mt-3 whitespace-pre-line leading-7 text-slate-700">{text}</p>}</></section>;
     }
     return null;
+    }} /></Course360PublishedBlockBoundary>;
   };
 
   return (

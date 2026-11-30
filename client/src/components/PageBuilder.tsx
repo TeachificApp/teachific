@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useRef, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
+import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
 import {
   DndContext,
   closestCenter,
@@ -1043,6 +1044,8 @@ function BlockSettings({ block, onChange, courses, orgId }: {
   courses: { id: number; title: string }[];
   orgId?: number;
 }) {
+  const visibilityEditorId = React.useContext(Course360BlockVisibilityEditorContext);
+  if (visibilityEditorId !== block.id) return <Course360BlockVisibilityEditor blockId={block.id} data={block.data ?? {}} onChange={onChange}><BlockSettings block={block} onChange={onChange} courses={courses} orgId={orgId} /></Course360BlockVisibilityEditor>;
   const d = block.data;
   const set = (key: string, val: any) => onChange({ ...d, [key]: val });
 
