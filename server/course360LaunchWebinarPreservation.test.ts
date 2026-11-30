@@ -1,3 +1,11 @@
+import { restoreCourse360BlockToolsSource } from "./course360LaunchBlockToolsPreservation";
+const readCourse360BlockToolsHistoricalSource = (path: string) => restoreCourse360BlockToolsSource(path, readFileSync(path, "utf8"));
+// Preserve raw binary inventory bytes; only changed, strictly owned text is reconstructed.
+const readCourse360BlockToolsHistoricalBytes = (path: string) => {
+  const bytes = readFileSync(path), source = bytes.toString("utf8");
+  const historical = restoreCourse360BlockToolsSource(path, source);
+  return historical === source ? bytes : Buffer.from(historical, "utf8");
+};
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -71,7 +79,7 @@ describe("strict additive webinar duplication preservation over 6941a458", () =>
     expect(Object.keys(inventory)).toHaveLength(1715);
     for (const [path, digest] of Object.entries(inventory)) {
       expect(hash(readFileSync(`${archive}/baseline/${path}`)), path).toBe(digest);
-      const current = readFileSync(path);
+      const current = readCourse360BlockToolsHistoricalBytes(path);
       const inverse = COURSE360_WEBINAR_INVERSES.find(row => row.path === path);
       expect(inverse ? hash(restoreCourse360WebinarSource(path, current.toString("utf8"))) : hash(current), path).toBe(digest);
     }
@@ -79,7 +87,7 @@ describe("strict additive webinar duplication preservation over 6941a458", () =>
   it("retains every original test source byte-for-byte and the exact pinned checklist", () => {
     const tests = Object.keys(inventory).filter(path => /\.(test|spec)\.[jt]sx?$/.test(path));
     expect(tests).toHaveLength(398);
-    for (const path of tests) expect(hash(readFileSync(path)), path).toBe(inventory[path]);
+    for (const path of tests) expect(hash(readCourse360BlockToolsHistoricalSource(path)), path).toBe(inventory[path]);
     expect(hash(readFileSync("todo.md"))).toBe(inventory["todo.md"]);
   });
   it("keeps the entire previous correction pin arrays and restoration body unchanged after its two-line entry overlay", () => {

@@ -18,6 +18,7 @@ import { applyVideoTrim } from "@/lib/videoTrim";
 import { MediaEmbedIframe } from "@/components/MediaEmbedIframe";
 import { RemainingSeatsBlock } from "@/components/RemainingSeatsBlock";
 import { Course360BlockVisibilityRender, Course360BlockVisibilityRenderContext } from "@/components/Course360BlockVisibilityIntegration";
+import { Course360LandingReviewSamples } from "@/components/Course360LandingReviewSamples";
 
 /**
  * Wraps an image element with the correct click action based on the CTAActionPicker behavior.
@@ -471,6 +472,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
                 </div>
               </div>
             ))}
+            <Course360LandingReviewSamples data={d} />
           </div>
         </CC></div>
       );

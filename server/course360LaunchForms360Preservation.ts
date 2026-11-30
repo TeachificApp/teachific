@@ -1,3 +1,4 @@
+import { restoreCourse360BlockToolsSource } from "./course360LaunchBlockToolsPreservation";
 import { createHash } from "node:crypto";
 const hash = (source: string) => createHash("sha256").update(source).digest("hex");
 /** Exact additive Forms360 menu delta over the validated webinar checkpoint.
@@ -104,6 +105,7 @@ export const COURSE360_FORMS360_HISTORICAL_STATES = [
   }
 ] as const;
 export function restoreCourse360Forms360Source(path: string, source: string): string {
+  source = restoreCourse360BlockToolsSource(path, source);
   const record = COURSE360_FORMS360_NAV_INVERSES.find(item => item.path === path);
   const digest = hash(source);
   const pin = COURSE360_FORMS360_NEW_PINS.find(item => item.path === path);

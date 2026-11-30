@@ -44,6 +44,7 @@ vi.mock("@/lib/trpc", async () => {
     "orderBumpsAdmin.list": () => empty,
   };
   const mutations = new Set([
+    "lmsAdmin.aiReformatLandingBlock",
     "sitePages.admin.saveBlocks", "sitePages.admin.saveSeo", "sitePages.admin.updatePageMeta",
     "funnel.updatePage", "lmsAdmin.saveLandingPageBlocks", "lmsAdmin.saveLandingPageSeo",
     "pageScraper.scrapeUrl", "blockTemplates.save", "blockTemplates.delete",

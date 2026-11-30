@@ -1,3 +1,5 @@
+import { restoreCourse360BlockToolsSource } from "./course360LaunchBlockToolsPreservation";
+const readCourse360BlockToolsHistoricalSource = (path: string) => restoreCourse360BlockToolsSource(path, readFileSync(path, "utf8"));
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -48,7 +50,7 @@ describe("Exact mobile source sync preservation", () => {
   });
   for (const file of COURSE360_MOBILE_SYNC_INVERSES) {
     it(`${file.path}: reconstructs every old byte with unique exact reversible fragments`, () => {
-      const current = read(file.path);
+      const current = readCourse360BlockToolsHistoricalSource(file.path);
       expect(sha(current)).toBe(file.approvedSha256);
       const original = restoreCourse360MobileSyncSource(file.path, current);
       expect(sha(original)).toBe(BASELINE_HASHES[file.path]);
@@ -62,7 +64,7 @@ describe("Exact mobile source sync preservation", () => {
       expect(reapplied).toBe(current);
     });
     it(`${file.path}: rejects missing, duplicated, edited, partial and outside-hunk changes in both applicable layers`, () => {
-      const current = read(file.path), pair = file.pairs[0];
+      const current = readCourse360BlockToolsHistoricalSource(file.path), pair = file.pairs[0];
       const partial = current.replace(pair.after, pair.before) + (file.pairs.length === 1 ? "/* incomplete extra change */" : "");
       for (const invalid of [current.replace(pair.after, ""), current + pair.after, current.replace(pair.after, pair.after + "/* unexpected byte */"), partial, current + "\n"]) {
         expect(() => restoreCourse360MobileSyncSource(file.path, invalid)).toThrow();
@@ -70,7 +72,7 @@ describe("Exact mobile source sync preservation", () => {
       }
     });
     it(`${file.path}: keeps every save, query, disabled condition, resource and form binding exact`, () => {
-      const current = read(file.path), original = restoreCourse360MobileSyncSource(file.path, current);
+      const current = readCourse360BlockToolsHistoricalSource(file.path), original = restoreCourse360MobileSyncSource(file.path, current);
       const before = evidence(file.path, original), after = evidence(file.path, current);
       expect(after.bindings).toEqual(before.bindings);
       expect(after.calls).toEqual(before.calls);

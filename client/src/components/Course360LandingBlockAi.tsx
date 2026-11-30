@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
+import { Course360LandingReviewSampleSettings } from "@/components/Course360LandingReviewSamples";
+import { applyLandingAiSuggestion, canAddLandingAiReviewSamples, getLandingAiReviewSamples } from "@shared/course360LandingReviewSamples";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
@@ -99,7 +101,9 @@ export function Course360LandingBlockAi(props: Course360LandingBlockAiProps) {
   }, [snapshot]);
 
   const slots = collectLandingAiTextSlots(props.block);
-  const supported = slots.length > 0;
+  const reviewMode = props.block.type === "reviews" && Array.isArray(props.block.data.reviews);
+  const supported = slots.length > 0 || canAddLandingAiReviewSamples(props.block);
+  const triggerLabel = reviewMode ? "Generate review / star samples with AI" : "Reformat this block with AI";
   const hasContext = Number.isSafeInteger(props.courseId) && props.courseId > 0 &&
     Number.isSafeInteger(props.orgId) && Number(props.orgId) > 0;
   const currentProposal = proposal && proposal.capture.snapshot === snapshot &&
@@ -144,7 +148,7 @@ export function Course360LandingBlockAi(props: Course360LandingBlockAiProps) {
     const current = latest.current;
     if (!Number.isSafeInteger(current.orgId) || Number(current.orgId) <= 0 ||
       !Number.isSafeInteger(current.courseId) || current.courseId <= 0 ||
-      collectLandingAiTextSlots(current.block).length === 0) return;
+      (collectLandingAiTextSlots(current.block).length === 0 && !canAddLandingAiReviewSamples(current.block))) return;
     const capture: Capture = {
       ...clone({ courseId: current.courseId, orgId: current.orgId, block: current.block, pageBlocks: current.pageBlocks }),
       snapshot: snapshotOf(current), instructions: instructionsRef.current, generation: ++generation.current,
@@ -170,7 +174,11 @@ export function Course360LandingBlockAi(props: Course360LandingBlockAiProps) {
         throw new Error("The suggestion does not match the selected course, school, and block. Please retry.");
       }
       // The shared allowlist rejects arbitrary provider paths and unsafe text/HTML.
-      const candidate = applyLandingAiTextPatches(capture.block, response.patches);
+      const candidate = canAddLandingAiReviewSamples(capture.block)
+        ? applyLandingAiSuggestion(capture.block, response)
+        : (Object.prototype.hasOwnProperty.call(response, "reviewSamples")
+          ? applyLandingAiSuggestion(capture.block, response)
+          : applyLandingAiTextPatches(capture.block, response.patches));
       if (candidate.id !== capture.block.id || candidate.type !== capture.block.type ||
         JSON.stringify(candidate) === JSON.stringify(capture.block)) {
         throw new Error("No valid text changes were suggested. Try different instructions.");
@@ -230,19 +238,19 @@ export function Course360LandingBlockAi(props: Course360LandingBlockAiProps) {
 
   return (
     <section aria-label="Selected block AI tools" className="mb-4 rounded-lg border border-[#24abbc]/40 bg-[#24abbc]/5 p-3 text-[#0b1d35]">
-      <p className="text-xs leading-relaxed mb-2">Rewrite only the selected block’s text using this page and current course. Layouts, images, links, and prices are retained.</p>
+      <p className="text-xs leading-relaxed mb-2">{reviewMode ? "Add three illustrative review / star samples to this selected block using the current course and page. Existing reviews, reviewer details, and star values stay unchanged." : "Rewrite only the selected block’s text using this page and current course. Layouts, images, links, and prices are retained."}</p>
       <Dialog open={open} onOpenChange={changeOpen}>
         <DialogTrigger asChild>
           <Button type="button" variant="outline" disabled={!supported || !hasContext}
             className="h-auto min-h-[44px] w-full whitespace-normal border-[#24abbc] text-[#0b1d35] hover:bg-[#24abbc]/15">
-            Reformat this block with AI
+            {triggerLabel}
           </Button>
         </DialogTrigger>
         <DialogContent className="max-h-[85dvh] overflow-y-auto overscroll-contain text-[#0b1d35] sm:max-w-3xl"
           onOpenAutoFocus={event => { event.preventDefault(); instructionsInput.current?.focus(); }}>
           <DialogHeader>
-            <DialogTitle>Reformat this block with AI</DialogTitle>
-            <DialogDescription>Only this selected block’s text is proposed. Applying updates only your draft; use the normal Save Page action to save. Layouts, images, links, and prices stay unchanged.</DialogDescription>
+            <DialogTitle>{triggerLabel}</DialogTitle>
+            <DialogDescription>{reviewMode ? "These are fictional, illustrative samples—not actual learner feedback. Applying appends separate labeled samples to this block only; existing reviews and ratings remain intact. Use the normal Save Page action to save." : "Only this selected block’s text is proposed. Applying updates only your draft; use the normal Save Page action to save. Layouts, images, links, and prices stay unchanged."}</DialogDescription>
           </DialogHeader>
           <label htmlFor={`${id}-instructions`} className="text-sm font-medium">Optional instructions</label>
           <textarea id={`${id}-instructions`} ref={instructionsInput} value={instructions} maxLength={2000}
@@ -254,7 +262,14 @@ export function Course360LandingBlockAi(props: Course360LandingBlockAiProps) {
           {error && <p role="alert" className="text-sm">{error}</p>}
           {currentProposal && (
             <div aria-label="Review selected block text" className="space-y-4">
-              <p className="text-sm font-medium">Review original and suggested text (HTML is shown as plain text).</p>
+              <p className="text-sm font-medium">{reviewMode ? "Review the proposed illustrative samples. No existing review, name, avatar, or star value will be replaced." : "Review original and suggested text (HTML is shown as plain text)."}</p>
+              {reviewMode && (getLandingAiReviewSamples(currentProposal.candidate.data) ?? [])
+                .slice((getLandingAiReviewSamples(currentProposal.capture.block.data) ?? []).length)
+                .map((sample, index) => <div key={index} className="rounded-md border p-3 space-y-2 break-words">
+                  <p className="text-xs font-medium">AI-generated sample — illustrative, not actual learner feedback.</p>
+                  <p className="text-sm font-semibold">{sample.name} · {sample.rating} out of 5 stars</p>
+                  <p className="whitespace-pre-wrap text-sm">{sample.text}</p>
+                </div>)}
               {collectLandingAiTextSlots(currentProposal.capture.block).map(slot => {
                 const suggested = collectLandingAiTextSlots(currentProposal.candidate)
                   .find(value => JSON.stringify(value.path) === JSON.stringify(slot.path));
@@ -270,7 +285,7 @@ export function Course360LandingBlockAi(props: Course360LandingBlockAiProps) {
               <label className="flex items-start gap-2 text-sm leading-relaxed">
                 <input type="checkbox" checked={confirmed} className="mt-1 accent-[#24abbc]"
                   onChange={event => { confirmationRef.current = event.target.checked; setConfirmed(event.target.checked); }} />
-                I confirm: replace the selected block’s text with this suggestion. Other blocks stay unchanged.
+                {reviewMode ? "I confirm: add these labeled illustrative samples to the selected block only. Existing reviews and other blocks stay unchanged." : "I confirm: replace the selected block’s text with this suggestion. Other blocks stay unchanged."}
               </label>
             </div>
           )}
@@ -285,10 +300,11 @@ export function Course360LandingBlockAi(props: Course360LandingBlockAiProps) {
           </div>
         </DialogContent>
       </Dialog>
-      {!supported && <p className="mt-2 text-xs">AI text rewriting is not available for this block type. Its existing settings remain available below.</p>}
+      {!supported && <p className="mt-2 text-xs">{reviewMode ? "New samples cannot be added: existing sample data must be valid, with room for three more (maximum 30). Your existing settings remain available below." : "AI text rewriting is not available for this block type. Its existing settings remain available below."}</p>}
       {supported && !hasContext && <p className="mt-2 text-xs">Select a current course and school before generating a suggestion.</p>}
       {canRestore && <Button type="button" variant="outline" onClick={restoreOriginal}
         className="mt-2 h-auto min-h-[44px] w-full whitespace-normal text-[#0b1d35] border-[#24abbc]">Restore original block text</Button>}
+      <Course360LandingReviewSampleSettings block={props.block} onChange={props.onApply} />
     </section>
   );
 }

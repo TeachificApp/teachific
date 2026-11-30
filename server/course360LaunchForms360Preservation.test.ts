@@ -1,3 +1,11 @@
+import { restoreCourse360BlockToolsSource } from "./course360LaunchBlockToolsPreservation";
+const readCourse360BlockToolsHistoricalSource = (path: string) => restoreCourse360BlockToolsSource(path, readFileSync(path, "utf8"));
+// Preserve raw binary inventory bytes; only changed, strictly owned text is reconstructed.
+const readCourse360BlockToolsHistoricalBytes = (path: string) => {
+  const bytes = readFileSync(path), source = bytes.toString("utf8");
+  const historical = restoreCourse360BlockToolsSource(path, source);
+  return historical === source ? bytes : Buffer.from(historical, "utf8");
+};
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -52,14 +60,14 @@ describe("exact additive Forms360 menu preservation", () => {
     expect(Object.keys(inventory)).toHaveLength(1722);
     for (const [path, digest] of Object.entries(inventory)) {
       expect(hash(readFileSync(`${archive}/baseline/${path}`)), path).toBe(digest);
-      const current = readFileSync(path), inverse = COURSE360_FORMS360_NAV_INVERSES.find(row => row.path === path);
+      const current = readCourse360BlockToolsHistoricalBytes(path), inverse = COURSE360_FORMS360_NAV_INVERSES.find(row => row.path === path);
       expect(inverse ? hash(restoreCourse360Forms360Source(path, current.toString("utf8"))) : hash(current), path).toBe(digest);
     }
   });
   it("preserves all previous test bytes and both native form builders and public delivery routes", () => {
     const tests = Object.keys(inventory).filter(path => /\.(test|spec)\.[jt]sx?$/.test(path));
     expect(tests).toHaveLength(401);
-    for (const path of tests) expect(hash(readFileSync(path)), path).toBe(inventory[path]);
+    for (const path of tests) expect(hash(readCourse360BlockToolsHistoricalSource(path)), path).toBe(inventory[path]);
     for (const path of ["client/src/App.tsx", "client/src/pages/lms/FormsPage.tsx", "client/src/pages/lms/FormBuilderPage.tsx", "client/src/pages/lms/FormResponsesPage.tsx", "client/src/pages/lms/FormAnalyticsPage.tsx", "client/src/pages/admin/GeneralFormBuilder.tsx", "server/formsRouter.ts", "server/routers/formBuilderRouter.ts", "server/routers/generalFormRouter.ts", "drizzle/schema.ts", "todo.md", "package.json", "pnpm-lock.yaml"]) {
       expect(hash(readFileSync(path)), path).toBe(inventory[path]);
     }

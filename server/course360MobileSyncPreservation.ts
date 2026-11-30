@@ -1,3 +1,4 @@
+import { restoreCourse360BlockToolsSource } from "./course360LaunchBlockToolsPreservation";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -44,6 +45,7 @@ export const COURSE360_MOBILE_SYNC_INVERSES: readonly ExactFile[] = manifest.fil
 
 /** Only accept exact original bytes or the complete approved reversible delta. */
 export function restoreCourse360MobileSyncSource(path: string, text: string): string {
+  text = restoreCourse360BlockToolsSource(path, text);
   const file = manifest.files.find(entry => entry.path === path);
   if (!file || sha256(text) === file.baselineSha256) return text;
   // Earlier pre-mobile originals may pass to their own independently pinned layer.

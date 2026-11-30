@@ -1,3 +1,5 @@
+import { restoreCourse360BlockToolsSource } from "./course360LaunchBlockToolsPreservation";
+const readCourse360BlockToolsHistoricalSource = (path: string) => restoreCourse360BlockToolsSource(path, readFileSync(path, "utf8"));
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -48,6 +50,6 @@ describe("strict B1-B4 correction inverse before unchanged historical preservati
     const inventory = JSON.parse(readFileSync(`${archive}/targeted-corrections/baseline-hashes.json`, "utf8")) as Record<string, string>;
     const tests = Object.keys(inventory).filter(path => /\.(test|spec)\.[jt]sx?$/.test(path));
     expect(tests).toHaveLength(393);
-    for (const path of tests) expect(hash(readFileSync(path)), path).toBe(inventory[path]);
+    for (const path of tests) expect(hash(readCourse360BlockToolsHistoricalSource(path)), path).toBe(inventory[path]);
   });
 });

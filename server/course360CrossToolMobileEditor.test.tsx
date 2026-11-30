@@ -22,6 +22,7 @@ vi.mock("@/lib/trpc", () => {
     useUtils: () => ({ blockTemplates: { list: invalidation }, lmsAdmin: { getLandingPageBlocks: invalidation, listPageTemplates: invalidation } }),
     pageScraper: { scrapeUrl: mutation() },
     lmsAdmin: {
+      aiReformatLandingBlock: mutation(),
       updateLesson: mutation(fixture.lessonMutation), saveLessonTemplate: mutation(),
       listCourses: query(() => ({ courses: [] })), getLessonsWithBlocks: query(), listLessonTemplates: query(), applyLessonTemplate: mutation(),
       getLandingPageBlocks: query(() => fixture.landing), saveLandingPageBlocks: mutation(fixture.pageMutation), saveLandingPageSeo: mutation(),

@@ -32,6 +32,7 @@ import { getSubdomain } from "@/hooks/useSubdomain";
 import { useContext } from "react";
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { Course360PublishedBlockInstance, Course360PublishedBlockInstanceContext } from "@/components/Course360PublishedVisibilityAdapters";
+import { Course360LandingReviewSamples } from "@/components/Course360LandingReviewSamples";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -524,6 +525,7 @@ export function RenderBlock({ block, course, onEnroll, onEnrollWithOption, enrol
                 </div>
               </div>
             ))}
+            <Course360LandingReviewSamples data={d} />
           </div>
         </div>
       );

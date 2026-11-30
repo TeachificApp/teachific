@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import React, { act, createElement } from "react";
+import { Course360LandingReviewSamples } from "../client/src/components/Course360LandingReviewSamples";
+import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext, Course360PublishedBlockBoundary } from "../client/src/components/Course360BlockVisibility";
+import { Course360PublishedBlockInstance, Course360PublishedBlockInstanceContext } from "../client/src/components/Course360PublishedVisibilityAdapters";
 import { createRoot, type Root } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -60,6 +63,8 @@ function endpoint(path: string[] = []): any {
 }
 const pass = ({ children }: any) => children;
 const context: Record<string, any> = {
+  Course360LandingReviewSamples,
+  useContext: React.useContext, Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext, Course360PublishedBlockBoundary, Course360PublishedBlockInstance, Course360PublishedBlockInstanceContext,
   React, ...Object.fromEntries(Object.entries(icons).filter(([name]) => name !== "default")), useState: React.useState, useEffect: React.useEffect, useRef: React.useRef,
   useCallback: React.useCallback, useMemo: React.useMemo,
   trpc: endpoint(), getSubdomain: () => "synthetic-school", toast: { error: vi.fn(), success: vi.fn() },
