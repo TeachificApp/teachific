@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { COURSE360_FORMS360_NAV_INVERSES, COURSE360_FORMS360_NEW_PINS, COURSE360_FORMS360_HISTORICAL_STATES, restoreCourse360Forms360Source } from "./course360LaunchForms360Preservation";
 const hash = (source: string) => createHash("sha256").update(source).digest("hex");
 /** Exact owner-requested webinar duplication delta over checkpoint 6941a458.
  * All historical pins and assertions run after these literal inverses.
@@ -116,6 +117,7 @@ export const COURSE360_WEBINAR_INVERSES = [
       }
     ]
   }
+  , ...COURSE360_FORMS360_NAV_INVERSES.filter(item => !item.path.startsWith("server/"))
 ] as const;
 export const COURSE360_WEBINAR_NEW_PINS = [
   {
@@ -138,8 +140,11 @@ export const COURSE360_WEBINAR_NEW_PINS = [
     "path": "server/course360LaunchWebinarDuplicationUi.test.tsx",
     "approvedSha256": "5d75ad1fb22f4d756b494649cbcf6684649f03ada21c565c26c7a67c5d578e63"
   }
+  , ...COURSE360_FORMS360_NEW_PINS
 ] as const;
 export function restoreCourse360WebinarSource(path: string, source: string): string {
+  source = restoreCourse360Forms360Source(path, source);
+  if (COURSE360_FORMS360_HISTORICAL_STATES.some(item => item.path === path && item.sha256 === hash(source))) return source;
   const record = COURSE360_WEBINAR_INVERSES.find(item => item.path === path);
   const pin = COURSE360_WEBINAR_NEW_PINS.find(item => item.path === path);
   if (!record) {

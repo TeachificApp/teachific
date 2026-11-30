@@ -1,5 +1,6 @@
 import { useState, useRef, useMemo } from "react";
 import { useLocation } from "wouter";
+import { getCourse360FormsMenuLinkProps } from "@/lib/course360Forms360Navigation";
 import { CANONICAL_FEATURE_KEYS } from "../../../../shared/tierLimits";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -347,6 +348,7 @@ function SitemapTab() {
                     ) : (
                       <a
                         href={`${BASE}${entry.path}`}
+                        {...getCourse360FormsMenuLinkProps(entry.path)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex items-start gap-2 px-4 py-2.5 hover:bg-teal-50 transition-colors group"

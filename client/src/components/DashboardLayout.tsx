@@ -1,4 +1,5 @@
 import { Course360LaunchRepairInvitation } from "./Course360LaunchRepairInvitation";
+import { openCourse360FormsMenu } from "@/lib/course360Forms360Navigation";
 import { useAuth } from "@/_core/hooks/useAuth";
 import StudentLayout from "./StudentLayout";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -691,6 +692,7 @@ function DashboardLayoutContent({
                                     <button
                                       key={sub.label + sub.path}
                                       onClick={() => {
+                                        if (openCourse360FormsMenu(sub.path)) return;
                                         if (sub.external) {
                                           window.open(sub.path, "_blank", "noopener,noreferrer");
                                         } else {
