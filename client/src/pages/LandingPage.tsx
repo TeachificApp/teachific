@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import LoadingScreen from "@/components/LoadingScreen";
-import { Course360SchoolTrack, Course360ContentTrack } from "@/components/Course360MarketingTracks";
+import { Course360SchoolTrack } from "@/components/Course360MarketingTracks";
+import { Course360EducationBusinessAudience, Course360QuizCreatorDiscovery } from "@/components/Course360EducationBusinessMarketing";
 import { Course360CrossToolOffers, type Course360CrossToolOffersProps } from "@/components/Course360CrossToolOffers";
 import { Course360CrossToolCheckout } from "@/components/Course360CrossToolCheckout";
 import { COURSE360_PUBLIC_OFFERING, course360IsPublicCrossToolOffer } from "@shared/course360PublicOffering";
@@ -60,10 +61,10 @@ function LandingNav({ user }: { user?: { name?: string | null; email?: string | 
         {/* Nav links */}
         <div className="hidden md:flex items-center gap-8">
           <a href="#run-your-school" className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors">
-            Run Your School
+            Explore the LMS
           </a>
-          <a href={SHOW_RETAINED_CONTENT_MARKETING ? "#create-content" : "#quiz-creator"} className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors">
-            {SHOW_RETAINED_CONTENT_MARKETING ? "Create Content" : "Quiz Creator"}
+          <a href="/quiz-creator-pro" className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors">
+            Quiz Creator
           </a>
           <a href="#pricing" className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors">
             Pricing
@@ -73,7 +74,7 @@ function LandingNav({ user }: { user?: { name?: string | null; email?: string | 
             <button className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors flex items-center gap-1">
               Tools <span className="text-xs opacity-60">&#9662;</span>
             </button>
-            <div className="absolute top-full left-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-gray-100 py-2 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-150 z-50">
+            <div className="absolute top-full left-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-gray-100 py-2 opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all duration-150 z-50">
               {COURSE360_PUBLIC_OFFERING.creator && (
               <a href="/creator-pro" className="flex items-start gap-3 px-4 py-3 hover:bg-gray-50 transition-colors">
                 <span className="text-base mt-0.5">✏️</span>
@@ -137,6 +138,11 @@ function LandingNav({ user }: { user?: { name?: string | null; email?: string | 
           )}
         </div>
       </div>
+      <div aria-label="Mobile product navigation" className="md:hidden flex items-center justify-center gap-6 border-t border-slate-100 px-4 text-sm font-semibold text-[#0b1d35]">
+        <a href="#run-your-school" className="inline-flex min-h-11 items-center">Explore the LMS</a>
+        <a href="#pricing" className="inline-flex min-h-11 items-center">LMS pricing</a>
+        <a href="/quiz-creator-pro" className="inline-flex min-h-11 items-center">Quiz Creator</a>
+      </div>
     </nav>
   );
 }
@@ -169,24 +175,21 @@ function HeroSection() {
           className="mb-6 inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border"
           style={{ color: TEAL, borderColor: `${TEAL}40`, background: `${TEAL}10` }}
         >
-          <Sparkles className="w-3 h-3" /> Course tools for online educators
+          <Sparkles className="w-3 h-3" /> The LMS for your education business
         </div>
 
         <h1
           className="text-5xl sm:text-6xl lg:text-7xl font-extrabold text-gray-900 leading-tight tracking-tight mb-6"
           style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
         >
-          Run Your School.
+          Create. Educate.
           <br />
-          <span style={{ color: TEAL }}>{SHOW_RETAINED_CONTENT_MARKETING ? "Create Content." : "Build Better Quizzes."}</span>
+          <span style={{ color: "#147887" }}>Grow.</span>
         </h1>
 
-        <p className="text-lg font-semibold text-gray-700 mb-4">{SHOW_RETAINED_CONTENT_MARKETING ? "Build Your Knowledge Into an Online School — or create the content that powers one." : "Build Your Knowledge Into an Online School — with Quiz Creator available as a separate add-on."}</p>
+        <p className="text-lg font-semibold text-gray-700 mb-4">Your Knowledge. Your Business. Your Platform.</p>
         <p className="max-w-2xl mx-auto text-xl text-gray-500 leading-relaxed mb-10">
-          Run Your School with the LMS Learning Delivery Platform: deliver, manage, enroll, sell, and report.
-          {SHOW_RETAINED_CONTENT_MARKETING ? <>Create Content with the Content Creator Platform: interactive authoring, capture and editing, and assessments.
-          Two focused approaches. One Course360™ family.</> : <>Build assessments with Course360™ Quiz Creator, purchased separately from your school plan.
-          Choose LMS delivery, the Quiz Creator add-on, or both with separate subscriptions.</>}
+          Turn your expertise into an education business with Course360™. Build courses, deliver learning, connect with your learners and grow your reach — with one LMS built around the way you teach.
         </p>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-6">
@@ -195,23 +198,23 @@ function HeroSection() {
             className="inline-flex items-center gap-2 text-base font-bold px-8 py-4 rounded-xl text-white shadow-lg transition-all hover:shadow-xl hover:scale-105"
             style={{ background: `linear-gradient(135deg, ${TEAL}, ${AQUA})` }}
            >
-            Run Your School <ArrowRight className="w-4 h-4" />
+            Explore the LMS <ArrowRight className="w-4 h-4" />
           </a>
           <a
-            href={SHOW_RETAINED_CONTENT_MARKETING ? "#create-content" : "#quiz-creator"}
+            href="#pricing"
             className="inline-flex items-center gap-2 text-base font-semibold text-gray-700 px-8 py-4 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 transition-all"
           >
-            <Layers className="w-4 h-4" style={{ color: TEAL }} /> {SHOW_RETAINED_CONTENT_MARKETING ? "Create Content" : "Explore Quiz Creator"}
+            Compare LMS Plans
           </a>
         </div>
-        <p className="text-sm text-gray-600 mb-12">School plans start with a 14-day trial. A card is required at secure checkout first; your subscription renews afterward unless cancelled.</p>
+        <p className="text-sm text-gray-600 mb-12">LMS plans start with a 14-day trial. A card is required at secure checkout first; your subscription renews afterward unless cancelled.</p>
 
         {/* Trust bar */}
         <div className="flex flex-wrap items-center justify-center gap-6 text-sm text-gray-400">
           {[
-            "Course and quiz tools",
-            "Organization workspaces",
-            "Plan options",
+            "Create engaging courses",
+            "Deliver under your brand",
+            "Choose a plan for your next stage",
           ].map((t) => (
             <span key={t} className="flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" style={{ color: TEAL }} />
@@ -259,7 +262,7 @@ const FEATURES = [
     icon: BarChart3,
     title: "Deep Analytics",
     description:
-      "Run Your School with learning and sales reporting. Review learner progress, completions, and quiz results; analytics and export options depend on your school plan.",
+      "Understand your education business with learning and sales reporting. Review learner progress, completions, and quiz results; analytics and export options depend on your school plan.",
     color: TEAL,
   },
   {
@@ -287,14 +290,14 @@ const FEATURES = [
     icon: Shield,
     title: "Enterprise-Grade Security",
     description:
-      "Manage organization roles, content access, and learner sessions. Keep school administration and your organization-owned content separate from public platform marketing.",
+      "Give your team the right access and keep learner experiences organized, so you can focus on teaching with confidence.",
     color: TEAL,
   },
   {
     icon: Layers,
     title: "Bundles & Memberships",
     description:
-      "Package your school courses into bundles and offer membership access. Choose the course and membership limits that fit your organization and delivery model.",
+      "Create more ways to learn with course bundles and membership access. Choose the catalog and membership limits that fit your business.",
     color: TEAL,
   },
 ];
@@ -314,12 +317,10 @@ function FeaturesSection() {
             className="text-4xl sm:text-5xl font-extrabold text-gray-900 mb-4 tracking-tight"
             style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
           >
-            Your school. Your content. A connected workflow.
+            More Than a Course Builder.
           </h2>
           <p className="max-w-2xl mx-auto text-lg text-gray-500">
-            {SHOW_RETAINED_CONTENT_MARKETING ? <>Run Your School with delivery and management tools. Create Content with focused authoring,
-            media, and assessment workflows. Choose the plans you need without replacing your organization's content.</> : <>Run Your School with LMS delivery and management tools. Add Quiz Creator separately for assessment authoring,
-            while keeping your organization's catalog and learners in your control.</>}
+            Bring your courses, learners and the business behind your teaching together. Build your catalog, deliver a branded learning experience and see where your learners need support. Feature availability varies by plan.
           </p>
         </div>
 
@@ -353,32 +354,30 @@ function HowItWorksSection() {
   const steps = [
     {
       number: "01",
-      title: "Create Your School",
+      title: "Build Your Learning Brand",
       description:
-        "Choose your LMS plan and complete secure checkout first for the card-backed 14-day trial. Set up your organization's school, branding, and public catalog.",
+        "Choose your LMS plan and complete secure checkout first for the card-backed 14-day trial. Set up your learning space, your brand and your public catalog.",
       icon: Sparkles,
     },
     {
       number: "02",
       title: "Build Your Courses",
       description:
-        SHOW_RETAINED_CONTENT_MARKETING
-          ? "Create Content with interactive authoring, browser capture and editing, or assessment tools. Bring existing course files and resources into your school library, then review before publishing."
-          : "Build courses in your LMS and bring existing course files and resources into your school library. For dedicated assessment authoring, choose the separate Quiz Creator add-on. Review before publishing.",
+        "Shape your expertise into modules and lessons. Add your existing resources, use AI-assisted drafts where helpful, then review your content before publishing.",
       icon: BookOpen,
     },
     {
       number: "03",
-      title: "Enroll Your Students",
+      title: "Reach Your Learners",
       description:
-        "Run Your School by inviting learners, managing groups, and sharing your public catalog. Sell course or membership access with the tools included in your plan.",
+        "Invite learners, organize groups and share your catalog. Offer course or membership access using the tools included in your plan.",
       icon: Users,
     },
     {
       number: "04",
       title: "Track & Grow",
       description:
-        "Review learner progress, completions, quiz performance, and school reporting. Use those results to improve your content and delivery; advanced reporting and campaigns depend on your plan.",
+        "Follow progress, completions and quiz performance. Use what you learn to refine your teaching and plan your next offer; advanced reporting and campaigns depend on your plan.",
       icon: TrendingUp,
     },
   ];
@@ -397,11 +396,10 @@ function HowItWorksSection() {
             className="text-4xl sm:text-5xl font-extrabold text-gray-900 mb-4 tracking-tight"
             style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
           >
-            Create the content. Run the school.
+            From Expertise to Education Business.
           </h2>
           <p className="max-w-xl mx-auto text-lg text-gray-500">
-            Start with the workflow you need today. Connect content creation with school delivery
-            when you're ready — with your catalog and learners still in your organization's control.
+            Create your courses. Welcome your learners. Keep improving the experience. One connected LMS workflow, from your first idea to your next stage of growth.
           </p>
         </div>
 
@@ -535,7 +533,7 @@ const PRICING_TIERS: PricingTier[] = [
     name: "Builder",
     price: formatCourse360Dollars(COURSE360_PRICES.builder.monthly),
     period: "per month",
-    description: "For schools using courses, communities, and multiple instructors. Includes a 14-day card-backed trial.",
+    description: "For growing education businesses using courses, communities and multiple instructors. Includes a 14-day card-backed trial.",
     cta: "Start 14-Day Trial",
     highlighted: true,
     features: [
@@ -552,7 +550,7 @@ const PRICING_TIERS: PricingTier[] = [
     name: "Pro",
     price: formatCourse360Dollars(COURSE360_PRICES.pro.monthly),
     period: "per month",
-    description: "For schools using analytics, email marketing, and broader plan limits. Includes a 14-day card-backed trial.",
+    description: "For established educators, academies and training organizations needing broader limits and marketing tools. Includes a 14-day card-backed trial.",
     cta: "Start 14-Day Trial",
     highlighted: false,
     features: [
@@ -620,13 +618,13 @@ function PricingSection() {
             className="mb-4 inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border"
             style={{ color: TEAL, borderColor: `${TEAL}40`, background: `${TEAL}10` }}
           >
-            Simple Pricing
+            LMS Plans · USD
           </div>
           <h2
             className="text-4xl sm:text-5xl font-extrabold text-gray-900 mb-4 tracking-tight"
             style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
           >
-            Run Your School: LMS plans
+            Choose Your Next Stage of Growth.
           </h2>
           <p className="text-xl text-gray-500 max-w-2xl mx-auto">
             Every paid plan begins with a 14-day card-backed trial, then continues as a paid subscription unless cancelled before renewal.
@@ -764,6 +762,7 @@ function PricingSection() {
               </tbody>
             </table>
           </div>
+          <p className="px-6 py-4 border-t border-slate-100 text-sm text-slate-600">The quiz builder listed here is part of the LMS. The standalone Quiz Creator subscription is a separate product and is not included in these plans.</p>
         </div>
       </div>
     </section>
@@ -774,6 +773,7 @@ function PricingSection() {
 function CtaSection() {
   return (
     <section
+      id="build-your-business"
       className="py-24 relative overflow-hidden"
       style={{ background: `linear-gradient(135deg, ${TEAL}, ${AQUA})` }}
     >
@@ -783,28 +783,27 @@ function CtaSection() {
       </div>
       <div className="relative max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
         <h2
-          className="text-4xl sm:text-5xl font-extrabold text-white mb-6 tracking-tight"
+          className="text-4xl sm:text-5xl font-extrabold text-[#0b1d35] mb-6 tracking-tight"
           style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
         >
-          Run Your School.
+          Build More Than a Course.
           <br />
-          {SHOW_RETAINED_CONTENT_MARKETING ? "Create Content. Grow what’s next." : "Assess Learning. Grow what’s next."}
+          Build a Business.
         </h2>
-        <p className="text-xl text-white/80 mb-10 max-w-xl mx-auto">
-          Give your learners a school you control and content built for the way they learn.
-          {COURSE360_PUBLIC_OFFERING.creatorSchoolPackages ? "Choose school delivery, content creation, or a school + Creator Web package." : "Choose an LMS school plan and, when you need it, Quiz Creator as a separate paid add-on."}
+        <p className="text-xl text-[#0b1d35] mb-10 max-w-xl mx-auto">
+          Teach your way. Grow on your terms. Give your expertise a home with an LMS designed to support your learners and your next chapter.
         </p>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
           <a
             href="/register"
             className="inline-flex items-center gap-2 text-base font-bold px-8 py-4 rounded-xl bg-white hover:bg-gray-50 shadow-lg transition-all hover:shadow-xl hover:scale-105"
-            style={{ color: TEAL }}
+            style={{ color: "#0b1d35" }}
           >
-            Create Your Account <ArrowRight className="w-4 h-4" />
+            Start Your Education Business <ArrowRight className="w-4 h-4" />
           </a>
           <a
             href="/login"
-            className="inline-flex items-center gap-2 text-base font-semibold px-8 py-4 rounded-xl border-2 border-white/40 text-white hover:bg-white/10 transition-all"
+            className="inline-flex items-center gap-2 text-base font-semibold px-8 py-4 rounded-xl border-2 border-[#0b1d35]/40 text-[#0b1d35] hover:bg-white/20 transition-all"
           >
             Already have an account? Log In
           </a>
@@ -954,7 +953,7 @@ export default function LandingPage({ crossToolOffers }: { params?: Record<strin
   const { user, loading } = useAuth();
 
   useEffect(() => {
-    document.title = SHOW_RETAINED_CONTENT_MARKETING ? "Course360™ — Run Your School. Create Content." : "Course360™ — Run Your School. Quiz Creator Add-on.";
+    document.title = "Course360™ — Create. Educate. Grow. | LMS for Your Education Business";
   }, []);
 
   // Show branded loading screen only while we're waiting for the server
@@ -965,14 +964,15 @@ export default function LandingPage({ crossToolOffers }: { params?: Record<strin
       <LandingNav user={user} />
       <HeroSection />
       <Course360SchoolTrack />
-      <PricingSection />
-      <Course360ContentTrack />
+      <Course360EducationBusinessAudience />
       <FeaturesSection />
       <HowItWorksSection />
+      <PricingSection />
       <TestimonialsSection />
       {/* Gate the entire mount: neither injected offers nor the default query/checkout adapter may run. */}
       {course360IsPublicCrossToolOffer(undefined) && (crossToolOffers !== undefined ? <Course360CrossToolOffers {...crossToolOffers} /> : <Course360CrossToolCheckout />)}
       <CtaSection />
+      <Course360QuizCreatorDiscovery />
       <LandingFooter />
     </div>
   );

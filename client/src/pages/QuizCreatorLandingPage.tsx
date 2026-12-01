@@ -1,601 +1,207 @@
-import { useState } from "react";
-import { COURSE360_PUBLIC_OFFERING } from "@shared/course360PublicOffering";
+import { useEffect, useState } from "react";
+import { Link } from "wouter";
+import { ArrowRight, CheckCircle2, Image, Layers, ListChecks } from "lucide-react";
 import { course360AppPurchaseLoginPath, readCourse360AppPurchaseIntent, type Course360PurchaseTier } from "@shared/course360AppPurchaseIntent";
 import { Course360LaunchPaidToolsOfferSelection } from "@/components/Course360LaunchPaidToolsOfferSelection";
-import { Link } from "wouter";
-import { COURSE360_PRICES, course360AnnualSavings } from "@shared/course360Pricing";
-import { formatCourse360Dollars } from "@shared/course360PriceDisplay";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
-import {
-  CheckCircle2,
-  ChevronRight,
-  ArrowRight,
-  Users,
-  Lock,
-  FileDown,
-  BarChart3,
-  Layers,
-  Sparkles,
-  ListChecks,
-} from "lucide-react";
+import { COURSE360_PLATFORM_LOGO_URL, COURSE360_PLATFORM_LOGO_ALT } from "@/config/platformBrand";
 
-// ─── Data ─────────────────────────────────────────────────────────────────────
+// The complete former marketing copy is preserved in the owner's immutable baseline archive.
+// Product, publishing, entitlement and checkout implementations are intentionally untouched.
+const LINK = "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold whitespace-normal text-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#4ad9e0]";
+const PRIMARY = `${LINK} bg-[#24abbc] text-[#0b1d35] hover:bg-[#4ad9e0]`;
+const SECONDARY = `${LINK} border border-white/30 text-white hover:bg-white/10`;
+const SELECTOR_GUARDS = "min-w-0 [&_select]:min-h-[44px] [&_select]:max-w-full [&_label]:min-w-0 [&_label]:max-w-full [&_button]:min-h-[44px] [&_a]:min-h-[44px] [&_a]:inline-flex [&_a]:items-center";
 
-const QUESTION_TYPES = [
-  {
-    icon: "☑",
-    name: "Multiple Choice",
-    description:
-      "Single or multi-select options with optional image attachments. Supports partial scoring and randomized answer order.",
-  },
-  {
-    icon: "⊙",
-    name: "True / False",
-    description:
-      "Fast binary questions with optional explanation feedback shown after submission.",
-  },
-  {
-    icon: "🔥",
-    name: "Hotspot",
-    description:
-      "Upload any image and define clickable regions. Perfect for anatomy diagrams, equipment labeling, and map-based questions.",
-  },
-  {
-    icon: "⇄",
-    name: "Matching",
-    description:
-      "Drag-and-drop pair builder. Students match terms to definitions, images to labels, or concepts to categories.",
-  },
-  {
-    icon: "___",
-    name: "Fill in the Blank",
-    description:
-      "Inline blanks inside a sentence or paragraph. Supports exact match, case-insensitive, or keyword-based grading.",
-  },
-  {
-    icon: "✏",
-    name: "Short Answer",
-    description:
-      "Open-ended text responses with optional model answer for instructor review or AI-assisted grading.",
-  },
-  {
-    icon: "🖼",
-    name: "Image Choice",
-    description:
-      "Replace text options with images. Ideal for visual identification, specimen recognition, and clinical image interpretation.",
-  },
+const QUESTION_FORMATS = [
+  { name: "Multiple choice", detail: "Use text or image-supported answer options, with single- or multiple-answer selection." },
+  { name: "True / false", detail: "Check a key concept with a focused binary response and answer feedback." },
+  { name: "Hotspot", detail: "Build visual identification questions with image regions and accessible image descriptions." },
+  { name: "Matching", detail: "Connect terms, definitions or image-supported pairs to assess relationships." },
+  { name: "Fill in the blank", detail: "Set accepted answers for missing words within a question or passage." },
+  { name: "Short answer", detail: "Capture written responses and configure sample answers or keyword-based scoring." },
+  { name: "Image choice", detail: "Let learners select an image when recognition matters more than a text label." },
 ];
 
-const FEATURES = [
-  {
-    icon: Lock,
-    title: "AES-256 Encrypted .quiz Files",
-    description:
-      "Every quiz exports as a portable, encrypted .quiz file you own. Share it, archive it, or import it into any Course360™ LMS course with one click.",
-  },
-  {
-    icon: Sparkles,
-    title: "AI Quiz Generator",
-    description:
-      "Generate complete question sets from a topic, document, or learning objective using built-in AI assistance.",
-  },
-  {
-    icon: BarChart3,
-    title: "Detailed Scoring Controls",
-    description:
-      "Assign custom point values per question, set passing thresholds, enable partial credit, and configure time limits — all from one settings panel.",
-  },
-  {
-    icon: Layers,
-    title: "Branching & Conditional Logic",
-    description:
-      "Route learners to different questions based on their answers. Build adaptive assessments that respond to performance.",
-  },
-  {
-    icon: FileDown,
-    title: "XLS Import & Export",
-    description:
-      "Import question banks from Excel/CSV or export your quiz to XLS for offline review, sharing, or backup.",
-  },
-  {
-    icon: ListChecks,
-    title: "Course360™ LMS™ Integration",
-    description:
-      "Publish any .quiz file directly to a Course360™ course lesson. Student attempts, scores, and completion data flow back to your LMS gradebook automatically.",
-  },
+const BENEFITS = [
+  { icon: ListChecks, title: "Ask the question your subject needs", detail: "Combine knowledge checks, visual recognition and written responses instead of forcing every assessment into the same format." },
+  { icon: Image, title: "Put context beside the question", detail: "Add image, audio or video media to question content. Use feedback to explain the reasoning behind an answer." },
+  { icon: Layers, title: "Keep authoring and delivery distinct", detail: "Create and review in Quiz Creator, then choose supported standalone publication or native course delivery in your selected Course360™ school." },
 ];
-
-// ─── Pricing ──────────────────────────────────────────────────────────────────
-const PLAN_FEATURES = [
-  "Unlimited quizzes",
-  "Unlimited questions per quiz",
-  "All 7 question types",
-  "AES-256 encrypted .quiz export",
-  "XLS import & export",
-  "AI quiz generator",
-  "Branching & conditional logic",
-  "Hotspot region drawing tools",
-  "Matching drag-and-drop builder",
-  "Student preview mode",
-  "Detailed scoring & partial credit",
-  "Course360™ LMS™ direct publish",
-  "White-label quiz player",
-  "Save to your main Course360™ account's org-scoped Media Library",
-  "Priority email & chat support",
-];
-
-const PLANS = [
-  {
-    id: "pro",
-    name: "Course360™ Quiz Creator™",
-    badge: null,
-    monthlyPrice: COURSE360_PRICES.quiz_creator_desktop.monthly,
-    annualPrice: COURSE360_PRICES.quiz_creator_desktop.annual,
-    description: "Every question type. Every export format. One simple plan.",
-    features: PLAN_FEATURES,
-    cta: "Start Free Trial",
-    highlight: true,
-  },
-  {
-    id: "enterprise",
-    name: "Enterprise",
-    badge: null,
-    monthlyPrice: null,
-    annualPrice: null,
-    description: "For large organizations with custom requirements.",
-    features: [
-      "Everything in Course360™ Quiz Creator™",
-      "Unlimited seats",
-      "SSO / SAML integration",
-      "Media storage follows your organization's Course360™ plan",
-      "Service-level planning",
-      "Dedicated onboarding & training",
-    ],
-    cta: "Contact Sales",
-    highlight: false,
-  },
-];
-
-// ─── Component ────────────────────────────────────────────────────────────────
 
 export default function QuizCreatorLandingPage() {
+  useEffect(() => { document.title = "Course360™ Quiz Creator — Dedicated Quiz & Assessment Authoring"; }, []);
   const [initialSelection] = useState(() => readCourse360AppPurchaseIntent("quiz_creator", window.location.search));
   const [accessTier, setAccessTier] = useState<Course360PurchaseTier>(initialSelection?.tier ?? "desktop");
   const [billing, setBilling] = useState<"monthly" | "annual">(initialSelection?.interval ?? "monthly");
+  const purchasePath = course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing });
 
   return (
-    <div className="min-h-screen bg-[#0b1d35] text-white font-sans">
-      {/* ── Nav ── */}
-      <nav className="sticky top-0 z-50 bg-[#0b1d35]/95 backdrop-blur border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-8">
-            <Link href="/">
-              <span className="text-xl font-black tracking-tight cursor-pointer">
-                <span className="text-white">Course360™</span>
-                <span className="text-teal-400"> QuizMaker</span>
-                <sup className="text-[10px] text-teal-400 ml-0.5">™</sup>
-              </span>
-            </Link>
-            <div className="hidden md:flex items-center gap-6 text-sm text-white/70">
-              <a href="#features" className="hover:text-white transition-colors">Features</a>
-              <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
-              <Link href="/quiz-creator-app" className="hover:text-white transition-colors">Dashboard</Link>
-            </div>
+    <div className="min-h-screen min-w-0 bg-[#0b1d35] text-white font-sans break-words">
+      <a href="#quiz-main" className={`${PRIMARY} sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50`}>Skip to content</a>
+      <header className="border-b border-white/15">
+        <nav aria-label="Quiz Creator navigation" className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+          <Link href="/quiz-creator-pro" className={`${LINK} min-w-0 justify-start px-0`}>
+            <img src={COURSE360_PLATFORM_LOGO_URL} alt={COURSE360_PLATFORM_LOGO_ALT} className="h-10 w-24 shrink-0 object-contain" />
+            <span className="border-l border-white/25 pl-3 text-lg font-bold text-[#4ad9e0]">Quiz Creator</span>
+          </Link>
+          <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+            <a href="#formats" className={LINK}>Question formats</a>
+            <a href="#pricing" className={LINK}>Pricing</a>
+            <Link href="/" className={`${LINK} text-[#4ad9e0]`}>Explore Course360™ LMS</Link>
+            <Link href="/login" className={SECONDARY}>Sign in</Link>
           </div>
-          <div className="flex items-center gap-3">
-            <Link href="/login">
-              <Button variant="ghost" size="sm" className="text-white/70 hover:text-white hover:bg-white/10">
-                Sign In
-              </Button>
-            </Link>
-            <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
-              <Button size="sm" className=" font-semibold rounded-lg px-4">
-                Start Free Trial
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </nav>
+        </nav>
+      </header>
 
-      {/* ── Hero ── */}
-      <section className="relative overflow-hidden pt-24 pb-20 px-6">
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[400px] bg-teal-500/10 rounded-full blur-3xl" />
-        </div>
-
-        <div className="relative max-w-4xl mx-auto text-center">
-          <Badge className="bg-teal-500/20 text-teal-300 border-teal-500/30 mb-6 text-sm px-4 py-1">
-            <Sparkles className="w-3.5 h-3.5 mr-1.5" />
-            7 Question Types · Encrypted .quiz Files · Course360™ LMS™ Integration
-          </Badge>
-
-          <h1 className="text-5xl sm:text-6xl font-black leading-tight mb-6">
-            Build Professional Quizzes.
-            <br />
-            <span className="text-teal-400">Own Every Question.</span>
-          </h1>
-
-          <p className="text-xl text-white/70 max-w-2xl mx-auto mb-10 leading-relaxed">
-            Course360™ Quiz Creator™ is the standalone quiz authoring tool built for educators who demand more
-            than a basic form builder. Create hotspot, matching, and 5 other question types — then export to a
-            portable, encrypted .quiz file that belongs to you.
-          </p>
-
-          <div className="mb-6"><Course360LaunchPaidToolsOfferSelection app="quiz_creator" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} /></div>
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
-              <Button className=" font-bold text-lg px-10 py-4 rounded-xl h-auto">
-                Start Free Trial — No Card Required
-                <ArrowRight className="ml-2 w-5 h-5" />
-              </Button>
-            </Link>
-            <Link href="/quiz-creator-app">
-              <Button
-                variant="outline"
-                className="border-white/20 text-white hover:bg-white/10 text-lg px-10 py-4 rounded-xl h-auto"
-              >
-                Open the App
-              </Button>
-            </Link>
-          </div>
-
-          <p className="text-white/30 text-sm mt-6">
-            14-day free trial. No credit card required.
-          </p>
-        </div>
-      </section>
-
-      {/* ── Social proof bar ── */}
-      <section className="border-y border-white/10 py-8 px-6">
-        <div className="max-w-4xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-6 text-center">
-          {[
-            { value: "7", label: "Question Types" },
-            { value: "AES-256", label: "Encryption Standard" },
-            { value: ".quiz", label: "Portable File Format" },
-            { value: "14-day", label: "Free Trial" },
-          ].map((s) => (
-            <div key={s.label}>
-              <div className="text-2xl font-black text-teal-400 mb-1">{s.value}</div>
-              <div className="text-white/50 text-sm">{s.label}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* ── Question Types ── */}
-      <section id="features" className="py-24 px-6">
-        <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-16">
-            <Badge className="mb-4 bg-teal-500/20 text-teal-300 border-teal-500/30">
-              Question Types
-            </Badge>
-            <h2 className="text-4xl font-black mb-4">
-              Every Question Type You'll Ever Need
-            </h2>
-            <p className="text-white/60 text-lg max-w-2xl mx-auto">
-              From simple multiple choice to complex image hotspots — Course360™ Quiz Creator™ gives you the full toolkit
-              to build assessments that actually measure understanding.
-            </p>
-          </div>
-
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {QUESTION_TYPES.map((qt) => (
-              <div
-                key={qt.name}
-                className="bg-white/5 border border-white/10 rounded-2xl p-6 hover:border-teal-500/40 hover:bg-white/[0.08] transition-all"
-              >
-                <div className="text-3xl mb-4">{qt.icon}</div>
-                <h3 className="text-lg font-bold text-white mb-2">{qt.name}</h3>
-                <p className="text-white/55 text-sm leading-relaxed">{qt.description}</p>
+      <main id="quiz-main">
+        <section aria-labelledby="quiz-headline" className="mx-auto max-w-6xl px-4 pb-14 pt-12 sm:px-6 sm:pt-20">
+          <div className="grid min-w-0 items-center gap-10 lg:grid-cols-[1.15fr_1fr]">
+            <div className="min-w-0">
+              <p className="mb-5 text-sm font-semibold tracking-wide text-[#4ad9e0]">Course360™ Quiz Creator · Standalone assessment authoring</p>
+              <h1 id="quiz-headline" className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl lg:text-6xl">Build quizzes that <span className="text-[#4ad9e0]">go beyond recall.</span></h1>
+              <p className="mt-6 max-w-xl text-lg leading-relaxed text-white/80">Create focused assessments with varied question formats, media and feedback. Course360™ Quiz Creator is for independent educators, course creators, trainers, academies and institutions.</p>
+              <p className="mt-5 max-w-xl leading-relaxed text-white/80">Use a dedicated quiz-authoring workspace, without making an LMS school plan your starting point. Quiz Creator has its own subscription, separate from Course360™ LMS.</p>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                <a href="#pricing" className={PRIMARY}>Choose your Quiz Creator plan <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" /></a>
+                <Link href="/quiz-creator-app" className={SECONDARY}>Open Quiz Creator</Link>
               </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Feature deep-dives ── */}
-      <section className="py-24 px-6 bg-white/[0.02] border-y border-white/10">
-        <div className="max-w-6xl mx-auto">
-          <div className="text-center mb-16">
-            <Badge className="mb-4 bg-teal-500/20 text-teal-300 border-teal-500/30">
-              Everything Included
-            </Badge>
-            <h2 className="text-4xl font-black mb-4">
-              Built for Serious Content Creators
-            </h2>
-            <p className="text-white/60 text-lg max-w-2xl mx-auto">
-              Course360™ Quiz Creator™ isn't a form builder with a quiz skin. It's purpose-built authoring software
-              for educators who create content professionally.
-            </p>
-          </div>
-
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {FEATURES.map((f) => (
-              <Card key={f.title} className="bg-white/5 border-white/10 hover:border-teal-500/40 transition-colors">
-                <CardContent className="p-6">
-                  <div className="w-10 h-10 rounded-lg bg-teal-500/20 flex items-center justify-center mb-4">
-                    <f.icon className="w-5 h-5 text-teal-400" />
-                  </div>
-                  <h3 className="font-bold text-white mb-2">{f.title}</h3>
-                  <p className="text-sm text-white/60 leading-relaxed">{f.description}</p>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Hotspot spotlight ── */}
-      <section className="py-24 px-6">
-        <div className="max-w-5xl mx-auto">
-          <div className="bg-gradient-to-br from-teal-900/40 to-[#0b1d35] border border-teal-500/20 rounded-3xl p-10 sm:p-14">
-            <div className="max-w-2xl">
-              <Badge className="bg-teal-500/20 text-teal-300 border-teal-500/30 mb-6">
-                Signature Feature
-              </Badge>
-              <h2 className="text-4xl font-black mb-6 leading-tight">
-                The Hotspot Editor That Changes Everything
-              </h2>
-              <p className="text-white/70 text-lg leading-relaxed mb-8">
-                Upload any image — an anatomy diagram, a piece of medical equipment, a map, a screenshot —
-                and draw clickable regions directly on it. Define which regions are correct, add feedback
-                for each zone, and set partial scoring. No coding. No external tools. Just click, draw, done.
-              </p>
-              <p className="text-white/50 text-base leading-relaxed mb-10">
-                Hotspot questions are the gold standard for visual assessment in healthcare education,
-                engineering training, and technical certification programs. Course360™ Quiz Creator™ provides
-                a focused workspace for building these interactions.
-              </p>
-              <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
-                <Button className=" font-bold px-8 py-3 rounded-xl h-auto">
-                  Try the Hotspot Editor Free
-                </Button>
-              </Link>
+              <p className="mt-4 text-sm leading-relaxed text-white/70">Already subscribed? Sign in to use your existing access. Available features depend on your selected mode and delivery method.</p>
             </div>
-          </div>
-        </div>
-      </section>
 
-      {/* ── Workflow ── */}
-      <section className="py-24 px-6 bg-white/[0.02] border-y border-white/10">
-        <div className="max-w-5xl mx-auto">
-          <h2 className="text-4xl font-black text-center mb-16">
-            A Clear Assessment Workflow
-          </h2>
-          <div className="grid sm:grid-cols-3 gap-8">
-            {[
-              { step: "01", title: "Build", detail: "Choose the question format, add text and media, then define scoring and feedback where appropriate." },
-              { step: "02", title: "Review", detail: "Use preview controls to check the learner experience before publishing or exporting the assessment." },
-              { step: "03", title: "Deliver", detail: "Publish within Course360™ or export a portable .quiz file for the delivery method that fits your program." },
-            ].map((item) => (
-              <Card key={item.step} className="bg-white/5 border-white/10">
-                <CardContent className="p-7 flex flex-col gap-4">
-                  <span className="text-sm font-black text-teal-400">{item.step}</span>
-                  <h3 className="text-lg font-bold text-white">{item.title}</h3>
-                  <p className="text-white/60 text-sm leading-relaxed">{item.detail}</p>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Pricing ── */}
-      <section id="pricing" className="py-24 px-6">
-        <div className="max-w-6xl mx-auto mb-8"><Course360LaunchPaidToolsOfferSelection app="quiz_creator" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} /></div>
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-12">
-            <Badge className="mb-4 bg-teal-500/20 text-teal-300 border-teal-500/30">
-              Simple Pricing
-            </Badge>
-            <h2 className="text-4xl font-black mb-4">Simple, Transparent Pricing</h2>
-            <p className="text-white/60 text-lg mb-8">
-              One plan. All features. 14-day free trial. No credit card required.
-            </p>
-            {/* Toggle */}
-            <div className="inline-flex items-center gap-3 bg-white/5 border border-white/10 rounded-full p-1">
-              <button
-                onClick={() => setBilling("monthly")}
-                className={`px-5 py-2 rounded-full text-sm font-medium transition-all ${
-                  billing === "monthly" ? "bg-teal-500 text-white" : "text-white/50 hover:text-white"
-                }`}
-              >
-                Monthly
-              </button>
-              <button
-                onClick={() => setBilling("annual")}
-                className={`px-5 py-2 rounded-full text-sm font-medium transition-all ${
-                  billing === "annual" ? "bg-teal-500 text-white" : "text-white/50 hover:text-white"
-                }`}
-              >
-                Annual{" "}
-                <span className="ml-1 text-xs bg-green-500/20 text-green-400 px-1.5 py-0.5 rounded-full">
-                  Billed upfront
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto mb-16">
-            {PLANS.map((plan) => (
-              <div
-                key={plan.id}
-                className={`relative rounded-2xl p-8 flex flex-col gap-6 border transition-all ${
-                  plan.highlight
-                    ? "bg-teal-500/10 border-teal-500/40 shadow-lg shadow-teal-500/10"
-                    : "bg-white/5 border-white/10"
-                }`}
-              >
-                {plan.highlight && (
-                  <div className="absolute -top-3 left-1/2 -translate-x-1/2">
-                    <Badge className="bg-teal-500 text-white border-0 px-4 text-xs font-bold">
-                      All Features Included
-                    </Badge>
-                  </div>
-                )}
-
-                <div>
-                  <h3 className="text-xl font-black text-white mb-1">{plan.name}</h3>
-                  {plan.monthlyPrice !== null && <p className="text-xs text-teal-200">Retained Desktop reference card. Purchase uses the selected mode and price above.</p>}
-                  <p className="text-white/50 text-sm">{plan.description}</p>
-                </div>
-
-                <div className="flex items-end gap-1">
-                  {plan.monthlyPrice !== null ? (
-                    <>
-                      <span className="text-4xl font-black text-white">
-                        {formatCourse360Dollars(billing === "monthly" ? plan.monthlyPrice : plan.annualPrice!)}
-                      </span>
-                      <span className="text-white/40 text-sm mb-1">/{billing === "monthly" ? "mo" : "yr"}</span>
-                      {billing === "annual" && (
-                        <span className="text-xs text-green-400 mb-1 ml-2">
-                          Billed upfront annually — save {formatCourse360Dollars(course360AnnualSavings("quiz_creator_desktop").amount)} vs. 12 monthly payments
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <span className="text-3xl font-black text-white">Custom</span>
-                  )}
-                </div>
-
-                <Link href={plan.id === "enterprise" ? "mailto:sales@course360.app" : course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
-                  <Button
-                    className={`w-full font-semibold rounded-xl py-3 h-auto ${
-                      plan.highlight
-                        ? "bg-teal-500 hover:bg-teal-400 text-white"
-                        : "bg-white/10 hover:bg-white/20 text-white border border-white/20"
-                    }`}
-                  >
-                    {plan.cta}
-                    <ChevronRight className="ml-1 w-4 h-4" />
-                  </Button>
-                </Link>
-
-                <ul className="flex flex-col gap-2">
-                  {plan.features.map((f) => (
-                    <li key={f} className="flex items-start gap-2 text-sm text-white/70">
-                      <CheckCircle2 className="w-4 h-4 text-teal-400 mt-0.5 shrink-0" />
-                      {f}
-                    </li>
-                  ))}
-                </ul>
+            <figure className="min-w-0 rounded-2xl border border-white/20 bg-white p-5 text-[#0b1d35] shadow-xl sm:p-7">
+              <figcaption className="mb-6 border-b border-[#0b1d35]/15 pb-4 text-sm font-semibold">Illustrative quiz preview — not an app demo</figcaption>
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wide">
+                <span>Knowledge check</span><span className="rounded bg-[#4ad9e0]/25 px-3 py-2">Multiple choice</span>
               </div>
-            ))}
-          </div>
-
-          {/* Comparison table */}
-          <div className="overflow-x-auto rounded-2xl border border-white/10">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-white/10 bg-white/5">
-                  <th className="text-left px-6 py-4 text-white/60 font-medium">Feature</th>
-                  <th className="text-center px-4 py-4 text-teal-400 font-bold">Course360™ Quiz Creator™</th>
-                  <th className="text-center px-4 py-4 text-white/40 font-medium">Google Forms</th>
-                  <th className="text-center px-4 py-4 text-white/40 font-medium">Typeform</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  ["Hotspot questions", true, false, false],
-                  ["Matching drag-and-drop", true, false, false],
-                  ["Encrypted portable file export", true, false, false],
-                  ["XLS import & export", true, false, false],
-                  ["Branching & conditional logic", true, false, true],
-                  ["Course360™ LMS™ integration", true, false, false],
-                  ["AI quiz generator", true, false, false],
-                  ["Starting price/mo", formatCourse360Dollars(COURSE360_PRICES.quiz_creator_desktop.monthly), "Free", "$25"],
-                ].map(([feature, qc, gf, tf], i) => (
-                  <tr
-                    key={i}
-                    className={`border-b border-white/5 ${i % 2 === 0 ? "" : "bg-white/[0.02]"}`}
-                  >
-                    <td className="px-6 py-3 text-white/70">{feature}</td>
-                    {[qc, gf, tf].map((val, j) => (
-                      <td key={j} className="px-4 py-3 text-center">
-                        {typeof val === "boolean" ? (
-                          val ? (
-                            <CheckCircle2 className="w-5 h-5 text-teal-400 mx-auto" />
-                          ) : (
-                            <span className="text-white/20">—</span>
-                          )
-                        ) : (
-                          <span className={j === 0 ? "text-teal-400 font-bold" : "text-white/40"}>
-                            {val}
-                          </span>
-                        )}
-                      </td>
-                    ))}
-                  </tr>
+              <p className="text-xl font-bold leading-snug">Which approach best checks a learner’s ability to apply a concept?</p>
+              <ul className="mt-5 space-y-3 text-sm">
+                {["Recall a definition", "Choose an action in a realistic scenario", "Repeat the lesson title"].map((answer, index) => (
+                  <li key={answer} className={`flex items-start gap-3 rounded-lg border p-4 ${index === 1 ? "border-[#24abbc] bg-[#4ad9e0]/15" : "border-[#0b1d35]/20"}`}>
+                    <span aria-hidden="true" className="mt-0.5 inline-block h-4 w-4 shrink-0 rounded-full border border-[#0b1d35]/50" />
+                    <span>{answer}</span>
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+              <div className="mt-5 border-l-4 border-[#24abbc] bg-[#0b1d35]/5 p-4 text-sm leading-relaxed"><strong>Feedback example:</strong> A realistic decision asks learners to apply what they know, not just recognize a phrase.</div>
+            </figure>
           </div>
-        </div>
-      </section>
+          <div className={`mt-12 ${SELECTOR_GUARDS}`}>
+            <Course360LaunchPaidToolsOfferSelection app="quiz_creator" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} />
+          </div>
+        </section>
 
-      {/* ── Final CTA ── */}
-      <section className="py-24 px-6 bg-gradient-to-b from-transparent to-teal-900/20">
-        <div className="max-w-3xl mx-auto text-center">
-          <div className="relative rounded-3xl border border-teal-500/30 bg-gradient-to-b from-teal-500/15 to-transparent p-12">
-            <div className="absolute inset-0 rounded-3xl bg-teal-500/5 blur-xl" />
-            <div className="relative">
-              <ListChecks className="w-12 h-12 text-teal-400 mx-auto mb-6" />
-              <h2 className="text-4xl font-black mb-6">
-                Start Building Better Assessments Today
-              </h2>
-              <p className="text-white/60 text-lg mb-10 leading-relaxed">
-                Join educators who have moved beyond basic quiz forms. Course360™ Quiz Creator™ gives you the
-                authoring power to build assessments that are as sophisticated as the subjects you teach.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                <Link href={course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing })}>
-                  <Button className=" font-bold text-lg px-10 py-4 rounded-xl h-auto">
-                    Start Your Free Trial
-                    <ArrowRight className="ml-2 w-5 h-5" />
-                  </Button>
-                </Link>
-                <Link href="/">
-                  <Button
-                    variant="outline"
-                    className="border-white/20 text-white hover:bg-white/10 text-lg px-10 py-4 rounded-xl h-auto"
-                  >
-                    <Users className="mr-2 w-5 h-5" />
-                    View Course360™
-                  </Button>
-                </Link>
-              </div>
-              <p className="text-white/30 text-sm mt-6">14-day free trial · No credit card required · Cancel anytime</p>
+        <section aria-labelledby="benefits-heading" className="border-y border-white/15 bg-white/[0.03] px-4 py-16 sm:px-6">
+          <div className="mx-auto max-w-6xl">
+            <p className="mb-3 text-sm font-semibold text-[#4ad9e0]">A workspace for assessment, not a whole school</p>
+            <h2 id="benefits-heading" className="max-w-2xl text-3xl font-bold sm:text-4xl">Make every question purposeful.</h2>
+            <div className="mt-9 grid gap-7 md:grid-cols-3">
+              {BENEFITS.map(({ icon: Icon, title, detail }) => (
+                <article key={title} className="min-w-0 border-t border-[#24abbc] pt-6">
+                  <Icon aria-hidden="true" className="mb-4 h-7 w-7 text-[#4ad9e0]" />
+                  <h3 className="text-xl font-semibold">{title}</h3>
+                  <p className="mt-3 leading-relaxed text-white/80">{detail}</p>
+                </article>
+              ))}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ── Footer ── */}
-      <footer className="border-t border-white/10 py-10 px-6">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-              <span className="text-lg font-black">
-              <span className="text-white">Course360™</span>
-              <span className="text-teal-400"> Quiz Creator</span>
-              <sup className="text-[10px] text-teal-400">™</sup>
-            </span>
-            <span className="text-white/30 text-sm">by Course360™</span>
+        <section id="formats" aria-labelledby="formats-heading" className="mx-auto max-w-6xl scroll-mt-6 px-4 py-16 sm:px-6">
+          <p className="mb-3 text-sm font-semibold text-[#4ad9e0]">Question formats</p>
+          <h2 id="formats-heading" className="text-3xl font-bold sm:text-4xl">Match the format to the learning goal.</h2>
+          <p className="mt-4 max-w-3xl leading-relaxed text-white/80">Start with these supported authoring formats. Choose the interaction that fits your subject, then review scoring and feedback for your intended delivery method.</p>
+          <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {QUESTION_FORMATS.map(({ name, detail }) => (
+              <article key={name} className="min-w-0 rounded-xl border border-white/20 p-6">
+                <CheckCircle2 aria-hidden="true" className="mb-4 h-5 w-5 text-[#4ad9e0]" />
+                <h3 className="text-lg font-semibold">{name}</h3>
+                <p className="mt-3 text-sm leading-relaxed text-white/80">{detail}</p>
+              </article>
+            ))}
+            <aside className="rounded-xl bg-[#24abbc]/15 p-6 sm:col-span-2">
+              <h3 className="text-lg font-semibold">More ways to ask</h3>
+              <p className="mt-3 text-sm leading-relaxed text-white/80">The authoring workspace also includes ordering, drag-and-drop, drag words, dropdown, numeric, Likert and essay formats, plus image labeling and comparison. Scoring and review behavior vary by question type; this is not a claim that every mode or delivery path has identical capabilities.</p>
+            </aside>
           </div>
-          <div className="flex items-center gap-6 text-white/40 text-sm">
-            <Link href="/" className="hover:text-white transition-colors">Course360™ Home</Link>
-            {COURSE360_PUBLIC_OFFERING.creator && (
-            <Link href="/creator-pro" className="hover:text-white transition-colors">Course360™ Creator™</Link>
-            )}
-            {COURSE360_PUBLIC_OFFERING.studio && (
-            <Link href="/studio-pro" className="hover:text-white transition-colors">Course360™ Studio™</Link>
-            )}
-            {COURSE360_PUBLIC_OFFERING.quizCreator && <Link href="/quiz-creator-pro" className="hover:text-white transition-colors">Quiz Creator</Link>}
-            <Link href="/login" className="hover:text-white transition-colors">Sign In</Link>
-            <Link href="/register" className="hover:text-white transition-colors">Register</Link>
+        </section>
+
+        <section aria-labelledby="workflow-heading" className="border-y border-white/15 bg-white/[0.03] px-4 py-16 sm:px-6">
+          <div className="mx-auto max-w-6xl">
+            <h2 id="workflow-heading" className="text-3xl font-bold sm:text-4xl">From learning goal to learner-ready quiz.</h2>
+            <ol className="mt-9 grid gap-7 md:grid-cols-3">
+              {[
+                ["01", "Build", "Choose your question types, add text and media, and configure answers, scoring and feedback. Web authoring supports up to 20 questions per quiz."],
+                ["02", "Review", "Use the quiz preview to check prompts, answer choices and feedback before publication. AI can assist with up to 20 multiple-choice or true/false questions from a topic plus a public URL."],
+                ["03", "Publish", "For native Course360™ course delivery, save and publish a supported quiz, then add it as a new quiz lesson in your selected school. Review the curriculum before enrolling learners."],
+              ].map(([step, title, detail]) => (
+                <li key={step} className="min-w-0">
+                  <p className="mb-3 text-sm font-semibold text-[#4ad9e0]">{step}</p>
+                  <h3 className="text-xl font-semibold">{title}</h3>
+                  <p className="mt-3 leading-relaxed text-white/80">{detail}</p>
+                </li>
+              ))}
+            </ol>
+            <aside aria-label="Native course delivery limits" className="mt-10 rounded-xl border border-[#24abbc]/50 p-6">
+              <h3 className="text-lg font-semibold">Native course publishing has explicit limits.</h3>
+              <p className="mt-3 leading-relaxed text-white/80">Native enrolled delivery has a 500-question snapshot ceiling and does not support advanced branching or question draws. Disable branching and draw settings before native course assignment; your advanced configuration is preserved in the authoring workspace. This ceiling does not increase the standalone Web authoring limit of 20 questions per quiz.</p>
+              <p className="mt-3 leading-relaxed text-white/80">Native course assignment requires the appropriate school access and a published quiz. It creates a new lesson; it does not publish your course or replace an existing lesson. An LMS subscription and Quiz Creator access remain separate.</p>
+            </aside>
           </div>
-          <p className="text-white/30 text-xs">© {new Date().getFullYear()} Course360™. All rights reserved. <a href="https://soundmedianow.com/" target="_blank" rel="noopener noreferrer" className="underline hover:opacity-80 transition-opacity">a SoundMedia, Inc. brand</a></p>
+        </section>
+
+        <section id="pricing" aria-labelledby="pricing-heading" className="mx-auto max-w-6xl scroll-mt-6 px-4 py-16 sm:px-6">
+          <div className="max-w-3xl">
+            <p className="mb-3 text-sm font-semibold text-[#4ad9e0]">Quiz Creator pricing</p>
+            <h2 id="pricing-heading" className="text-3xl font-bold sm:text-4xl">Your quiz tool. Your access choice.</h2>
+            <p className="mt-4 leading-relaxed text-white/80">Choose Web, Desktop or Bundle — Web + Desktop, then monthly or annual billing. The selector shows the price for your choice. Quiz Creator is a separate subscription, not automatically included with a Course360™ LMS plan.</p>
+          </div>
+          <div className="my-8 grid gap-4 md:grid-cols-3">
+            {[
+              ["Web", "For browser-based authoring", "Author in your browser with up to 20 questions per quiz."],
+              ["Desktop", "For a desktop access choice", "Desktop alone does not unlock browser authoring. Confirm the supported signed installer with the owner before purchase."],
+              ["Bundle", "For Web + Desktop access", "Includes both access modes. The Web question limit still applies to browser authoring; desktop installation must be confirmed separately."],
+            ].map(([name, audience, detail]) => (
+              <article key={name} className="min-w-0 rounded-xl border border-white/20 p-6">
+                <h3 className="text-xl font-semibold">{name}</h3>
+                <p className="mt-2 text-sm font-semibold text-[#4ad9e0]">{audience}</p>
+                <p className="mt-3 text-sm leading-relaxed text-white/80">{detail}</p>
+              </article>
+            ))}
+          </div>
+          <div className={SELECTOR_GUARDS}>
+            <Course360LaunchPaidToolsOfferSelection app="quiz_creator" tier={accessTier} onTier={setAccessTier} interval={billing} onInterval={setBilling} />
+          </div>
+          <div className="mt-6 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+            <Link href={purchasePath} className={PRIMARY}>Continue with selected Quiz Creator access <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" /></Link>
+            <p className="max-w-xl text-sm leading-relaxed text-white/80">The 14-day trial requires a payment method and server-confirmed eligibility. Annual billing charges the full yearly amount upfront. Review the actual checkout disclosure before payment.</p>
+          </div>
+        </section>
+
+        <section aria-labelledby="lms-heading" className="border-y border-[#24abbc]/40 bg-[#24abbc]/10 px-4 py-12 sm:px-6">
+          <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 md:flex-row md:items-center">
+            <div className="max-w-2xl">
+              <p className="mb-3 text-sm font-semibold text-[#4ad9e0]">Two tools. Different jobs.</p>
+              <h2 id="lms-heading" className="text-2xl font-bold sm:text-3xl">Need a home for your education business?</h2>
+              <p className="mt-4 leading-relaxed text-white/80">Course360™ LMS is the separate platform for courses and learner management. Explore it when you need a learning business platform, not just a quiz-authoring tool.</p>
+            </div>
+            <Link href="/" className={`${SECONDARY} shrink-0`}>Explore Course360™ LMS <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>
+          </div>
+        </section>
+      </main>
+
+      <footer className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+        <div className="flex flex-col justify-between gap-6 sm:flex-row sm:flex-wrap">
+          <div><p className="font-bold">Course360™ <span className="text-[#4ad9e0]">Quiz Creator</span></p><p className="mt-2 text-sm text-white/75">Focused quiz and assessment authoring.</p></div>
+          <nav aria-label="Quiz Creator footer" className="flex flex-wrap gap-2">
+            <Link href="/" className={LINK}>Course360™ LMS</Link>
+            <Link href="/quiz-creator-pro" className={LINK}>Quiz Creator</Link>
+            <Link href="/help" className={LINK}>Help</Link>
+            <Link href="/login" className={LINK}>Sign in</Link>
+          </nav>
+        </div>
+        <div className="mt-6 flex flex-col justify-between gap-3 border-t border-white/15 pt-5 text-sm text-white/75 sm:flex-row sm:flex-wrap sm:items-center">
+          <p>© {new Date().getFullYear()} Course360™. All rights reserved.</p>
+          <a href="https://www.soundmedianow.com" target="_blank" rel="noreferrer" className={`${LINK} px-0 underline underline-offset-4`}>Designed by SoundMedia, Inc.</a>
         </div>
       </footer>
     </div>

@@ -7,6 +7,7 @@ import superjson from "superjson";
 import { getLoginUrl } from "./const";
 import { isCourse360PlatformRoot } from "./lib/platformRoot";
 import { isCourse360AccountSetupEntry } from "./lib/course360AccountSetupEntry";
+import { isCourse360QuizMarketingEntry } from "./lib/course360QuizMarketingEntry";
 
 function AppLoadFallback() {
   return (
@@ -44,6 +45,9 @@ const DeferredApp = lazy(async () => {
   try {
     if (isCourse360AccountSetupEntry(window.location)) {
       return await import("./pages/auth/AccountSetupPage");
+    }
+    if (isCourse360QuizMarketingEntry(window.location)) {
+      return await import("./pages/QuizCreatorLandingPage");
     }
     return isCourse360PlatformRoot(window.location)
       ? await import("./pages/LandingPage")

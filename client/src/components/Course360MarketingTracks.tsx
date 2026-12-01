@@ -11,26 +11,26 @@ export function Course360SchoolTrack() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid gap-10 lg:grid-cols-2 items-center">
         <div>
           <p className="text-sm font-bold uppercase tracking-widest c360-text mb-4">LMS · Learning Delivery Platform</p>
-          <h2 id="school-track-heading" className="text-4xl sm:text-5xl font-extrabold tracking-tight text-slate-900 mb-5">Run Your School</h2>
+          <h2 id="school-track-heading" className="text-4xl sm:text-5xl font-extrabold tracking-tight text-slate-900 mb-5">Stop Piecing Together Your Education Business.</h2>
           <p className="text-lg leading-relaxed text-slate-600 mb-6">
-            Your school is more than a collection of course files. Bring your catalog, learners,
-            enrollments, sales, and reporting into an organization-owned learning workspace.
+            Your expertise deserves more than a folder of course files. Bring your courses, learners,
+            enrollments and reporting together in a learning experience that feels like your business.
           </p>
           <p className="text-base leading-relaxed text-slate-600 mb-8">
-            Deliver the content you already own, manage who can learn, and follow their progress.
-            Your school's identity stays separate from Course360™'s public platform branding.
+            Build a recognizable learning brand, create new ways to share what you know and support
+            your learners from their first lesson to their next milestone. Your knowledge stays at the center.
           </p>
           <a href="#pricing" className="inline-flex items-center gap-2 rounded-xl c360-action px-6 py-3 font-semibold text-white c360-hover-action focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 c360-focus-outline">
-            Compare school plans <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            Compare LMS plans <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </a>
         </div>
         <div className="rounded-2xl border c360-aqua-border bg-white p-7 sm:p-9 shadow-sm">
-          <h3 className="font-bold text-xl text-slate-900 mb-6">The operating side of online education</h3>
+          <h3 className="font-bold text-xl text-slate-900 mb-6">Simplify the Technology Behind Your Teaching.</h3>
           <ul className="space-y-5">
             {[
-              [BookOpen, "Deliver your catalog", "Organize lessons, resources, SCORM, and HTML5 learning in your school."],
-              [Users, "Manage and enroll learners", "Invite members, manage groups, and control access to your courses."],
-              [CheckCircle2, "Sell access and report progress", "Offer course and membership access, then review completions and quiz results."],
+              [BookOpen, "Create learning worth coming back to", "Bring lessons, resources, SCORM and HTML5 content into an organized course catalog."],
+              [Users, "Make every learner feel connected", "Welcome learners, organize groups and guide access to the courses that fit their goals."],
+              [CheckCircle2, "Build your next opportunity", "Offer courses and memberships, then use progress and completion insights to improve the experience."],
             ].map(([Icon, title, description]) => {
               const TrackIcon = Icon as typeof BookOpen;
               return <li key={String(title)} className="flex items-start gap-4">
@@ -40,7 +40,7 @@ export function Course360SchoolTrack() {
             })}
           </ul>
           <p className="text-sm text-slate-600 mt-7 border-t border-slate-100 pt-5">
-            Choose Starter, Builder, or Pro for your school. White-label branding is a Pro feature,
+            Choose Starter, Builder, or Pro for your education business. White-label branding is a Pro feature,
             not a Builder feature. Plan limits and feature availability still apply.
           </p>
         </div>
