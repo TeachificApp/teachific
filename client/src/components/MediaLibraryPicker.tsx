@@ -8,6 +8,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
@@ -17,14 +18,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Loader2, Upload, Image, Film, FileText, X, Check, Tag, Search } from "lucide-react";
+import { Loader2, Upload, Image, Film, Music, FileText, X, Check, Tag, Search } from "lucide-react";
 import { toast } from "sonner";
 import { parseCourse360MediaTags } from "@/lib/course360MediaLibrary";
 
 export type MediaItem = {
   id: number;
+  orgId?: number;
   url: string;
   filename: string;
+  altText?: string | null;
   mimeType: string;
   tags: string[];
   fileSize: number;
@@ -34,7 +37,7 @@ export type MediaItem = {
 interface MediaLibraryPickerProps {
   orgId: number;
   onSelect: (item: MediaItem) => void;
-  accept?: "image" | "video" | "all";
+  accept?: "image" | "audio" | "video" | "all";
   trigger?: React.ReactNode;
 }
 
@@ -47,26 +50,36 @@ function formatBytes(bytes: number) {
 function MediaIcon({ mimeType, className }: { mimeType: string; className?: string }) {
   if (mimeType.startsWith("image/")) return <Image className={className} />;
   if (mimeType.startsWith("video/")) return <Film className={className} />;
+  if (mimeType.startsWith("audio/")) return <Music className={className} />;
   return <FileText className={className} />;
 }
 
-export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }: MediaLibraryPickerProps) {
+// A school/type switch unmounts every old selection, upload control and dialog.
+export function MediaLibraryPicker(props: MediaLibraryPickerProps) {
+  return <ScopedMediaLibraryPicker key={`${props.orgId}:${props.accept ?? "all"}`} {...props} />;
+}
+
+function ScopedMediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }: MediaLibraryPickerProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | "image" | "video" | "document">("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "image" | "audio" | "video" | "document">(accept);
   const [tagFilter, setTagFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 30;
   const [selected, setSelected] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
   const [newTagInput, setNewTagInput] = useState<Record<number, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data: mediaResult, refetch } = trpc.forms.media.list.useQuery(
-    { orgId },
+  const { data: mediaResult, refetch, isLoading, isFetching, error } = trpc.forms.media.list.useQuery(
+    { orgId, page, pageSize, mimeType: ["image", "audio", "video"].includes(typeFilter) ? `${typeFilter}/` : undefined, tag: tagFilter || undefined },
     { enabled: open }
   );
   // Retain old array fixtures while honoring the actual paginated server API.
   const rawItems = Array.isArray(mediaResult) ? mediaResult : mediaResult?.items ?? [];
   const mediaItems = rawItems.map((item: any) => ({ ...item, tags: parseCourse360MediaTags(item.tags) })) as MediaItem[];
+  const total = Array.isArray(mediaResult) ? mediaResult.length : mediaResult?.total ?? 0;
+  const busy = isLoading || isFetching;
   const uploadMutation = trpc.forms.media.upload.useMutation({
     onSuccess: () => { refetch(); setUploading(false); toast.success("File uploaded to media library"); },
     onError: (e) => { setUploading(false); toast.error(e.message); },
@@ -80,20 +93,28 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
 
   const items = (mediaItems as MediaItem[]).filter((item) => {
     const matchesSearch = !search || item.filename.toLowerCase().includes(search.toLowerCase());
+    const matchesSchool = item.orgId === undefined || item.orgId === orgId;
+    const matchesAccept = accept === "all" || item.mimeType.startsWith(`${accept}/`);
     const matchesType =
       typeFilter === "all" ||
       (typeFilter === "image" && item.mimeType.startsWith("image/")) ||
+      (typeFilter === "audio" && item.mimeType.startsWith("audio/")) ||
       (typeFilter === "video" && item.mimeType.startsWith("video/")) ||
-      (typeFilter === "document" && !item.mimeType.startsWith("image/") && !item.mimeType.startsWith("video/"));
+      (typeFilter === "document" && !item.mimeType.startsWith("image/") && !item.mimeType.startsWith("video/") && !item.mimeType.startsWith("audio/"));
     const matchesTag = !tagFilter || item.tags?.includes(tagFilter);
-    return matchesSearch && matchesType && matchesTag;
+    return matchesSchool && matchesAccept && matchesSearch && matchesType && matchesTag;
   });
 
-  const allTags = Array.from(new Set((mediaItems as MediaItem[]).flatMap((i) => i.tags ?? [])));
+  const allTags = Array.from(new Set([...mediaItems.flatMap((i) => i.tags ?? []), ...(tagFilter ? [tagFilter] : [])]));
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (accept !== "all" && !file.type.startsWith(`${accept}/`)) {
+      toast.error(`Choose an ${accept} file for this attachment.`);
+      e.target.value = "";
+      return;
+    }
     setUploading(true);
     const reader = new FileReader();
     reader.onload = () => {
@@ -112,7 +133,8 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
   };
 
   const handleSelect = () => {
-    const item = (mediaItems as MediaItem[]).find((i) => i.id === selected);
+    if (busy || error) return;
+    const item = items.find((i) => i.id === selected);
     if (item) {
       onSelect(item);
       setOpen(false);
@@ -126,21 +148,21 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
     const item = (mediaItems as MediaItem[]).find((i) => i.id === itemId);
     if (!item) return;
     const newTags = [...(item.tags ?? []), tag];
-    updateTagsMutation.mutate({ id: itemId, tags: newTags });
+    updateTagsMutation.mutate({ id: itemId, orgId, tags: newTags });
     setNewTagInput((prev) => ({ ...prev, [itemId]: "" }));
   };
 
   const removeTag = (itemId: number, tag: string) => {
     const item = (mediaItems as MediaItem[]).find((i) => i.id === itemId);
     if (!item) return;
-    updateTagsMutation.mutate({ id: itemId, tags: (item.tags ?? []).filter((t) => t !== tag) });
+    updateTagsMutation.mutate({ id: itemId, orgId, tags: (item.tags ?? []).filter((t) => t !== tag) });
   };
 
   const acceptAttr =
-    accept === "image" ? "image/*" : accept === "video" ? "video/*" : "image/*,video/*,application/pdf,.doc,.docx";
+    accept !== "all" ? `${accept}/*` : "image/*,audio/*,video/*,application/pdf,.doc,.docx";
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(value) => { setOpen(value); setSelected(null); }}>
       <DialogTrigger asChild>
         {trigger ?? (
           <Button variant="outline" size="sm" className="gap-1.5">
@@ -152,6 +174,7 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
       <DialogContent className="max-w-4xl h-[80vh] flex flex-col p-0">
         <DialogHeader className="px-6 pt-6 pb-0 shrink-0">
           <DialogTitle>Media Library</DialogTitle>
+          <DialogDescription>Browse and insert files from your selected school's main-account library.</DialogDescription>
         </DialogHeader>
 
         {/* Toolbar */}
@@ -159,25 +182,26 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
           <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Search files..."
+              placeholder="Search files on this page..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setSelected(null); }}
               className="pl-8 h-8 text-sm"
             />
           </div>
-          <Select value={typeFilter} onValueChange={(v: any) => setTypeFilter(v)}>
+          {accept === "all" && <Select value={typeFilter} onValueChange={(v: any) => { setTypeFilter(v); setPage(1); setSelected(null); }}>
             <SelectTrigger className="h-8 text-xs w-32">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All types</SelectItem>
               <SelectItem value="image">Images</SelectItem>
+              <SelectItem value="audio">Audio</SelectItem>
               <SelectItem value="video">Videos</SelectItem>
               <SelectItem value="document">Documents</SelectItem>
             </SelectContent>
-          </Select>
+          </Select>}
           {allTags.length > 0 && (
-            <Select value={tagFilter || "all"} onValueChange={(v) => setTagFilter(v === "all" ? "" : v)}>
+            <Select value={tagFilter || "all"} onValueChange={(v) => { setTagFilter(v === "all" ? "" : v); setPage(1); setSelected(null); }}>
               <SelectTrigger className="h-8 text-xs w-36">
                 <SelectValue placeholder="All tags" />
               </SelectTrigger>
@@ -202,10 +226,13 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
 
         {/* Grid */}
         <div className="flex-1 overflow-auto px-6 py-4">
-          {items.length === 0 ? (
+          <p className="mb-3 text-xs text-muted-foreground">School #{orgId} · Filename search and document filtering apply to this page. Browse older files with Next page. Tags shown are from this page; selected tag filters apply across pages.</p>
+          {error ? <div role="alert" className="text-sm text-destructive">{error.message}<Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button></div>
+          : busy ? <p role="status" className="text-sm text-muted-foreground">Loading library files…</p>
+          : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
               <Image className="h-12 w-12 opacity-30" />
-              <p className="text-sm">No files yet. Upload your first file above.</p>
+              <p className="text-sm">No matching files on this page. Try another page, change filters, or upload a file above.</p>
             </div>
           ) : (
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3">
@@ -214,10 +241,15 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
                 return (
                   <div
                     key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Select ${item.filename}`}
+                    aria-pressed={isSelected}
                     className={`group relative border rounded-lg overflow-hidden cursor-pointer transition-all ${
                       isSelected ? "border-primary ring-2 ring-primary/30" : "border-border hover:border-primary/50"
                     }`}
                     onClick={() => setSelected(isSelected ? null : item.id)}
+                    onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setSelected(isSelected ? null : item.id); } }}
                   >
                     {/* Thumbnail */}
                     <div className="aspect-square bg-muted flex items-center justify-center overflow-hidden">
@@ -238,7 +270,8 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
                     {/* Delete button */}
                     <button
                       className="absolute top-1 left-1 bg-background/80 rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                      onClick={(e) => { e.stopPropagation(); deleteMutation.mutate({ id: item.id }); }}
+                      aria-label={`Delete ${item.filename}`}
+                      onClick={(e) => { e.stopPropagation(); setSelected(null); deleteMutation.mutate({ id: item.id, orgId }); }}
                     >
                       <X className="h-3 w-3 text-destructive" />
                     </button>
@@ -293,10 +326,12 @@ export function MediaLibraryPicker({ orgId, onSelect, accept = "all", trigger }:
 
         {/* Footer */}
         <div className="px-6 py-4 border-t border-border flex items-center justify-between shrink-0">
-          <span className="text-sm text-muted-foreground">{items.length} file{items.length !== 1 ? "s" : ""}</span>
-          <div className="flex gap-2">
+          <span className="text-sm text-muted-foreground">{items.length} shown · {total} matching type/tag · Page {page} of {Math.max(1, Math.ceil(total / pageSize))}</span>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={page <= 1 || busy} onClick={() => { setPage(p => p - 1); setSelected(null); }}>Previous page</Button>
+            <Button variant="outline" disabled={page * pageSize >= total || busy || !!error} onClick={() => { setPage(p => p + 1); setSelected(null); }}>Next page</Button>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button onClick={handleSelect} disabled={!selected}>
+            <Button onClick={handleSelect} disabled={!items.some(i => i.id === selected) || busy || !!error}>
               Insert Selected
             </Button>
           </div>

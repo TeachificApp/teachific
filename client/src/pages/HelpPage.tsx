@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { COURSE360_PUBLIC_OFFERING } from "@shared/course360PublicOffering";
 import { Link } from "wouter";
 import { ChevronDown, ChevronUp, Mail, MessageCircle, BookOpen, Video, Layers, HelpCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -91,6 +92,18 @@ const FAQS = [
   },
 ];
 
+// Historical creative-tool definitions above remain intact, but are not public FAQs.
+const PUBLIC_FAQS = [
+  ...FAQS.filter(cat => cat.category !== "Creative Tools" || COURSE360_PUBLIC_OFFERING.studio || COURSE360_PUBLIC_OFFERING.creator),
+  ...(COURSE360_PUBLIC_OFFERING.quizCreator ? [{
+    category: "Quiz Creator",
+    items: [
+      { q: "Is Quiz Creator included with my LMS school plan?", a: "No. Course360™ Quiz Creator is a separate paid add-on with its own subscription. Choose an LMS plan to deliver and manage your school, and add Quiz Creator separately when you need dedicated assessment authoring." },
+      { q: "Where can I explore Quiz Creator?", a: "Visit /quiz-creator-pro for Quiz Creator access modes, approved monthly and annual pricing, and purchase options. Web authoring supports up to 20 questions per quiz; delivery and export limits vary by workflow. Review the current purchase clarification before checkout." },
+    ],
+  }] : []),
+];
+
 function FAQItem({ q, a }: { q: string; a: string }) {
   const [open, setOpen] = useState(false);
   return (
@@ -112,7 +125,7 @@ function FAQItem({ q, a }: { q: string; a: string }) {
 export default function HelpPage() {
   const [search, setSearch] = useState("");
 
-  const filtered = FAQS.map((cat) => ({
+  const filtered = PUBLIC_FAQS.map((cat) => ({
     ...cat,
     items: cat.items.filter(
       (item) =>
@@ -149,7 +162,9 @@ export default function HelpPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-12">
           {[
             { icon: BookOpen, label: "Courses & Content", href: "#Courses & Content" },
-            { icon: Layers, label: "Creative Tools", href: "#Creative Tools" },
+            // Keep the former public help shortcut reversible with the same policy.
+            ...(COURSE360_PUBLIC_OFFERING.studio || COURSE360_PUBLIC_OFFERING.creator ? [{ icon: Layers, label: "Creative Tools", href: "#Creative Tools" }] : []),
+            ...(COURSE360_PUBLIC_OFFERING.quizCreator ? [{ icon: Layers, label: "Quiz Creator", href: "#Quiz Creator" }] : []),
             { icon: HelpCircle, label: "Account & Billing", href: "#Account & Billing" },
             { icon: Video, label: "Technical", href: "#Technical" },
           ].map(({ icon: Icon, label, href }) => (

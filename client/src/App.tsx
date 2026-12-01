@@ -4,6 +4,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import DashboardLayout from "@/components/DashboardLayout";
 import NotFound from "@/pages/NotFound";
 import { Route, Switch } from "wouter";
+import { useLocation } from "wouter";
+import { Course360PrivateToolRoute } from "@/components/Course360PrivateToolRoute";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -226,7 +228,9 @@ const AUTH_PATHS = ["/login", "/register", "/account-setup", "/forgot-password",
 
 // Bare routes — no admin sidebar (share links, embeds, auth pages, student player)
 function BareRouter() {
+  const [privateToolPath] = useLocation();
   return (
+    <Course360PrivateToolRoute pathname={privateToolPath}>
       <Switch>
         <Route path="/embed/:id" component={EmbedPage} />
         <Route path="/widget/:token" component={WidgetRenderer} />
@@ -311,6 +315,7 @@ function BareRouter() {
         <Route path="/school/:orgSlug/quiz/:shareToken" component={PublicQuizPlayerPage} />
         <Route path="/quiz/:shareToken" component={PublicQuizPlayerPage} />
       </Switch>
+    </Course360PrivateToolRoute>
   );
 }
 
@@ -818,7 +823,7 @@ function Router() {
     // blueprint referral links always include ?ref=1 in the URL they generate.
     // Special platform subdomains — not org school portals
     if (subdomain === "studio-app") {
-      return <StudioDashboard />;
+      return <Course360PrivateToolRoute pathname={window.location.pathname} forcedApp="studio"><StudioDashboard /></Course360PrivateToolRoute>;
     }
     const isBlueprintReferral = window.location.search.includes('ref=1') || 
       window.location.pathname === '/' && window.location.search.includes('blueprint');

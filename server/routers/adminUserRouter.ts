@@ -66,6 +66,7 @@ import { requireCustomerAdminScope, loadCustomerBillingSnapshots, scheduleCustom
 import { getCustomerAccountSubscriptions } from "../lib/customerAccountSubscriptions";
 import { course360LaunchTenantIdentityGuard, course360LaunchTenantOwnerGuard } from "../lib/course360LaunchTenantSecurity";
 import { course360LaunchCorrectiveLockUsers, course360LaunchCorrectivePlatformTarget, course360LaunchCorrectiveIdentityGuard, course360LaunchCorrectiveSchoolAuthority } from "../lib/course360LaunchCorrectiveSecurity";
+import { course360PrivateToolProcedures } from "../course360PrivateToolProcedures";
 const BCRYPT_ROUNDS = 12;
 /** Verify the caller is a platform admin or org admin */
 async function assertAdmin(ctx: { user: { id: number; role: string } }) {
@@ -102,6 +103,7 @@ function assertPlatformAdmin(role: string) {
   }
 }
 export const adminUserRouter = router({
+  ...course360PrivateToolProcedures,
   // Customer self-service read. No admin permission, client org ID or email lookup.
   mySubscriptions: protectedProcedure.query(({ ctx }) => getCustomerAccountSubscriptions(ctx.user, ctx.req)),
   // ─── Core user detail ─────────────────────────────────────────────────────

@@ -10,9 +10,17 @@ import { Course360CheckoutConsent } from "./Course360CheckoutConsent";
 import { useCourse360CheckoutConsent } from "@/hooks/useCourse360CheckoutConsent";
 import { isCourse360StripeCheckoutUrl } from "./Course360CrossToolCheckout";
 import type { Course360CheckoutAcknowledgement } from "@shared/course360CheckoutConsent";
+import { course360IsPublicAppPurchase } from "@shared/course360PublicOffering";
 
 /** Additional SKU panel; existing marketing cards/copy/amounts remain untouched. */
 export function Course360AppSkuSelector({ app }: { app: Course360PurchaseApp }) {
+  // Keep the legacy selector reversible, but do not mount even its query/consent
+  // hooks for a private app injected by an old page, link, or saved intent.
+  if (!course360IsPublicAppPurchase(app)) return null;
+  return <Course360PublicAppSkuSelector app={app} />;
+}
+
+function Course360PublicAppSkuSelector({ app }: { app: Course360PurchaseApp }) {
   const { user } = useAuth();
   const [initial] = useState(() => readCourse360AppPurchaseIntent(app, window.location.search));
   const [tier, setTier] = useState<Course360PurchaseTier>(initial?.tier ?? "desktop");

@@ -110,6 +110,8 @@ import {
   assertCourse360BuilderLesson as assertLessonOwnership,
 } from "../lib/course360BuilderSchoolScope";
 import { course360BuilderTemplateOwnership, assertCourse360BuilderTemplate } from "../lib/course360BuilderTemplateOwnership";
+import { readNativeQuizConfig } from "../lib/quizNativeConfigRuntime";
+import { course360QuizStructureError } from "../lib/course360QuizTextReplacement";
 async function assertAdmin(ctx: { user: { id: number; role: string } }) {
   await requireCourse360BuilderSchool(ctx);
 }
@@ -124,9 +126,19 @@ async function assertStandaloneQuizForCourse(db: any, courseId: number, standalo
   if (!standaloneQuizId) return;
   const [course] = await db.select({ orgId: lmsCourses.orgId }).from(lmsCourses).where(eq(lmsCourses.id, courseId)).limit(1);
   const [quiz] = course?.orgId
-    ? await db.select({ id: quizzes.id }).from(quizzes).where(and(eq(quizzes.id, standaloneQuizId), eq(quizzes.orgId, course.orgId))).limit(1)
+    ? await db.select().from(quizzes).where(and(eq(quizzes.id, standaloneQuizId), eq(quizzes.orgId, course.orgId))).limit(1)
     : [];
-  if (!quiz) throw new TRPCError({ code: "FORBIDDEN", message: "The selected quiz belongs to another organisation." });
+  if (!quiz || quiz.orgId !== course.orgId) throw new TRPCError({ code: "FORBIDDEN", message: "The selected quiz belongs to another organisation." });
+  if (quiz.isPublished !== true) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Publish the selected Quiz Creator quiz before attaching it to a course. Share visibility alone does not enable course attempts." });
+  const config = readNativeQuizConfig(quiz);
+  const native = config.meta.nativeRevision > 0 || config.questions.some(q => typeof q?.id === "string" && typeof q?.type === "string");
+  if (native) {
+    if (config.meta.branchingEnabled || config.meta.drawConfig?.enabled) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Native course branching and question draws are not supported yet. Disable them before attaching this quiz." });
+    const ids = config.questions.map(q => q?.id);
+    if (!ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !id || id.length > 255 || ["__proto__", "constructor", "prototype"].includes(id)) || new Set(ids).size !== ids.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Native quiz question identifiers are invalid." });
+    const validation = course360QuizStructureError(config.questions);
+    if (validation) throw new TRPCError({ code: "BAD_REQUEST", message: validation });
+  }
 }
 
 function isPlatformAdministrator(role: string) {

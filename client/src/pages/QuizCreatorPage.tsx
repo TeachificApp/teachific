@@ -19,6 +19,7 @@ import { getCourse360MediaLibraryHref } from "@/lib/course360MediaLibrary";
 
 import { useQuizCurrentCloudSave } from "@/quiz-creator/lib/useQuizCurrentCloudSave";
 import { QuizDraftRecoveryRuntime } from "@/quiz-creator/components/QuizDraftRecoveryRuntime";
+import { Course360QuizCoursePublish } from "@/components/Course360QuizCoursePublish";
 
 type RightPanel = null | "branding" | "analytics";
 
@@ -79,6 +80,7 @@ export default function QuizCreatorPage() {
       />
 
       <QuizDraftRecoveryRuntime />
+      <Course360QuizCoursePublish />
       <div className="flex flex-1 overflow-hidden">
         <QuestionList />
         <QuestionEditor />

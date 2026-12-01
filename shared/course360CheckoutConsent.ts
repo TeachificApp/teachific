@@ -6,7 +6,7 @@ const identity = { name: z.string().trim().min(1).max(100), email: z.string().tr
 export const course360CheckoutDisclosureRequestSchema = z.discriminatedUnion("target", [
   z.object({ ...common, ...identity, target: z.literal("new_school"), product: z.literal("platform"), selection: z.enum(["starter", "builder", "pro"]), blueprintInstallToken: z.string().min(32).max(255).optional() }).strict(),
   z.object({ ...common, target: z.literal("school"), product: z.literal("platform"), selection: z.enum(["starter", "builder", "pro"]) }).strict(),
-  z.object({ ...common, target: z.literal("standalone"), product: z.enum(["studio", "creator", "quiz_creator"]), selection: z.enum(["web", "desktop", "bundle"]) }).strict(),
+  z.object({ ...common, target: z.literal("standalone"), product: z.enum(["studio", "creator", "quiz_creator"]), selection: z.enum(["web", "desktop", "bundle"]), orgId: z.number().int().positive().optional() }).strict(),
   z.object({ ...common, ...identity, target: z.literal("package_new_school"), product: z.literal("package"), selection: z.enum(["builder_creator_web", "pro_creator_web"]) }).strict(),
   z.object({ ...common, target: z.literal("package_existing_school"), product: z.literal("package"), selection: z.enum(["builder_creator_web", "pro_creator_web"]) }).strict(),
 ]);

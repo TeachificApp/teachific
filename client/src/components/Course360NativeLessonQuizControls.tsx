@@ -1,14 +1,10 @@
 import { Button } from "@/components/ui/button";
+import { course360NativeMediaUrl } from "@shared/course360NativeQuizPresentation";
+import { Course360NativeQuizImage as Image, Course360NativeQuizQuestionMedia, course360NativeBackgroundStyle } from "./Course360NativeQuizPresentation";
+export { course360NativeMediaUrl } from "@shared/course360NativeQuizPresentation";
 
 const mapAnswer = (value: unknown): Record<string, string> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, string> : {};
 const arrayAnswer = (value: unknown): string[] => Array.isArray(value) ? value as string[] : [];
-export function course360NativeMediaUrl(raw: unknown) {
-  if (typeof raw !== "string") return undefined;
-  if (/^data:image\/(png|jpeg|gif|webp);base64,[a-zA-Z0-9+/=]+$/.test(raw)) return raw;
-  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
-  try { const url = new URL(raw); return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? raw : undefined; } catch { return undefined; }
-}
-function Image({ url, alt = "Question image" }: { url: unknown; alt?: string }) { const safe = course360NativeMediaUrl(url); return safe ? <img src={safe} alt={alt} className="max-h-64 max-w-full rounded-lg object-contain" /> : null; }
 
 /** Controlled native renderer: never reads answer keys, never calculates grades, no conversion to bank IDs. */
 export function Course360NativeLessonQuizControls({ question: q, answer, onAnswer, disabled = false }: { question: any; answer: unknown; onAnswer: (value: any) => void; disabled?: boolean }) {
@@ -45,5 +41,5 @@ export function Course360NativeLessonQuizControls({ question: q, answer, onAnswe
     case "info_slide": controls = <p className="text-xs text-gray-500">Unscored activity</p>; break;
     default: controls = <p role="alert">This question type requires instructor support.</p>;
   }
-  return <fieldset disabled={disabled} className="space-y-4"><legend className="mb-3 text-sm font-medium leading-relaxed text-gray-800">{q.stem ?? "Question"}</legend><Image url={q.image?.url} alt={q.image?.alt} />{controls}</fieldset>;
+  return <div className="rounded-lg p-3" style={course360NativeBackgroundStyle(q)}><fieldset disabled={disabled} className="space-y-4"><legend className="mb-3 text-sm font-medium leading-relaxed">{q.stem ?? "Question"}{q.required === true && <span className="ml-2 text-xs">Required</span>}</legend><Course360NativeQuizQuestionMedia question={q} />{controls}</fieldset></div>;
 }

@@ -86,6 +86,7 @@ import { ProductSwitcher } from "./ProductSwitcher";
 import { OrgSwitcher } from "./OrgSwitcher";
 import { COURSE360_PLATFORM_LOGO_ALT, COURSE360_PLATFORM_LOGO_URL } from "@/config/platformBrand";
 import { course360LaunchOwnerCanManageSchool } from "@/lib/course360LaunchOwnerNavigation";
+import { useCourse360ToolNavigation } from "@/hooks/useCourse360ToolNavigation";
 
 // ─── Impersonation Banner ────────────────────────────────────────────────────
 function ImpersonationBanner({ userName }: { userName: string }) {
@@ -476,6 +477,7 @@ function DashboardLayoutContent({
   const isMobile = useIsMobile();
   const isAdmin = user?.role === "site_admin" || user?.role === "site_owner";
   const isOwner = user?.role === "site_owner";
+  const { hasStudio } = useCourse360ToolNavigation();
 
   // Resolve Preview and organization-home links from the active organization.
   const { orgId, orgs: activeOrgs } = useOrgScope();
@@ -562,7 +564,8 @@ function DashboardLayoutContent({
     }) ?? allItems.find((i) => i.path === "/lms");
   // Find the active sub-item (for breadcrumb parent > child display)
   const activeSubItem = activeItem?.subItems?.find((sub) =>
-    location === sub.path || (sub.path !== "/" && location.startsWith(sub.path))
+    (sub.path !== "/studio" || hasStudio) &&
+    (location === sub.path || (sub.path !== "/" && location.startsWith(sub.path)))
   );
 
   return (
@@ -683,6 +686,7 @@ function DashboardLayoutContent({
                                 )}
                                 {item.subItems!.filter((sub) => {
                                   if (sub.adminOnly && !isAdmin) return false;
+                                  if (sub.path === "/studio" && !hasStudio) return false;
                                   // Hide CME Management unless org has CME enabled (platform admins always see it)
                                   if (sub.path === "/lms/cme" && !isAdmin && !cmeEnabled) return false;
                                   return true;

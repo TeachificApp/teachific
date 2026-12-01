@@ -940,11 +940,13 @@ export const authoringRouter = router({
   // ── User role ─────────────────────────────────────────────────────────────
 
   getMyCreatorRole: protectedProcedure.query(async ({ ctx }) => {
-    const db = await getDb();
-    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-    const { orgId } = await requireCourse360AppOrganization(ctx.user.id);
-    const access = await getCourse360PaymentAppAccess(orgId, ctx.user.id, "creator");
-    return { role: access.tier, trialEndsAt: access.trialEndsAt, isInTrial: access.isInTrial, isPaid: access.isPaid, hasManualGrant: access.hasManualGrant };
+    const { getCourse360AppCapabilityStatus } = await import("./lib/course360AppCapabilities");
+    const status = await getCourse360AppCapabilityStatus(ctx.user.id, "creator", "web");
+    // Billing is historical/recovery data, never an alternative authority for Web.
+    const billing = status.orgId ? await getCourse360PaymentAppAccess(status.orgId, ctx.user.id, "creator") : null;
+    const access = status.access;
+    return { role: access.tier, trialEndsAt: access.trialEndsAt, isInTrial: access.isInTrial, isPaid: access.isPaid, hasManualGrant: access.hasManualGrant,
+      orgId: status.orgId, reason: status.reason, source: "effective-web-capability" as const, billing };
   }),
 
   setCreatorRole: protectedProcedure

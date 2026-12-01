@@ -12,6 +12,11 @@ import { getOrgSubscriptionPeriodDates, getOrgSubscriptionTrialDates } from "./o
 import { guardCourse360CrossToolOverlap } from "./course360CrossToolOverlap";
 import { course360LaunchCheckoutBillingDisclosure, type Course360LaunchBillingDisclosure } from "./course360LaunchOnboardingDisclosure";
 import { course360LaunchContinuationLockIdentities } from "./course360LaunchContinuationIdentityWriters";
+import { assertCourse360PublicAppPurchase, assertCourse360PublicCrossToolPurchase } from "./course360PublicOfferingGuard";
+import { course360IsPrivateTool } from "../../shared/course360PublicOffering";
+import { COURSE360_CROSS_TOOL_FAMILY } from "./course360CrossToolCatalog";
+import { assertCourse360PrivateToolPurchase } from "./course360PrivateToolPurchase";
+import { COURSE360_PRIVATE_TOOL_PROFILE_SOURCE } from "../../shared/course360PublicOffering";
 
 export type Course360PaymentDb = MySql2Database<any>;
 type Scope = { db: Course360PaymentDb; transactional: boolean };
@@ -73,6 +78,21 @@ function checkoutSlot(input: Course360PaymentCheckoutInput): string {
 function identity() { const config = configured(); return { accountId: config.accountId, livemode: config.livemode }; }
 export function getCourse360PaymentVerifiedIdentity() { return identity(); }
 export async function reserveCourse360PaymentCheckout(input: Course360PaymentCheckoutInput): Promise<Checkout> {
+  // Backstop all fresh producers, including internal/historical adapters which do
+  // not carry consent. No configuration, DB, slot/trial or provider effects first.
+  const privatePurchase = course360IsPrivateTool(input.product);
+  for (const metadata of [input.params.metadata, input.params.subscription_data?.metadata]) {
+    if (metadata?.type === COURSE360_CROSS_TOOL_FAMILY || metadata?.course360_family === COURSE360_CROSS_TOOL_FAMILY || metadata?.cross_tool_offer) assertCourse360PublicCrossToolPurchase();
+    if (course360IsPrivateTool(metadata?.product_type) && metadata.product_type !== input.product) assertCourse360PublicAppPurchase(metadata.product_type);
+  }
+  const consentRequest = input.billingConsent?.request;
+  const consentTarget: unknown = consentRequest?.target;
+  if (consentRequest?.product === "package" || consentTarget === "package_new_school" || consentTarget === "package_existing_school") assertCourse360PublicCrossToolPurchase();
+  if (consentRequest?.target === "standalone") {
+    if (consentRequest.product !== input.product && course360IsPrivateTool(consentRequest.product)) assertCourse360PublicAppPurchase(consentRequest.product);
+    await assertCourse360PrivateToolPurchase({ orgId: consentRequest.orgId, userId: input.userId, product: consentRequest.product, selection: consentRequest.selection });
+  }
+  if (input.product !== "platform" && input.product !== "signup") await assertCourse360PrivateToolPurchase(input);
   const slotId = hash(`${configured().accountId}:${configured().livemode}:${checkoutSlot(input)}`);
   const fingerprint = hash(JSON.stringify({ orgId: input.orgId, userId: input.userId, product: input.product, selection: input.selection, interval: input.interval, previous: input.previousSubscriptionId ?? null, customer: input.customerId ?? null, params: input.params }));
   return transaction(async db => {
@@ -86,6 +106,7 @@ export async function reserveCourse360PaymentCheckout(input: Course360PaymentChe
       const [prior] = await db.select().from(tables.course360PaymentCheckouts).where(eq(tables.course360PaymentCheckouts.id, slot.reservationId)).limit(1);
       if (!prior) throw new Error("Pending checkout reference missing; reconciliation required");
       if (["reserved", "open", "completing"].includes(prior.state)) {
+        if (privatePurchase && prior.trial) throw new Error("Historical private-tool trial checkout requires support reconciliation before payment; no new trial is permitted");
         if (prior.fingerprint !== fingerprint) throw new Error("A checkout for this school/product is already pending; finish or expire it first");
         await verifyCourse360ContinuationReservationConsent(db, input, identity());
         return prior;
@@ -101,13 +122,14 @@ export async function reserveCourse360PaymentCheckout(input: Course360PaymentChe
     const trialId = checkoutSlot(input); // Never reset by expiration/cancellation or account-mode changes.
     const [history] = await db.select().from(tables.course360PaymentTrialHistory).where(eq(tables.course360PaymentTrialHistory.id, trialId)).limit(1);
     const consent = await verifyCourse360ContinuationReservationConsent(db, input, identity());
-    const trial = (consent ? consent.trialEligible : input.trialEligible) && !history;
+    const trial = !privatePurchase && (consent ? consent.trialEligible : input.trialEligible) && !history;
     if (trial) await db.insert(tables.course360PaymentTrialHistory).values({ id: trialId, orgId: input.orgId, userId: input.userId, product: input.product, reservationId: id });
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
     const metadata = { ...input.params.metadata, payment_reservation_id: id };
     const subscriptionData = { ...input.params.subscription_data, metadata: { ...input.params.subscription_data?.metadata, payment_reservation_id: id } };
     if (trial) subscriptionData.trial_period_days = 14;
     else delete subscriptionData.trial_period_days;
+    if (privatePurchase) delete subscriptionData.trial_end;
     const params = { ...input.params, payment_method_collection: "always", metadata, subscription_data: subscriptionData, expires_at: Math.floor(expiresAt.getTime() / 1000) };
     const record = { id, slotId, ...identity(), orgId: input.orgId, userId: input.userId, product: input.product, selection: input.selection, interval: input.interval,
       previousSubscriptionId: input.previousSubscriptionId ?? null, customerId: input.customerId ?? null, fingerprint, spec: JSON.stringify(params), trial, expiresAt, state: "reserved" };
@@ -222,9 +244,11 @@ export async function projectCourse360PaymentAppSubscription(projection: Course3
 function appState(subscription: Stripe.Subscription) { return { rawStatus: subscription.status, ...getOrgSubscriptionPeriodDates(subscription), trialStart: getOrgSubscriptionTrialDates(subscription).trialStartedAt, trialEnd: getOrgSubscriptionTrialDates(subscription).trialEndsAt, cancelAtPeriodEnd: subscription.cancel_at_period_end, updatedAt: new Date() }; }
 const pendingProjectionSession = new AsyncLocalStorage<Stripe.Checkout.Session>();
 export async function withCourse360PaymentAppCheckout<T>(session: Stripe.Checkout.Session, work: () => Promise<T>): Promise<T> { return pendingProjectionSession.run(session, work); }
-export function aggregateCourse360PaymentAppAccess(records: Array<{ tier: string; rawStatus: string; currentPeriodEnd: Date | null; trialEnd: Date | null }>, grants: Array<{ tier: string; expiresAt: Date | null; revokedAt: Date | null }>, now = new Date()) {
+export function aggregateCourse360PaymentAppAccess(records: Array<{ tier: string; rawStatus: string; currentPeriodEnd: Date | null; trialEnd: Date | null }>, grants: Array<{ tier: string; expiresAt: Date | null; revokedAt: Date | null; source?: string }>, now = new Date()) {
   const paid = records.filter(r => course360AppSubscriptionTier({ status: r.rawStatus, current_period_end: r.currentPeriodEnd ? r.currentPeriodEnd.getTime() / 1000 : null, trial_end: r.trialEnd ? r.trialEnd.getTime() / 1000 : null, metadata: { access_tier: r.tier } }, now) !== "none");
-  const manual = grants.filter(g => !g.revokedAt && (!g.expiresAt || g.expiresAt > now));
+  // Payment approval is not complimentary activation. Exact-source exclusion
+  // preserves all other historical/admin grants and source-less legacy fixtures.
+  const manual = grants.filter(g => g.source !== `${COURSE360_PRIVATE_TOOL_PROFILE_SOURCE}:payment-required` && !g.revokedAt && (!g.expiresAt || g.expiresAt > now));
   const tiers = [...paid.map(r => r.tier), ...manual.map(g => g.tier)];
   const web = tiers.includes("web") || tiers.includes("bundle");
   const desktop = tiers.includes("desktop") || tiers.includes("bundle");

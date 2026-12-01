@@ -9,8 +9,8 @@ import { OrderingEditor, DragWordsEditor, DropdownEditor, NumericEditor, LikertE
 import { BranchingEditor } from "./BranchingEditor";
 import type { QuizQuestion, QuestionData, BranchRule } from "../types/quiz";
 import { Upload, Trash2, Music, Video, Image, Palette, GitBranch } from "lucide-react";
-import { useState } from "react";
 import RichTextEditor from "@/components/RichTextEditor";
+import { QuizQuestionLibraryMedia } from "./QuizQuestionLibraryMedia";
 
 const TYPE_LABELS: Record<string, string> = {
   mcq: "Multiple Choice",
@@ -48,7 +48,6 @@ function conditionalAnswerOptions(question: QuizQuestion) {
 
 export function QuestionEditor() {
   const { quiz, activeQuestionId, updateQuestion, deleteQuestion } = useQuizStore();
-  const [showMediaPanel, setShowMediaPanel] = useState(false);
   const question = quiz.questions.find((q) => q.id === activeQuestionId);
 
   if (!question) {
@@ -204,13 +203,14 @@ export function QuestionEditor() {
         )}
 
         {/* Add media buttons */}
+        <p className="text-xs text-muted-foreground">Local draft attachments below are embedded in this quiz, not uploaded to the main-account Media Library.</p>
         <div className="flex flex-wrap gap-2">
           {!question.image && (
             <button
               onClick={uploadStemImage}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-500 hover:text-teal-600 border border-gray-200 hover:border-teal-300 rounded-lg transition-colors"
             >
-              <Image className="w-3.5 h-3.5" /> Image
+              <Image className="w-3.5 h-3.5" /> Local Image
             </button>
           )}
           {!question.audio && (
@@ -218,7 +218,7 @@ export function QuestionEditor() {
               onClick={uploadAudio}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-500 hover:text-purple-600 border border-gray-200 hover:border-purple-300 rounded-lg transition-colors"
             >
-              <Music className="w-3.5 h-3.5" /> Audio
+              <Music className="w-3.5 h-3.5" /> Local Audio
             </button>
           )}
           {!question.video && (
@@ -226,7 +226,7 @@ export function QuestionEditor() {
               onClick={uploadVideo}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-500 hover:text-blue-600 border border-gray-200 hover:border-blue-300 rounded-lg transition-colors"
             >
-              <Video className="w-3.5 h-3.5" /> Video
+              <Video className="w-3.5 h-3.5" /> Local Video
             </button>
           )}
           {!question.backgroundImageUrl && (
@@ -234,10 +234,11 @@ export function QuestionEditor() {
               onClick={uploadBackground}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-gray-500 hover:text-amber-600 border border-gray-200 hover:border-amber-300 rounded-lg transition-colors"
             >
-              <Palette className="w-3.5 h-3.5" /> Background
+              <Palette className="w-3.5 h-3.5" /> Local Background
             </button>
           )}
         </div>
+        <QuizQuestionLibraryMedia key={`${quiz.meta.id}:${question.id}`} questionId={question.id} />
       </div>
 
       {/* Divider */}
@@ -437,14 +438,14 @@ export function QuestionEditor() {
               <span className="flex items-center gap-1"><Image className="h-3.5 w-3.5 text-[var(--org-primary)]" />Feedback Image</span>
               {question.feedbackImage && <button type="button" onClick={() => update({ feedbackImage: null })} className="text-red-600 hover:text-red-700"><Trash2 className="h-3.5 w-3.5" /></button>}
             </div>
-            {question.feedbackImage ? <img src={question.feedbackImage.url} alt={question.feedbackImage.alt} className="max-h-32 w-full rounded bg-white object-contain" /> : <button type="button" onClick={uploadFeedbackImage} className="flex w-full items-center justify-center gap-1 rounded border border-dashed border-[color:color-mix(in_srgb,var(--org-primary)_45%,transparent)] px-3 py-2 text-xs text-[var(--org-primary)] hover:bg-[color:color-mix(in_srgb,var(--org-primary)_10%,transparent)]"><Upload className="h-3.5 w-3.5" />Upload Image</button>}
+            {question.feedbackImage ? <img src={question.feedbackImage.url} alt={question.feedbackImage.alt} className="max-h-32 w-full rounded bg-white object-contain" /> : <button type="button" onClick={uploadFeedbackImage} className="flex w-full items-center justify-center gap-1 rounded border border-dashed border-[color:color-mix(in_srgb,var(--org-primary)_45%,transparent)] px-3 py-2 text-xs text-[var(--org-primary)] hover:bg-[color:color-mix(in_srgb,var(--org-primary)_10%,transparent)]"><Upload className="h-3.5 w-3.5" />Attach Local Feedback Image</button>}
           </div>
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
             <div className="mb-2 flex items-center justify-between text-xs font-semibold text-gray-600">
               <span className="flex items-center gap-1"><Video className="h-3.5 w-3.5 text-[var(--org-primary)]" />Feedback Video</span>
               {question.feedbackVideo && <button type="button" onClick={() => update({ feedbackVideo: null })} className="text-red-600 hover:text-red-700"><Trash2 className="h-3.5 w-3.5" /></button>}
             </div>
-            {question.feedbackVideo ? <video src={question.feedbackVideo.url} controls className="max-h-32 w-full rounded bg-black" /> : <button type="button" onClick={uploadFeedbackVideo} className="flex w-full items-center justify-center gap-1 rounded border border-dashed border-[color:color-mix(in_srgb,var(--org-primary)_45%,transparent)] px-3 py-2 text-xs text-[var(--org-primary)] hover:bg-[color:color-mix(in_srgb,var(--org-primary)_10%,transparent)]"><Upload className="h-3.5 w-3.5" />Upload Video</button>}
+            {question.feedbackVideo ? <video src={question.feedbackVideo.url} controls className="max-h-32 w-full rounded bg-black" /> : <button type="button" onClick={uploadFeedbackVideo} className="flex w-full items-center justify-center gap-1 rounded border border-dashed border-[color:color-mix(in_srgb,var(--org-primary)_45%,transparent)] px-3 py-2 text-xs text-[var(--org-primary)] hover:bg-[color:color-mix(in_srgb,var(--org-primary)_10%,transparent)]"><Upload className="h-3.5 w-3.5" />Attach Local Feedback Video</button>}
           </div>
         </div>
       </div>

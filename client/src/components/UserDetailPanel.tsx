@@ -70,6 +70,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useOrgScope } from "@/hooks/useOrgScope";
+import { Course360PrivateToolProfileAccess } from "@/components/admin/Course360PrivateToolProfileAccess";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -210,6 +211,7 @@ export function UserDetailPanel({
               {/* Profile Tab */}
               <TabsContent value="profile" className="p-6 space-y-5 mt-0">
                 <ProfileTab user={user} isPlatformAdmin={isPlatformAdmin} isOwner={isOwner} onSaved={refresh} />
+                <Course360PrivateToolProfileAccess userId={user.id} />
               </TabsContent>
 
               {/* Security Tab */}

@@ -12,6 +12,8 @@ import { assertPublicQuizDeliveryHost } from "./publicQuizDeliveryScope";
 import { organizations } from "../../drizzle/schema";
 import { readNativeQuizConfig, nativeQuizPlayerSettings, redactNativeQuizQuestions } from "./quizNativeConfigRuntime";
 import { scoreNativeQuizAttempt } from "../../shared/quizScoring";
+import { filterVisibleDependentQuestions } from "../../shared/quizQuestionDependency";
+import { course360NativePresentationSettings, course360NativeQuestionPresentation, course360NativeRequiredAnswerMissing, course360NativeMediaUrl } from "../../shared/course360NativeQuizPresentation";
 
 const fail = (message: string): never => { throw new TRPCError({ code: "FORBIDDEN", message }); };
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -42,14 +44,21 @@ export async function resolveCourse360QuizLessonAccess(ctx: Context, input: { qu
   const [course] = await db.select().from(lmsCourses).where(and(eq(lmsCourses.id, lesson.courseId), eq(lmsCourses.slug, input.courseSlug!), eq(lmsCourses.orgId, orgId))).limit(1);
   if (!course || course.orgId !== orgId || course.slug !== input.courseSlug || course.id !== lesson.courseId) fail("Quiz is not available in this course.");
   if (input.authorPreview) return { quiz, course, lesson, enrollment: null, orgId, isStaffPreview: true, mode: "author_preview" };
-  if (!["public", "hidden", "private"].includes(course.status) || !(quiz.isPublished || quiz.visibility === "published")) throw new TRPCError({ code: "NOT_FOUND", message: "Course quiz is not published." });
+  if (!["public", "hidden", "private"].includes(course.status) || !isCourse360NativeQuiz(quiz) && !(quiz.isPublished || quiz.visibility === "published")) throw new TRPCError({ code: "NOT_FOUND", message: "Course quiz is not published." });
   const [enrollment] = await db.select().from(lmsEnrollments).where(and(eq(lmsEnrollments.orgId, orgId), eq(lmsEnrollments.userId, ctx.user.id), eq(lmsEnrollments.courseId, course.id))).limit(1);
   const previewMode = lesson.previewMode ?? (lesson.isPreview ? "preview" : "none");
   const previewLesson = ["preview", "preview_hide_after_purchase"].includes(previewMode);
   // A retained explicit lesson preview can exist without enrollment. An invalid persisted enrollment does not turn into a preview bypass.
   if (enrollment && (enrollment.orgId !== orgId || enrollment.userId !== ctx.user.id || enrollment.courseId !== course.id || !["active", "completed"].includes(enrollment.status) || [enrollment.accessExpiresAt, enrollment.expiresAt].some(d => d && new Date(d).getTime() <= Date.now()))) fail("Active course enrollment is required.");
   if (!enrollment && !previewLesson || enrollment?.enrollmentType === "free_preview" && !previewLesson) fail("Active course enrollment is required.");
-  return { quiz, course, lesson, enrollment: enrollment ?? null, orgId, isStaffPreview: false, mode: !enrollment || enrollment.enrollmentType === "free_preview" ? "lesson_preview" : "enrolled" };
+  const access = { quiz, course, lesson, enrollment: enrollment ?? null, orgId, isStaffPreview: false, mode: !enrollment || enrollment.enrollmentType === "free_preview" ? "lesson_preview" : "enrolled" };
+  // Unpublish prevents new attempts, not access to an existing exact-source frozen attempt/result.
+  // This exception still requires the active school, delivery host and current exact enrollment above.
+  if (isCourse360NativeQuiz(quiz) && quiz.isPublished !== true) {
+    const rows = await db.select().from(quizAttempts).where(and(eq(quizAttempts.quizId, quiz.id), eq(quizAttempts.userId, ctx.user.id), eq(quizAttempts.sourceLessonId, lesson.id), eq(quizAttempts.sourceType, "lesson")));
+    if (!rows.some((attempt: any) => { const snapshot = nativeCourseSnapshot(attempt.questionSnapshot); return snapshot && sourceMatches(snapshot, access, ctx); })) throw new TRPCError({ code: "NOT_FOUND", message: "Course quiz is not published." });
+  }
+  return access;
 }
 type Access = Awaited<ReturnType<typeof resolveCourse360QuizLessonAccess>>;
 function source(access: Access, ctx: Context) { return { orgId: access.orgId, courseId: access.course!.id, sourceLessonId: access.lesson!.id, enrollmentId: access.enrollment?.id ?? null, userId: ctx.user.id, nativeQuizId: readNativeQuizConfig(access.quiz).meta.id, cloudQuizId: access.quiz.id, mode: access.mode }; }
@@ -76,9 +85,11 @@ function courseLearnerQuestion(q: any) {
   const data = pick(d, dataKeys[q.type] ?? []);
   const itemKeys: Record<string, string[]> = { choices: ["id", "text", "label", "imageUrl"], regions: ["id", "label", "shape", "x", "y", "width", "height", "radius", "points"], pairs: ["id", "premise", "premiseImageUrl"], blanks: ["id", "options"], items: ["id", "text", "imageUrl"], targets: ["id", "label", "x", "y", "width", "height"], labels: ["id", "text"], statements: ["id", "text"] };
   for (const [key, keys] of Object.entries(itemKeys)) if (Array.isArray(d[key])) data[key] = d[key].map((item: any) => pick(item, keys));
-  const safe = pick(q, ["id", "type", "stem", "stemHtml", "points", "required", "order", "showWhen", "lockAnswerOrder"]);
-  if (q.image) safe.image = pick(q.image, ["url", "alt"]);
-  return { ...safe, data };
+  const safe = pick(q, ["id", "type", "stem", "stemHtml", "points", "required", "order", "showWhen", "lockAnswerOrder", "shuffleAnswerOptions"]);
+  // Sanitize all nested display images as well as top-level media; never forward feedback media.
+  for (const key of ["imageUrl", "backgroundImageUrl", "comparisonImageA", "comparisonImageB"]) if (data[key] !== undefined) { const url = course360NativeMediaUrl(data[key]); if (url) data[key] = url; else delete data[key]; }
+  for (const key of Object.keys(itemKeys)) for (const item of data[key] ?? []) for (const field of ["imageUrl", "premiseImageUrl"]) if (item[field] !== undefined) { const url = course360NativeMediaUrl(item[field]); if (url) item[field] = url; else delete item[field]; }
+  return { ...safe, ...course360NativeQuestionPresentation(q), data };
 }
 function makeSnapshot(access: Access, ctx: Context) {
   const nativeConfig = clone(readNativeQuizConfig(access.quiz));
@@ -92,15 +103,18 @@ function makeSnapshot(access: Access, ctx: Context) {
     if (q.type === "matching") {
       const canonical = nativeConfig.questions.find(item => item.id === q.id)!;
       const map: Record<string, string> = {};
-      q.data.responses = canonical.data.pairs.map((pair: any) => { const id = randomBytes(18).toString("base64url"); map[id] = pair.id; return { id, text: pair.response, imageUrl: pair.responseImageUrl }; }).sort((a: any, b: any) => a.id.localeCompare(b.id));
+      q.data.responses = canonical.data.pairs.map((pair: any) => { const id = randomBytes(18).toString("base64url"); map[id] = pair.id; return { id, text: pair.response, imageUrl: course360NativeMediaUrl(pair.responseImageUrl) }; }).sort((a: any, b: any) => a.id.localeCompare(b.id));
       matchingMap[q.id] = map;
     }
   }
   if (nativeConfig.meta.shuffleQuestions) learnerQuestions.sort(() => Math.random() - 0.5);
-  if (nativeConfig.meta.shuffleAnswers) for (const q of learnerQuestions) if (!q.lockAnswerOrder && Array.isArray(q.data?.choices)) q.data.choices.sort(() => Math.random() - 0.5);
+  for (const q of learnerQuestions) {
+    const shuffleAnswerOptions = "shuffleAnswerOptions" in q ? q.shuffleAnswerOptions : undefined;
+    if (!q.lockAnswerOrder && (shuffleAnswerOptions ?? nativeConfig.meta.shuffleAnswers) && Array.isArray(q.data?.choices)) q.data.choices.sort(() => Math.random() - 0.5);
+  }
   const startedAt = Date.now();
   const authoredSettings = nativeQuizPlayerSettings(access.quiz);
-  const settings = pick(authoredSettings, ["passingScore", "timeLimit", "maxAttempts", "allowRetry", "allowBackNavigation", "showFeedback"]);
+  const settings = { ...pick(authoredSettings, ["passingScore", "timeLimit", "maxAttempts", "allowRetry", "allowBackNavigation", "showFeedback"]), ...course360NativePresentationSettings(nativeConfig.meta) };
   return { kind: "course360_native_course_quiz_v1", version: 1, source: source(access, ctx), nativeConfig, matchingMap, learnerQuestions, settings, startedAt, deadlineAt: settings.timeLimit == null ? null : startedAt + settings.timeLimit * 1000, answers: {}, answerRevision: 0, gradingStatus: "in_progress", submittedAt: null };
 }
 function publicState(attempt: any, snapshot: any) {
@@ -139,7 +153,8 @@ export async function nativeCourseInfo(access: Access, ctx: Context, db: any) {
   const config = readNativeQuizConfig(access.quiz), max = config.meta.maxAttempts ?? 0;
   const resumable = rows.find((a: any) => a.status === "in_progress" && !a.questionSnapshot.submittedAt);
   const awaitingReview = rows.some((a: any) => a.questionSnapshot.gradingStatus === "pending_manual");
-  return { kind: "native" as const, awaitingReview, latestAttemptId: rows.find((a: any) => a.questionSnapshot.submittedAt)?.id ?? null, title: access.quiz.title, description: access.quiz.description, questionCount: config.questions.length, timeLimitMinutes: config.meta.timeLimit, passingScore: config.meta.passingScore, type: config.meta.mockExamEnabled ? "mock_exam" : "quiz", showExplanations: access.quiz.showExplanations, attemptCount: rows.length, maxAttempts: max || null, allowRetakes: !awaitingReview && config.meta.allowRetry !== false && (!max || rows.length < max), canAttempt: !awaitingReview && (!!resumable || !rows.length || config.meta.allowRetry !== false && (!max || rows.length < max)), isStaffPreview: access.isStaffPreview };
+  const mayStartNew = access.isStaffPreview || access.quiz.isPublished === true;
+  return { kind: "native" as const, presentation: course360NativePresentationSettings(config.meta), awaitingReview, latestAttemptId: rows.find((a: any) => a.questionSnapshot.submittedAt)?.id ?? null, title: access.quiz.title, description: access.quiz.description, questionCount: config.questions.length, timeLimitMinutes: config.meta.timeLimit, passingScore: config.meta.passingScore, type: config.meta.mockExamEnabled ? "mock_exam" : "quiz", showExplanations: access.quiz.showExplanations, attemptCount: rows.length, maxAttempts: max || null, allowRetakes: mayStartNew && !awaitingReview && config.meta.allowRetry !== false && (!max || rows.length < max), canAttempt: !awaitingReview && (!!resumable || mayStartNew && (!rows.length || config.meta.allowRetry !== false && (!max || rows.length < max))), isStaffPreview: access.isStaffPreview };
 }
 export const course360NativeCourseQuizProcedures = {
   getNativeCourseAttempt: protectedProcedure.input(attemptInput).query(async ({ ctx, input }) => { const access = await resolveCourse360QuizLessonAccess(ctx, input); const db = await connection(); const [attempt] = await db.select().from(quizAttempts).where(and(eq(quizAttempts.id, input.attemptId), eq(quizAttempts.userId, ctx.user.id))).limit(1); return publicState(attempt, requireAttempt(attempt, access, ctx, input)); }),
@@ -154,6 +169,7 @@ export const course360NativeCourseQuizProcedures = {
       const rows = await attemptsFor(tx, access, ctx);
       const open = rows.find((a: any) => a.status === "in_progress" && !a.questionSnapshot.submittedAt);
       if (open) return publicState(open, requireAttempt(open, access, ctx, input));
+      if (!access.isStaffPreview && access.quiz.isPublished !== true) throw new TRPCError({ code: "NOT_FOUND", message: "Course quiz is not published." });
       const config = readNativeQuizConfig(access.quiz), max = config.meta.maxAttempts ?? 0;
       if (max && rows.length >= max || config.meta.allowRetry === false && rows.length) fail("Maximum attempts reached.");
       if (rows.some((a: any) => a.questionSnapshot.gradingStatus === "pending_manual")) fail("Awaiting instructor review before another attempt.");
@@ -187,6 +203,7 @@ export const course360NativeCourseQuizProcedures = {
       if (snapshot.answerRevision !== input.expectedAnswerRevision) throw new TRPCError({ code: "CONFLICT", message: "Answers changed in another session. Resume the saved attempt." });
       if (expired && !input.submitSavedOnly) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Quiz deadline has expired. Submit saved answers only." });
       const raw = expired || input.submitSavedOnly ? snapshot.answers : input.answers;
+      if (!expired && filterVisibleDependentQuestions(snapshot.nativeConfig.questions, raw).some((q: any) => course360NativeRequiredAnswerMissing(q, raw[q.id]))) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Review and answer all unanswered required questions before submitting." });
       const scoring = scoreNativeQuizAttempt(snapshot.nativeConfig.questions, canonicalAnswers(snapshot, raw));
       const passed = !scoring.pendingManual && scoring.totalPoints > 0 && scoring.earnedPoints / scoring.totalPoints * 100 >= snapshot.nativeConfig.meta.passingScore;
       const now = new Date(), next = { ...snapshot, answers: clone(raw), scoring, gradingStatus: scoring.pendingManual ? "pending_manual" : "graded", submittedAt: now.getTime(), answerRevision: snapshot.answerRevision + 1 };

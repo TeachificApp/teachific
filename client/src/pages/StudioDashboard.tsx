@@ -17,6 +17,8 @@ import {
 
 import RecordEditPage from "./RecordEditPage";
 import { getCourse360MediaLibraryHref } from "@/lib/course360MediaLibrary";
+import { useCourse360ToolNavigation } from "@/hooks/useCourse360ToolNavigation";
+import { course360IsPublicAppPurchase } from "@shared/course360PublicOffering";
 
 // ── Tier badge colours ─────────────────────────────────────────────────────
 const TIER_STYLES: Record<string, string> = {
@@ -90,6 +92,8 @@ export default function StudioDashboard() {
   const { user, loading: authLoading } = useAuth();
   const [, navigate] = useLocation();
   const [activePage, setActivePage] = useState<"dashboard" | "record">("dashboard");
+  const { hasCreator } = useCourse360ToolNavigation();
+  const publicStudioPurchase = course360IsPublicAppPurchase("studio");
 
   const { data: studioSub, isLoading: subLoading, error: subError, refetch: refetchAccess } = trpc.billing.getStudioSubscription.useQuery(undefined, {
     enabled: !!user, retry: false, refetchInterval: 30_000, refetchOnWindowFocus: true,
@@ -137,19 +141,21 @@ export default function StudioDashboard() {
           <div className="w-20 h-20 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mx-auto mb-6">
             <Zap className="w-9 h-9 text-[#24abbc]" />
           </div>
-          <h1 className="text-2xl font-bold text-white mb-3">Activate Your Studio</h1>
+          <h1 className="text-2xl font-bold text-white mb-3">{publicStudioPurchase ? "Activate Your Studio" : "Studio access is not enabled"}</h1>
           <Course360AppAccessNotice app="studio" message={studioSub?.reason} retry={() => { void refetchAccess(); }} />
           <p className="text-white/50 mb-8 leading-relaxed">
+            {publicStudioPurchase ? <>
             You need an active Course360™ Studio subscription to access the course authoring tools.
             Choose a paid Studio plan to continue.
+            </> : "A platform administrator can enable Studio in your selected school's profile. Your main Course360™ Media Library remains available separately."}
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <Button
+            {publicStudioPurchase && <Button
               className="bg-[#0e8a96] hover:bg-[#0a6e78] text-white font-semibold"
               onClick={() => navigate("/studio-pro")}
             >
               View Plans <ArrowRight className="ml-2 w-4 h-4" />
-            </Button>
+            </Button>}
             <Button
               variant="outline"
               className="border-white/20 text-white hover:bg-white/10"
@@ -164,7 +170,7 @@ export default function StudioDashboard() {
   }
 
   // ── Full dashboard ──────────────────────────────────────────────────────
-  const showStudioWatermarkBanner = !isPrivileged && studioSub && !studioSub.isPaid && !studioSub.hasManualGrant;
+  const showStudioWatermarkBanner = publicStudioPurchase && !isPrivileged && studioSub && !studioSub.isPaid && !studioSub.hasManualGrant;
   const studioTrialDaysLeft = studioSub?.trialEndsAt
     ? Math.max(0, Math.ceil((new Date(studioSub.trialEndsAt).getTime() - Date.now()) / 86400000))
     : null;
@@ -202,7 +208,7 @@ export default function StudioDashboard() {
           <Badge className={`text-xs px-2 py-0.5 ${TIER_STYLES[tier]}`}>
             {isPrivileged ? "Owner" : TIER_LABELS[tier]} Plan
           </Badge>
-          {studioIsInTrial && studioTrialDaysLeft !== null && (
+          {publicStudioPurchase && studioIsInTrial && studioTrialDaysLeft !== null && (
             <div className="flex items-center gap-1.5 text-xs bg-[#24abbc]/20 text-[#4ad9e0] border border-[#24abbc]/30 rounded-full px-2 py-0.5 w-fit">
               <span className="text-[10px]">⏱</span>
               <span>{studioTrialDaysLeft}d trial left</span>
@@ -212,7 +218,7 @@ export default function StudioDashboard() {
 
         {/* Nav */}
         <nav className="flex-1 px-3 py-4 space-y-1">
-          {NAV_ITEMS.map((item) =>
+          {NAV_ITEMS.filter(item => item.href !== "/creator" || hasCreator).map((item) =>
             (item.href === "#record") ? (
               <button
                 key={item.href}
@@ -414,14 +420,14 @@ export default function StudioDashboard() {
                     </p>
                     <p className="text-sm text-white/40">
                       {isPrivileged && "Full access — no limits"}
-                      {!isPrivileged && tier === "none" && "No active subscription — choose a plan to unlock access"}
+                      {publicStudioPurchase && !isPrivileged && tier === "none" && "No active subscription — choose a plan to unlock access"}
                       {!isPrivileged && tier === "web" && "Web app access"}
                       {!isPrivileged && tier === "desktop" && "Desktop app access"}
                       {!isPrivileged && tier === "bundle" && "Web + Desktop app access · 5 seats"}
                     </p>
                     <p className="text-xs text-white/40 mt-1">Media storage belongs to your organization's main Course360™ account and follows its Course360™ plan.</p>
                   </div>
-                  {!isPrivileged && tier !== "desktop" && tier !== "bundle" && (
+                  {publicStudioPurchase && !isPrivileged && tier !== "desktop" && tier !== "bundle" && (
                     <Button
                       size="sm"
                       className="bg-[#0e8a96] hover:bg-[#0a6e78] text-white"

@@ -18,6 +18,7 @@ import { getOrgBaseUrl, getOrgQuizUrl } from "./lib/orgUrl";
 import { assertPublicQuizDeliveryHost } from "./lib/publicQuizDeliveryScope";
 import { gradeQuizQuestion, scoreNativeQuizAttempt } from "../shared/quizScoring";
 import { validateQuizQuestionDependencies } from "../shared/quizQuestionDependency";
+import { course360QuizStructureError, replaceCourse360QuizText } from "./lib/course360QuizTextReplacement";
 import {
   buildQuizWidgetEmbed,
   createQuizWidgetToken,
@@ -230,45 +231,6 @@ function quizMakerChoicesForBank(question: SerializedQuizQuestion) {
     }));
   }
   return [];
-}
-
-const QUIZ_TEXT_EXCLUDED_KEYS = new Set([
-  "id",
-  "url",
-  "imageUrl",
-  "videoUrl",
-  "audioUrl",
-  "backgroundImageUrl",
-  "targetId",
-  "type",
-]);
-
-function replaceQuizTextValue(value: unknown, find: string, replace: string): { value: unknown; count: number } {
-  if (typeof value === "string") {
-    const count = value.split(find).length - 1;
-    return { value: count > 0 ? value.split(find).join(replace) : value, count };
-  }
-  if (Array.isArray(value)) {
-    return value.reduce<{ value: unknown[]; count: number }>((result, item) => {
-      const next = replaceQuizTextValue(item, find, replace);
-      result.value.push(next.value);
-      result.count += next.count;
-      return result;
-    }, { value: [], count: 0 });
-  }
-  if (value && typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>).reduce<{ value: Record<string, unknown>; count: number }>((result, [key, item]) => {
-      if (QUIZ_TEXT_EXCLUDED_KEYS.has(key)) {
-        result.value[key] = item;
-        return result;
-      }
-      const next = replaceQuizTextValue(item, find, replace);
-      result.value[key] = next.value;
-      result.count += next.count;
-      return result;
-    }, { value: {}, count: 0 });
-  }
-  return { value, count: 0 };
 }
 
 // ─── QuizMaker Web Editor Router ─────────────────────────────────────────────
@@ -669,29 +631,43 @@ export const quizMakerRouter = router({
       quizId: z.number().int().positive(),
       find: z.string().min(1).max(500),
       replace: z.string().max(5_000),
+      expectedRevision: z.number().int().nonnegative(),
     }))
     .mutation(async ({ ctx, input }) => {
       const db = (await getDb())!;
       const quiz = await requireQuizMakerAccess(ctx, input.quizId);
-      let questions: unknown;
-      try {
-        questions = quiz.instructions ? JSON.parse(quiz.instructions) : [];
-      } catch {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "This quiz has invalid saved question data." });
+      const revision = nativeQuizRevision(quiz);
+      if (input.expectedRevision !== revision) throw new TRPCError({ code: "CONFLICT", message: "A newer quiz revision exists. Your local draft is retained; reopen before replacing text." });
+      if (revision === 0) {
+        try {
+          if (!Array.isArray(JSON.parse(quiz.instructions || "[]"))) throw new Error("Invalid legacy question array");
+        } catch {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "This quiz has invalid saved question data." });
+        }
       }
-      if (!Array.isArray(questions)) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "This quiz has invalid saved question data." });
-      }
-      const result = replaceQuizTextValue(questions, input.find, input.replace);
-      const updatedQuestions = result.value as unknown[];
+      const config = readNativeQuizConfig(quiz);
+      const result = replaceCourse360QuizText(config.questions, input.find, input.replace);
+      const questionsJson = JSON.stringify(result.questions);
+      const validation = course360QuizStructureError(result.questions)
+        ?? validateImageLabelingQuestions(questionsJson)
+        ?? validateImageComparisonQuestions(questionsJson);
+      if (validation) throw new TRPCError({ code: "BAD_REQUEST", message: validation });
+      // nativeQuizSaveFields also validates forward-only branch targets and preserves the complete native envelope.
+      const fields = nativeQuizSaveFields({ title: quiz.title, description: quiz.description ?? "", questionsJson }, quiz);
       if (result.count > 0) {
-        await db.update(quizzes)
-          .set(nativeQuizSaveFields({ title: quiz.title, description: quiz.description ?? "", questionsJson: JSON.stringify(updatedQuestions) }, quiz))
-          .where(eq(quizzes.id, quiz.id));
+        const update = await db.update(quizzes).set(fields).where(and(
+          eq(quizzes.id, quiz.id), eq(quizzes.orgId, quiz.orgId),
+          sql`COALESCE(JSON_EXTRACT(${quizzes.themeConfig}, '$.course360QuizNativeV1.revision'), 0) = ${input.expectedRevision}`,
+        ));
+        const header = Array.isArray(update) ? update[0] : update;
+        if ((header as any)?.affectedRows === 0) throw new TRPCError({ code: "CONFLICT", message: "The quiz changed while replacing text. Your local draft is retained." });
       }
+      const builderConfig = result.count > 0 ? readNativeQuizConfig({ ...quiz, ...fields }) : config;
       return {
         replacementCount: result.count,
-        questions: updatedQuestions,
+        questions: builderConfig.questions,
+        builderConfig,
+        revision: builderConfig.meta.nativeRevision as number,
       };
     }),
 
@@ -885,16 +861,17 @@ export const quizMakerRouter = router({
       };
     }),
 
-  /** Unpublish a quiz (keep the share token for re-publishing) */
+  /** Revoke new course attempts and public/unlisted sharing; retain the token/history for explicit re-publication. */
   unpublish: protectedProcedure
     .input(z.object({ quizId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       const db = (await getDb())!;
-      await requireQuizMakerAccess(ctx, input.quizId);
+      const quiz = await requireQuizMakerAccess(ctx, input.quizId);
 
       await db.update(quizzes).set({
         isPublished: false,
-      }).where(eq(quizzes.id, input.quizId));
+        visibility: "private",
+      }).where(and(eq(quizzes.id, input.quizId), eq(quizzes.orgId, quiz.orgId)));
 
       return { success: true };
     }),

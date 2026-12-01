@@ -4,6 +4,7 @@ import LoadingScreen from "@/components/LoadingScreen";
 import { Course360SchoolTrack, Course360ContentTrack } from "@/components/Course360MarketingTracks";
 import { Course360CrossToolOffers, type Course360CrossToolOffersProps } from "@/components/Course360CrossToolOffers";
 import { Course360CrossToolCheckout } from "@/components/Course360CrossToolCheckout";
+import { COURSE360_PUBLIC_OFFERING, course360IsPublicCrossToolOffer } from "@shared/course360PublicOffering";
 import { COURSE360_PRICES } from "@shared/course360Pricing";
 import { formatCourse360Dollars } from "@shared/course360PriceDisplay";
 import {
@@ -39,6 +40,8 @@ import {
 // ─── Brand colors ─────────────────────────────────────────────────────────────
 const TEAL = "#24abbc";
 const AQUA = "#4ad9e0";
+// Retain former marketing copy and JSX reversibly; only current public offers render.
+const SHOW_RETAINED_CONTENT_MARKETING = COURSE360_PUBLIC_OFFERING.studio || COURSE360_PUBLIC_OFFERING.creator;
 
 // ─── Navigation ───────────────────────────────────────────────────────────────
 function LandingNav({ user }: { user?: { name?: string | null; email?: string | null } | null }) {
@@ -59,8 +62,8 @@ function LandingNav({ user }: { user?: { name?: string | null; email?: string | 
           <a href="#run-your-school" className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors">
             Run Your School
           </a>
-          <a href="#create-content" className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors">
-            Create Content
+          <a href={SHOW_RETAINED_CONTENT_MARKETING ? "#create-content" : "#quiz-creator"} className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors">
+            {SHOW_RETAINED_CONTENT_MARKETING ? "Create Content" : "Quiz Creator"}
           </a>
           <a href="#pricing" className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors">
             Pricing
@@ -71,6 +74,7 @@ function LandingNav({ user }: { user?: { name?: string | null; email?: string | 
               Tools <span className="text-xs opacity-60">&#9662;</span>
             </button>
             <div className="absolute top-full left-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-gray-100 py-2 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-150 z-50">
+              {COURSE360_PUBLIC_OFFERING.creator && (
               <a href="/creator-pro" className="flex items-start gap-3 px-4 py-3 hover:bg-gray-50 transition-colors">
                 <span className="text-base mt-0.5">✏️</span>
                 <div>
@@ -78,6 +82,8 @@ function LandingNav({ user }: { user?: { name?: string | null; email?: string | 
                   <div className="text-xs text-gray-500">eLearning authoring tool</div>
                 </div>
               </a>
+              )}
+              {COURSE360_PUBLIC_OFFERING.studio && (
               <a href="/studio-pro" className="flex items-start gap-3 px-4 py-3 hover:bg-gray-50 transition-colors">
                 <span className="text-base mt-0.5">🎦</span>
                 <div>
@@ -85,6 +91,7 @@ function LandingNav({ user }: { user?: { name?: string | null; email?: string | 
                   <div className="text-xs text-gray-500">Course authoring &amp; hosting</div>
                 </div>
               </a>
+              )}
               <a href="/quiz-creator-pro" className="flex items-start gap-3 px-4 py-3 hover:bg-gray-50 transition-colors">
                 <span className="text-base mt-0.5">📝</span>
                 <div>
@@ -171,14 +178,15 @@ function HeroSection() {
         >
           Run Your School.
           <br />
-          <span style={{ color: TEAL }}>Create Content.</span>
+          <span style={{ color: TEAL }}>{SHOW_RETAINED_CONTENT_MARKETING ? "Create Content." : "Build Better Quizzes."}</span>
         </h1>
 
-        <p className="text-lg font-semibold text-gray-700 mb-4">Build Your Knowledge Into an Online School — or create the content that powers one.</p>
+        <p className="text-lg font-semibold text-gray-700 mb-4">{SHOW_RETAINED_CONTENT_MARKETING ? "Build Your Knowledge Into an Online School — or create the content that powers one." : "Build Your Knowledge Into an Online School — with Quiz Creator available as a separate add-on."}</p>
         <p className="max-w-2xl mx-auto text-xl text-gray-500 leading-relaxed mb-10">
           Run Your School with the LMS Learning Delivery Platform: deliver, manage, enroll, sell, and report.
-          Create Content with the Content Creator Platform: interactive authoring, capture and editing, and assessments.
-          Two focused approaches. One Course360™ family.
+          {SHOW_RETAINED_CONTENT_MARKETING ? <>Create Content with the Content Creator Platform: interactive authoring, capture and editing, and assessments.
+          Two focused approaches. One Course360™ family.</> : <>Build assessments with Course360™ Quiz Creator, purchased separately from your school plan.
+          Choose LMS delivery, the Quiz Creator add-on, or both with separate subscriptions.</>}
         </p>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-6">
@@ -190,10 +198,10 @@ function HeroSection() {
             Run Your School <ArrowRight className="w-4 h-4" />
           </a>
           <a
-            href="#create-content"
+            href={SHOW_RETAINED_CONTENT_MARKETING ? "#create-content" : "#quiz-creator"}
             className="inline-flex items-center gap-2 text-base font-semibold text-gray-700 px-8 py-4 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 transition-all"
           >
-            <Layers className="w-4 h-4" style={{ color: TEAL }} /> Create Content
+            <Layers className="w-4 h-4" style={{ color: TEAL }} /> {SHOW_RETAINED_CONTENT_MARKETING ? "Create Content" : "Explore Quiz Creator"}
           </a>
         </div>
         <p className="text-sm text-gray-600 mb-12">School plans start with a 14-day trial. A card is required at secure checkout first; your subscription renews afterward unless cancelled.</p>
@@ -309,13 +317,14 @@ function FeaturesSection() {
             Your school. Your content. A connected workflow.
           </h2>
           <p className="max-w-2xl mx-auto text-lg text-gray-500">
-            Run Your School with delivery and management tools. Create Content with focused authoring,
-            media, and assessment workflows. Choose the plans you need without replacing your organization's content.
+            {SHOW_RETAINED_CONTENT_MARKETING ? <>Run Your School with delivery and management tools. Create Content with focused authoring,
+            media, and assessment workflows. Choose the plans you need without replacing your organization's content.</> : <>Run Your School with LMS delivery and management tools. Add Quiz Creator separately for assessment authoring,
+            while keeping your organization's catalog and learners in your control.</>}
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {FEATURES.map((f) => {
+          {FEATURES.filter(f => f.title !== "Course360™ Studio™" || COURSE360_PUBLIC_OFFERING.studio).map((f) => {
             const Icon = f.icon;
             return (
               <div
@@ -353,7 +362,9 @@ function HowItWorksSection() {
       number: "02",
       title: "Build Your Courses",
       description:
-        "Create Content with interactive authoring, browser capture and editing, or assessment tools. Bring existing course files and resources into your school library, then review before publishing.",
+        SHOW_RETAINED_CONTENT_MARKETING
+          ? "Create Content with interactive authoring, browser capture and editing, or assessment tools. Bring existing course files and resources into your school library, then review before publishing."
+          : "Build courses in your LMS and bring existing course files and resources into your school library. For dedicated assessment authoring, choose the separate Quiz Creator add-on. Review before publishing.",
       icon: BookOpen,
     },
     {
@@ -721,7 +732,7 @@ function PricingSection() {
                 </tr>
               </thead>
               <tbody>
-                {COMPARISON_FEATURES.map((row, i) => (
+                {COMPARISON_FEATURES.filter(row => row.feature !== "Course360™ Studio™" || COURSE360_PUBLIC_OFFERING.studio).map((row, i) => (
                   <tr
                     key={row.feature}
                     className={i % 2 === 0 ? "bg-white" : "bg-gray-50/50"}
@@ -777,11 +788,11 @@ function CtaSection() {
         >
           Run Your School.
           <br />
-          Create Content. Grow what’s next.
+          {SHOW_RETAINED_CONTENT_MARKETING ? "Create Content. Grow what’s next." : "Assess Learning. Grow what’s next."}
         </h2>
         <p className="text-xl text-white/80 mb-10 max-w-xl mx-auto">
           Give your learners a school you control and content built for the way they learn.
-          Choose school delivery, content creation, or a school + Creator Web package.
+          {COURSE360_PUBLIC_OFFERING.creatorSchoolPackages ? "Choose school delivery, content creation, or a school + Creator Web package." : "Choose an LMS school plan and, when you need it, Quiz Creator as a separate paid add-on."}
         </p>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
           <a
@@ -856,16 +867,20 @@ function LandingFooter() {
               Standalone Tools
             </h4>
             <ul className="space-y-2 text-sm">
+              {COURSE360_PUBLIC_OFFERING.creator && (
               <li>
                 <a href="/creator-pro" className="hover:text-white transition-colors">
                   Course360™ Creator
                 </a>
               </li>
+              )}
+              {COURSE360_PUBLIC_OFFERING.studio && (
               <li>
                 <a href="/studio-pro" className="hover:text-white transition-colors">
                   Course360™ Studio
                 </a>
               </li>
+              )}
               <li>
                 <a href="/quiz-creator-pro" className="hover:text-white transition-colors">
                   Course360™ Quiz Creator
@@ -939,7 +954,7 @@ export default function LandingPage({ crossToolOffers }: { params?: Record<strin
   const { user, loading } = useAuth();
 
   useEffect(() => {
-    document.title = "Course360™ — Run Your School. Create Content.";
+    document.title = SHOW_RETAINED_CONTENT_MARKETING ? "Course360™ — Run Your School. Create Content." : "Course360™ — Run Your School. Quiz Creator Add-on.";
   }, []);
 
   // Show branded loading screen only while we're waiting for the server
@@ -955,7 +970,8 @@ export default function LandingPage({ crossToolOffers }: { params?: Record<strin
       <FeaturesSection />
       <HowItWorksSection />
       <TestimonialsSection />
-      {crossToolOffers !== undefined ? <Course360CrossToolOffers {...crossToolOffers} /> : <Course360CrossToolCheckout />}
+      {/* Gate the entire mount: neither injected offers nor the default query/checkout adapter may run. */}
+      {course360IsPublicCrossToolOffer(undefined) && (crossToolOffers !== undefined ? <Course360CrossToolOffers {...crossToolOffers} /> : <Course360CrossToolCheckout />)}
       <CtaSection />
       <LandingFooter />
     </div>

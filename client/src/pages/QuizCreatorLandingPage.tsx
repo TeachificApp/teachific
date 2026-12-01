@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { COURSE360_PUBLIC_OFFERING } from "@shared/course360PublicOffering";
 import { course360AppPurchaseLoginPath, readCourse360AppPurchaseIntent, type Course360PurchaseTier } from "@shared/course360AppPurchaseIntent";
 import { Course360LaunchPaidToolsOfferSelection } from "@/components/Course360LaunchPaidToolsOfferSelection";
 import { Link } from "wouter";
@@ -584,8 +585,13 @@ export default function QuizCreatorLandingPage() {
           </div>
           <div className="flex items-center gap-6 text-white/40 text-sm">
             <Link href="/" className="hover:text-white transition-colors">Course360™ Home</Link>
+            {COURSE360_PUBLIC_OFFERING.creator && (
             <Link href="/creator-pro" className="hover:text-white transition-colors">Course360™ Creator™</Link>
+            )}
+            {COURSE360_PUBLIC_OFFERING.studio && (
             <Link href="/studio-pro" className="hover:text-white transition-colors">Course360™ Studio™</Link>
+            )}
+            {COURSE360_PUBLIC_OFFERING.quizCreator && <Link href="/quiz-creator-pro" className="hover:text-white transition-colors">Quiz Creator</Link>}
             <Link href="/login" className="hover:text-white transition-colors">Sign In</Link>
             <Link href="/register" className="hover:text-white transition-colors">Register</Link>
           </div>

@@ -12,6 +12,8 @@ import { requireCourse360AppOrganization } from "./lib/course360AppCapabilities"
 import { createCourse360PaymentCheckout } from "./lib/course360PaymentLedger";
 import { getOrgSubscription } from "./lmsDb";
 import { getStripe } from "./stripePlans";
+import { course360IsPublicCrossToolOffer } from "../shared/course360PublicOffering";
+import { assertCourse360PublicCrossToolPurchase } from "./lib/course360PublicOfferingGuard";
 
 const common = {
   billingAcknowledgement: course360CheckoutAcknowledgementSchema,
@@ -42,12 +44,19 @@ export function course360CrossToolProcedures(origins: {
   existing: (origin: string, userId: number) => Promise<string>;
 }) {
   return {
-    getCrossToolOffers: publicProcedure.query(() =>
-      getCourse360CrossToolCatalog()
-    ),
+    getCrossToolOffers: publicProcedure.query(async () => {
+      // Retain canonical definitions and verification for historical consumers,
+      // but public discovery must not query the provider or advertise packages.
+      if (!course360IsPublicCrossToolOffer(undefined)) return {
+        offers: {}, ready: false, catalogReady: false, provisioningReady: false,
+        reason: "Creator packages are not available for public registration, purchase or upgrade. Choose an LMS plan or the separate Quiz Creator add-on.",
+      };
+      return getCourse360CrossToolCatalog();
+    }),
     createCrossToolCheckout: publicProcedure
       .input(course360CrossToolCheckoutInput)
       .mutation(async ({ ctx, input }) => {
+        assertCourse360PublicCrossToolPurchase();
         let orgId: number | null = null,
           userId: number | null = null;
         let previousSubscriptionId: string | null = null,

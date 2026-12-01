@@ -9,6 +9,9 @@ import { COURSE360_PRICES, course360StripeCents, type Course360PriceKey } from "
 import { COURSE360_CROSS_TOOL_OFFERS } from "../../shared/course360CrossToolOffers";
 import { createCourse360CheckoutConsentService, type Course360CheckoutConsentAuthority } from "./course360CheckoutConsent";
 import type { Course360CheckoutAcknowledgement, Course360CheckoutDisclosureRequest } from "../../shared/course360CheckoutConsent";
+import { assertCourse360PublicCrossToolPurchase } from "./course360PublicOfferingGuard";
+import { assertCourse360PrivateToolPurchase } from "./course360PrivateToolPurchase";
+import { course360IsPrivateTool } from "../../shared/course360PublicOffering";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 export type Course360BillingConsent = { request: Course360CheckoutDisclosureRequest; acknowledgement: Course360CheckoutAcknowledgement };
@@ -19,6 +22,9 @@ export function course360ContinuationConsentService() {
   return createCourse360CheckoutConsentService({ signingKey: createHash("sha256").update("course360-billing-consent-v1\0").update(process.env.JWT_SECRET).digest() });
 }
 export async function resolveCourse360ContinuationConsentAuthority(db: any, request: Course360CheckoutDisclosureRequest, identity: {accountId: string; livemode: boolean}, actorId?: number, lock = false): Promise<Course360CheckoutConsentAuthority> {
+  // Historical consent/fulfillment is retained, but no fresh private purchase quote.
+  if (["package"].includes(request.product) || ["package_new_school", "package_existing_school"].includes(request.target)) assertCourse360PublicCrossToolPurchase();
+  if (request.target === "standalone") await assertCourse360PrivateToolPurchase({ orgId: request.orgId, userId: actorId, product: request.product, selection: request.selection });
   const { matchesVerifiedMemberCustomDomain, parseApprovedPlatformCheckoutOrigin, parseApprovedPlatformSignupOrigin } = await import("../stripeRouter");
   const signup = request.target === "new_school" || request.target === "package_new_school";
   let orgId: number | null = null, user: any, school: any;
@@ -32,6 +38,7 @@ export async function resolveCourse360ContinuationConsentAuthority(db: any, requ
     const [selection] = await db.select().from(userActiveOrg).where(eq(userActiveOrg.userId, actorId)).limit(1);
     orgId=selection?.orgId;
     if(!orgId) throw new TRPCError({code:"FORBIDDEN",message:"Select an active school before reviewing checkout."});
+    if(request.target==="standalone" && request.orgId!==undefined && request.orgId!==orgId) throw new TRPCError({code:"FORBIDDEN",message:"The selected school changed. Reload the approved payment request."});
     query=db.select().from(organizations).where(eq(organizations.id, orgId));if(lock)query=query.for("update");[school]=await query.limit(1);
     query=db.select().from(orgMembers).where(and(eq(orgMembers.orgId, orgId!),eq(orgMembers.userId, actorId)));if(lock)query=query.for("update");const members=await query;
     // School/package billing matches the mounted routes: platform support is
@@ -70,6 +77,9 @@ export async function resolveCourse360ContinuationConsentAuthority(db: any, requ
     const [prior]=await db.select().from(course360PaymentCheckouts).where(eq(course360PaymentCheckouts.id,slot.reservationId)).limit(1);
     if(prior && ["reserved","open","completing"].includes(prior.state) && prior.userId===(signup?null:actorId) && prior.orgId===orgId && JSON.parse(prior.spec).line_items?.[0]?.price===priceId) trialEligible=prior.trial;
   }
+  // An administrator payment request means payment BEFORE activation, never a
+  // fresh or historical introductory trial. Public Quiz/LMS trials are unchanged.
+  if(course360IsPrivateTool(request.product)) trialEligible=false;
   return {actorBinding:signup?`prospective:${hash(JSON.stringify(["email" in request?request.email.trim().toLowerCase():"","name" in request?request.name:""]))}`:`user:${user.id}:${hash(JSON.stringify([user.email,user.role]))}`,schoolBinding:signup?"new-school":`school:${orgId}`,accountId:identity.accountId,livemode:identity.livemode,priceId,recurringAmountCents:course360StripeCents(entry[request.interval]),currency:"usd",interval:request.interval,trialEligible};
 }
 export async function verifyCourse360ContinuationReservationConsent(db: any, input: {orgId:number|null;userId:number|null;params:any;billingConsent?:Course360BillingConsent}, identity:{accountId:string;livemode:boolean}) {

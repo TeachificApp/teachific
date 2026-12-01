@@ -52,6 +52,7 @@ import { COURSE360_PRICES, course360AnnualSavings } from "@shared/course360Prici
 import { formatCourse360Dollars } from "@shared/course360PriceDisplay";
 import { CreatorAiPptxControls } from "@/components/creator/CreatorAiPptxControls";
 import { CreatorOwnedImageControls } from "@/components/creator/CreatorOwnedImageControls";
+import { course360IsPublicAppPurchase } from "@shared/course360PublicOffering";
 
 // ─── Template options ─────────────────────────────────────────────────────────
 const TEMPLATES = [
@@ -67,6 +68,7 @@ export default function CreatorDashboardPage() {
   const [, navigate] = useLocation();
   const { user } = useAuth();
   const { orgId } = useOrgScope();
+  const publicCreatorPurchase = course360IsPublicAppPurchase("creator");
 
   const [search, setSearch] = useState("");
   const [showNewDialog, setShowNewDialog] = useState(false);
@@ -121,7 +123,7 @@ export default function CreatorDashboardPage() {
     createProject.mutate({ title: newTitle.trim(), orgId, template: selectedTemplate as "blank" | "training" | "quiz" | "scenario" | "microlearn" | "onboarding" });
   };
 
-  const showWatermarkBanner = roleData && !roleData.isPaid && !roleData.hasManualGrant;
+  const showWatermarkBanner = publicCreatorPurchase && roleData && !roleData.isPaid && !roleData.hasManualGrant;
 
   // Trial countdown
   const trialDaysLeft = roleData?.trialEndsAt
@@ -170,7 +172,7 @@ export default function CreatorDashboardPage() {
       <nav className="sticky top-0 z-50 border-b border-white/10 bg-[#0a0f1e]/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between">
           <div className="flex items-center gap-6">
-            <Link href="/creator-pro">
+            <Link href={publicCreatorPurchase ? "/creator-pro" : "/creator"}>
               <span className="text-lg font-bold tracking-tight">
                 <span className="text-white">Course360™</span>
                 <span className="text-[#4ad9e0]">Creator</span>
@@ -182,7 +184,7 @@ export default function CreatorDashboardPage() {
             </div>
           </div>
           <div className="flex items-center gap-3">
-            {isInTrial && trialDaysLeft !== null && (
+            {publicCreatorPurchase && isInTrial && trialDaysLeft !== null && (
               <div className="hidden md:flex items-center gap-1.5 text-xs bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full px-3 py-1">
                 <Timer className="w-3 h-3" />
                 <span>{trialDaysLeft}d trial left</span>
@@ -199,7 +201,7 @@ export default function CreatorDashboardPage() {
                 Upgrade
               </Button>
             )}
-            <ProductSwitcher current="studio" variant="topbar" />
+            <ProductSwitcher current="creator" variant="topbar" />
             <CreatorAiPptxControls orgId={orgId} onApplied={id => { void utils.authoring.listProjects.invalidate(); navigate(`/creator/${id}`); }} />
             <CreatorOwnedImageControls key={`library-image-${orgId}`} orgId={orgId} />
             <Button
@@ -361,7 +363,7 @@ export default function CreatorDashboardPage() {
       </Dialog>
 
       {/* ── Upgrade Modal ─────────────────────────────────────────────────────── */}
-      <Dialog open={showUpgradeModal} onOpenChange={setShowUpgradeModal}>
+      {publicCreatorPurchase && <Dialog open={showUpgradeModal} onOpenChange={setShowUpgradeModal}>
         <DialogContent className="bg-[#0d1627] border-white/10 text-white max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-2xl font-bold flex items-center gap-2">
@@ -432,7 +434,7 @@ export default function CreatorDashboardPage() {
             </Button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
             {/* ── Delete Confirm Dialog ────────────────────────────────────────────── */}
       <Dialog open={deleteId !== null} onOpenChange={() => setDeleteId(null)}>
         <DialogContent className="bg-[#111827] border-white/10 text-white max-w-sm">
@@ -460,7 +462,7 @@ export default function CreatorDashboardPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Course360AppCheckoutReviewDialog open={showCheckoutReview} onOpenChange={setShowCheckoutReview} app="creator" tier="desktop" interval={upgradeInterval} onSubmit={input=>createCreatorSingleCheckout.mutateAsync(input)} />
+      {publicCreatorPurchase && <Course360AppCheckoutReviewDialog open={showCheckoutReview} onOpenChange={setShowCheckoutReview} app="creator" tier="desktop" interval={upgradeInterval} onSubmit={input=>createCreatorSingleCheckout.mutateAsync(input)} />}
     </div>
   );
 }

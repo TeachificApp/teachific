@@ -38,6 +38,7 @@ import Layout from "@/components/Layout";
 import { SdmsCmeUserTab } from "@/components/admin/SdmsCmeUserTab";
 import { SubscriptionCancellationIndicator } from "@/components/customer/SubscriptionCancellationIndicator";
 import { formatStoredDollars, isConfirmedSubscriptionCancellation } from "@shared/customerSubscriptionBilling";
+import { Course360PrivateToolProfileAccess } from "@/components/admin/Course360PrivateToolProfileAccess";
 
 // ─── Org-scoped access badge ───────────────────────────────────────────────────────
 function BrandBadge({ brand }: { brand?: string | null }) {
@@ -342,6 +343,8 @@ function ProfileTab({ userId, data, refetch }: { userId: number; data: any; refe
 
       {/* Platform Roles panel */}
       <AppRolesPanel userId={userId} refetch={refetch} />
+
+      <Course360PrivateToolProfileAccess userId={userId} />
 
       {/* Membership access */}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 space-y-4">

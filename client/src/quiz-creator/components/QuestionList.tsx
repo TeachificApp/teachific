@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuizStore } from "../store/quizStore";
+import { useQuizCurrentCloudSave } from "../lib/useQuizCurrentCloudSave";
 import {
   DndContext,
   closestCenter,
@@ -114,8 +115,11 @@ function SortableQuestionItem({ question, isActive, onClick, groupColor }: { que
   );
 }
 
-export function QuestionList() {
+export function QuestionList({ currentCloudSave }: { currentCloudSave?: () => Promise<number> } = {}) {
   const { quiz, activeQuestionId, setActiveQuestion, addQuestion, appendQuestions, reorderQuestions, loadQuiz } = useQuizStore();
+  const { saveCurrent, isSaving } = useQuizCurrentCloudSave();
+  const replacementInFlight = useRef(false);
+  const [isReplacing, setIsReplacing] = useState(false);
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [search, setSearch] = useState("");
   const [showReplace, setShowReplace] = useState(false);
@@ -127,18 +131,7 @@ export function QuestionList() {
   const [sourceCount, setSourceCount] = useState(5);
   const [sourceDifficulty, setSourceDifficulty] = useState<"beginner" | "intermediate" | "advanced">("intermediate");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const findAndReplace = trpc.quizMaker.findAndReplaceText.useMutation({
-    onSuccess: (result) => {
-      loadQuiz({ ...quiz, questions: result.questions as QuizQuestion[] }, quiz.meta.title);
-      setFindText("");
-      setReplaceText("");
-      setSearch("");
-      window.alert(result.replacementCount > 0
-        ? `${result.replacementCount} replacement${result.replacementCount === 1 ? "" : "s"} applied to this quiz.`
-        : "No exact matches were found in this quiz.");
-    },
-    onError: (error) => window.alert(error.message),
-  });
+  const findAndReplace = trpc.quizMaker.findAndReplaceText.useMutation();
   const generateFromSource = trpc.quizMaker.generateQuestionsFromSource.useMutation({
     onSuccess: (result) => {
       const generated = result.questions.map((item: any) => {
@@ -199,18 +192,35 @@ export function QuestionList() {
   const ungroupedQuestions = quiz.questions.filter((question) => !question.groupId);
   const toggleGroup = (groupId: string) => setCollapsedGroups((current) => ({ ...current, [groupId]: !current[groupId] }));
 
-  const handleFindAndReplace = () => {
-    const quizId = Number((quiz.meta as { cloudId?: number }).cloudId);
-    if (!quizId) {
-      window.alert("Save this quiz to Course360™ before using find and replace.");
-      return;
-    }
+  const handleFindAndReplace = async () => {
+    if (replacementInFlight.current) return;
     if (!findText.trim()) {
       window.alert("Enter the exact word or phrase to find.");
       return;
     }
-    if (!window.confirm(`Replace every exact occurrence of “${findText}” with “${replaceText}” in this saved quiz? This cannot be undone automatically.`)) return;
-    findAndReplace.mutate({ quizId, find: findText, replace: replaceText });
+    if (!window.confirm(`Save current edits, then replace every exact occurrence of “${findText}” with “${replaceText}” in this quiz's displayed text? Answer keys and Question Bank records stay unchanged. This cannot be undone automatically.`)) return;
+    replacementInFlight.current = true;
+    setIsReplacing(true);
+    try {
+      // The existing hook reads the live store, persists dirty/new drafts and refuses intervening edits.
+      const quizId = await (currentCloudSave ?? saveCurrent)();
+      const saved = useQuizStore.getState();
+      const expectedRevision = saved.quiz.meta.nativeRevision;
+      if (saved.isDirty || saved.quiz.meta.cloudId !== quizId || !Number.isInteger(expectedRevision)) throw new Error("Save the current quiz revision before replacing text. Your draft is retained.");
+      const signature = JSON.stringify(saved.quiz);
+      const result = await findAndReplace.mutateAsync({ quizId, expectedRevision: expectedRevision!, find: findText, replace: replaceText });
+      if (JSON.stringify(useQuizStore.getState().quiz) !== signature) throw new Error("The saved quiz was updated, but newer workspace edits were retained. Reopen the saved quiz to merge changes before saving or exporting.");
+      loadQuiz(result.builderConfig as unknown as import("../types/quiz").QuizFile, result.builderConfig.meta.title + " (cloud)");
+      setFindText(""); setReplaceText(""); setSearch("");
+      window.alert(result.replacementCount > 0
+        ? `${result.replacementCount} replacement${result.replacementCount === 1 ? "" : "s"} applied to this quiz.`
+        : "No exact matches were found in this quiz.");
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Text replacement failed. Your draft is retained.");
+    } finally {
+      replacementInFlight.current = false;
+      setIsReplacing(false);
+    }
   };
 
   const handleSourceGeneration = () => {
@@ -283,9 +293,9 @@ export function QuestionList() {
             <div className="mt-2 space-y-2 rounded-lg border border-[color:color-mix(in_srgb,var(--org-primary)_28%,transparent)] bg-[color:color-mix(in_srgb,var(--org-primary)_9%,transparent)] p-2.5">
               <input value={findText} onChange={(event) => setFindText(event.target.value)} placeholder="Find exact word or phrase" className="h-8 w-full rounded border border-[color:color-mix(in_srgb,var(--org-primary)_32%,transparent)] bg-white px-2 text-xs text-gray-900 outline-none focus:ring-1 focus:ring-[var(--org-primary)]" />
               <input value={replaceText} onChange={(event) => setReplaceText(event.target.value)} placeholder="Replace with" className="h-8 w-full rounded border border-[color:color-mix(in_srgb,var(--org-primary)_32%,transparent)] bg-white px-2 text-xs text-gray-900 outline-none focus:ring-1 focus:ring-[var(--org-primary)]" />
-              <p className="text-[11px] leading-relaxed text-gray-600">Changes are applied only to this saved quiz. Question Bank records remain unchanged.</p>
-              <button type="button" disabled={!findText.trim() || findAndReplace.isPending} onClick={handleFindAndReplace} className="org-primary-button w-full rounded px-2 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50">
-                {findAndReplace.isPending ? "Replacing…" : "Replace in this quiz"}
+              <p className="text-[11px] leading-relaxed text-gray-600">Current edits are saved first. Only displayed quiz text changes; answer keys, links, and Question Bank records remain unchanged.</p>
+              <button type="button" disabled={!findText.trim() || isReplacing || isSaving || findAndReplace.isPending} onClick={handleFindAndReplace} className="org-primary-button w-full rounded px-2 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50">
+                {isReplacing || findAndReplace.isPending ? "Saving / replacing…" : "Replace in this quiz"}
               </button>
             </div>
           )}
