@@ -99,7 +99,7 @@ const PUBLIC_FAQS = [
     category: "Quiz Creator",
     items: [
       { q: "Is Quiz Creator included with my LMS school plan?", a: "No. Course360™ Quiz Creator is a separate paid add-on with its own subscription. Choose an LMS plan to deliver and manage your school, and add Quiz Creator separately when you need dedicated assessment authoring." },
-      { q: "Where can I explore Quiz Creator?", a: "Visit /quiz-creator-pro for Quiz Creator access modes, approved monthly and annual pricing, and purchase options. Web authoring supports up to 20 questions per quiz; delivery and export limits vary by workflow. Review the current purchase clarification before checkout." },
+      { q: "Where can I explore Quiz Creator?", a: "Visit /quiz-creator-pro for Quiz Creator Web, approved monthly and annual pricing, and browser-based purchase options. Web authoring supports up to 20 questions per quiz; delivery and export limits vary by workflow. Review the current purchase clarification before checkout." },
     ],
   }] : []),
 ];

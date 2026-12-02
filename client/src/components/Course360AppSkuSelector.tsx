@@ -11,6 +11,7 @@ import { useCourse360CheckoutConsent } from "@/hooks/useCourse360CheckoutConsent
 import { isCourse360StripeCheckoutUrl } from "./Course360CrossToolCheckout";
 import type { Course360CheckoutAcknowledgement } from "@shared/course360CheckoutConsent";
 import { course360IsPublicAppPurchase } from "@shared/course360PublicOffering";
+import { course360PublicAppTier } from "@/lib/course360PublicAppModes";
 
 /** Additional SKU panel; existing marketing cards/copy/amounts remain untouched. */
 export function Course360AppSkuSelector({ app }: { app: Course360PurchaseApp }) {
@@ -23,7 +24,9 @@ export function Course360AppSkuSelector({ app }: { app: Course360PurchaseApp }) 
 function Course360PublicAppSkuSelector({ app }: { app: Course360PurchaseApp }) {
   const { user } = useAuth();
   const [initial] = useState(() => readCourse360AppPurchaseIntent(app, window.location.search));
-  const [tier, setTier] = useState<Course360PurchaseTier>(initial?.tier ?? "desktop");
+  const [selectedTier, setSelectedTier] = useState<Course360PurchaseTier>(course360PublicAppTier(app, initial?.tier ?? "desktop"));
+  const tier = course360PublicAppTier(app, selectedTier);
+  const setTier = (value: Course360PurchaseTier) => setSelectedTier(course360PublicAppTier(app, value));
   const [interval, setInterval] = useState<"monthly" | "annual">(initial?.interval ?? "monthly");
   const [busy, setBusy] = useState(false);
   const studio = trpc.billing.createStudioSingleCheckout.useMutation();
@@ -50,11 +53,11 @@ function Course360PublicAppSkuSelector({ app }: { app: Course360PurchaseApp }) {
     } catch (error) { const message = error instanceof Error ? error.message : "App checkout is unavailable."; setError(message); toast.error(message); lock.current = false; setBusy(false); }
   }
   return <section className="rounded-2xl border border-teal-400/30 bg-white/5 p-6 space-y-4 text-white" aria-label="Choose app access">
-    <h3 className="text-lg font-semibold">Choose Web, Desktop, or Web + Desktop</h3>
+    <h3 className="text-lg font-semibold">{app === "quiz_creator" ? "Quiz Creator Web" : "Choose Web, Desktop, or Web + Desktop"}</h3>
     <div className="flex flex-wrap gap-4 items-end">
       <label className="space-y-1">App access
         <select disabled={busy} className="block rounded-lg bg-slate-900 border border-white/30 p-2 text-white" value={tier} onChange={event => setTier(event.target.value as Course360PurchaseTier)}>
-          <option value="web">Web</option><option value="desktop">Desktop</option><option value="bundle">Bundle — Web + Desktop</option>
+          <option value="web">Web</option>{app !== "quiz_creator" && <><option value="desktop">Desktop</option><option value="bundle">Bundle — Web + Desktop</option></>}
         </select>
       </label>
       <label className="space-y-1">Billing interval

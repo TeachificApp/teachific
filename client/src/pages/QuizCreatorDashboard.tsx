@@ -152,11 +152,11 @@ export default function QuizCreatorDashboard() {
       {qcRole === "web" && (
         <div className="bg-teal-900/40 border-b border-teal-500/20 px-6 py-2 flex items-center justify-between">
           <p className="text-teal-300 text-xs">
-            <strong>Standard plan:</strong> Up to 10 quizzes, 20 questions per quiz. Encrypted export requires Pro.
+            <strong>Web plan:</strong> Up to 10 quizzes, 20 questions per quiz. Build and review quizzes in your browser.
           </p>
           <Link href="/quiz-creator-pro">
             <Button size="sm" className=" text-xs h-7 px-3 rounded-lg">
-              Upgrade to Pro
+              View Web Plan
             </Button>
           </Link>
         </div>

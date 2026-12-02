@@ -3,11 +3,14 @@ import { Button } from "@/components/ui/button";
 import { Course360AppBillingRecovery } from "./Course360AppBillingRecovery";
 import { course360AppPurchasePrice, type Course360PurchaseApp, type Course360PurchaseTier } from "@shared/course360AppPurchaseIntent";
 import { formatCourse360Dollars } from "@shared/course360PriceDisplay";
+import { Course360QuizWebOfferSelection } from "./Course360QuizWebOfferSelection";
+import { course360PublicAppTier } from "@/lib/course360PublicAppModes";
 
 export function Course360LaunchPaidToolsOfferSelection({ app, tier, onTier, interval, onInterval }: {
   app: Course360PurchaseApp; tier: Course360PurchaseTier; onTier: (tier: Course360PurchaseTier) => void;
   interval: "monthly" | "annual"; onInterval: (interval: "monthly" | "annual") => void;
 }) {
+  if (course360PublicAppTier(app, "desktop") === "web") return <Course360QuizWebOfferSelection interval={interval} onInterval={onInterval} />;
   return <section className="rounded-2xl border border-[#24abbc]/30 bg-white/5 p-6 space-y-4 text-white text-left" aria-label="Choose app access">
     <h3 className="text-lg font-semibold">Choose Web, Desktop, or Web + Desktop</h3>
     <div className="flex flex-wrap gap-4 items-end">

@@ -4,6 +4,7 @@ import { ArrowRight, CheckCircle2, Image, Layers, ListChecks } from "lucide-reac
 import { course360AppPurchaseLoginPath, readCourse360AppPurchaseIntent, type Course360PurchaseTier } from "@shared/course360AppPurchaseIntent";
 import { Course360LaunchPaidToolsOfferSelection } from "@/components/Course360LaunchPaidToolsOfferSelection";
 import { COURSE360_PLATFORM_LOGO_URL, COURSE360_PLATFORM_LOGO_ALT } from "@/config/platformBrand";
+import { course360PublicAppTier } from "@/lib/course360PublicAppModes";
 
 // The complete former marketing copy is preserved in the owner's immutable baseline archive.
 // Product, publishing, entitlement and checkout implementations are intentionally untouched.
@@ -31,7 +32,9 @@ const BENEFITS = [
 export default function QuizCreatorLandingPage() {
   useEffect(() => { document.title = "Course360™ Quiz Creator — Dedicated Quiz & Assessment Authoring"; }, []);
   const [initialSelection] = useState(() => readCourse360AppPurchaseIntent("quiz_creator", window.location.search));
-  const [accessTier, setAccessTier] = useState<Course360PurchaseTier>(initialSelection?.tier ?? "desktop");
+  const [selectedTier, setSelectedTier] = useState<Course360PurchaseTier>(course360PublicAppTier("quiz_creator", initialSelection?.tier ?? "web"));
+  const accessTier = course360PublicAppTier("quiz_creator", selectedTier);
+  const setAccessTier = (tier: Course360PurchaseTier) => setSelectedTier(course360PublicAppTier("quiz_creator", tier));
   const [billing, setBilling] = useState<"monthly" | "annual">(initialSelection?.interval ?? "monthly");
   const purchasePath = course360AppPurchaseLoginPath({ app: "quiz_creator", tier: accessTier, interval: billing });
 
@@ -57,7 +60,7 @@ export default function QuizCreatorLandingPage() {
         <section aria-labelledby="quiz-headline" className="mx-auto max-w-6xl px-4 pb-14 pt-12 sm:px-6 sm:pt-20">
           <div className="grid min-w-0 items-center gap-10 lg:grid-cols-[1.15fr_1fr]">
             <div className="min-w-0">
-              <p className="mb-5 text-sm font-semibold tracking-wide text-[#4ad9e0]">Course360™ Quiz Creator · Standalone assessment authoring</p>
+              <p className="mb-5 text-sm font-semibold tracking-wide text-[#4ad9e0]">Course360™ Quiz Creator Web · Browser-based assessment authoring</p>
               <h1 id="quiz-headline" className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl lg:text-6xl">Build quizzes that <span className="text-[#4ad9e0]">go beyond recall.</span></h1>
               <p className="mt-6 max-w-xl text-lg leading-relaxed text-white/80">Create focused assessments with varied question formats, media and feedback. Course360™ Quiz Creator is for independent educators, course creators, trainers, academies and institutions.</p>
               <p className="mt-5 max-w-xl leading-relaxed text-white/80">Use a dedicated quiz-authoring workspace, without making an LMS school plan your starting point. Quiz Creator has its own subscription, separate from Course360™ LMS.</p>
@@ -65,7 +68,7 @@ export default function QuizCreatorLandingPage() {
                 <a href="#pricing" className={PRIMARY}>Choose your Quiz Creator plan <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" /></a>
                 <Link href="/quiz-creator-app" className={SECONDARY}>Open Quiz Creator</Link>
               </div>
-              <p className="mt-4 text-sm leading-relaxed text-white/70">Already subscribed? Sign in to use your existing access. Available features depend on your selected mode and delivery method.</p>
+              <p className="mt-4 text-sm leading-relaxed text-white/70">Already subscribed? Sign in to use your existing access. Build quizzes in your browser; available features depend on the delivery method.</p>
             </div>
 
             <figure className="min-w-0 rounded-2xl border border-white/20 bg-white p-5 text-[#0b1d35] shadow-xl sm:p-7">
@@ -120,7 +123,7 @@ export default function QuizCreatorLandingPage() {
             ))}
             <aside className="rounded-xl bg-[#24abbc]/15 p-6 sm:col-span-2">
               <h3 className="text-lg font-semibold">More ways to ask</h3>
-              <p className="mt-3 text-sm leading-relaxed text-white/80">The authoring workspace also includes ordering, drag-and-drop, drag words, dropdown, numeric, Likert and essay formats, plus image labeling and comparison. Scoring and review behavior vary by question type; this is not a claim that every mode or delivery path has identical capabilities.</p>
+              <p className="mt-3 text-sm leading-relaxed text-white/80">The authoring workspace also includes ordering, drag-and-drop, drag words, dropdown, numeric, Likert and essay formats, plus image labeling and comparison. Scoring and review behavior vary by question type; review your intended delivery workflow before publication.</p>
             </aside>
           </div>
         </section>
@@ -152,14 +155,12 @@ export default function QuizCreatorLandingPage() {
         <section id="pricing" aria-labelledby="pricing-heading" className="mx-auto max-w-6xl scroll-mt-6 px-4 py-16 sm:px-6">
           <div className="max-w-3xl">
             <p className="mb-3 text-sm font-semibold text-[#4ad9e0]">Quiz Creator pricing</p>
-            <h2 id="pricing-heading" className="text-3xl font-bold sm:text-4xl">Your quiz tool. Your access choice.</h2>
-            <p className="mt-4 leading-relaxed text-white/80">Choose Web, Desktop or Bundle — Web + Desktop, then monthly or annual billing. The selector shows the price for your choice. Quiz Creator is a separate subscription, not automatically included with a Course360™ LMS plan.</p>
+            <h2 id="pricing-heading" className="text-3xl font-bold sm:text-4xl">Your quiz tool. Right in your browser.</h2>
+            <p className="mt-4 leading-relaxed text-white/80">Choose monthly or annual billing for Quiz Creator Web. Create and review quizzes in your browser, with no installation required. Quiz Creator is a separate subscription, not automatically included with a Course360™ LMS plan.</p>
           </div>
-          <div className="my-8 grid gap-4 md:grid-cols-3">
+          <div className="my-8 grid gap-4 max-w-2xl">
             {[
               ["Web", "For browser-based authoring", "Author in your browser with up to 20 questions per quiz."],
-              ["Desktop", "For a desktop access choice", "Desktop alone does not unlock browser authoring. Confirm the supported signed installer with the owner before purchase."],
-              ["Bundle", "For Web + Desktop access", "Includes both access modes. The Web question limit still applies to browser authoring; desktop installation must be confirmed separately."],
             ].map(([name, audience, detail]) => (
               <article key={name} className="min-w-0 rounded-xl border border-white/20 p-6">
                 <h3 className="text-xl font-semibold">{name}</h3>

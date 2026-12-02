@@ -115,11 +115,14 @@ export default function DesktopDownloadPage({ app }: { app: AppKey }) {
                 <div>
                   <p className="font-semibold text-amber-900 text-lg">{error?.data?.code === "UNAUTHORIZED" ? "Sign in required" : error?.data?.code === "FORBIDDEN" ? "Desktop or Bundle Access Required" : "Download access service unavailable"}</p>
                   <p className="text-amber-800 text-sm mt-1">
-                    The {meta.name} desktop app is available on <strong>Pro and Enterprise</strong> Course360™ plans, or as a standalone purchase.
+                    {app === "quizCreator" ? <>This retained download area does not offer new purchases. For browser-based authoring, explore Quiz Creator Web. If you already have access, sign in or contact support.</> : <>The {meta.name} desktop app is available on <strong>Pro and Enterprise</strong> Course360™ plans, or as a standalone purchase.</>}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Link href={app === "quizCreator" ? "/quiz-creator-app/billing" : `/${app}/billing`}>
+                {app === "quizCreator" ? <div className="flex flex-wrap gap-2">
+                  <Link href="/quiz-creator-pro"><Button className="bg-[#24abbc] text-[#0b1d35] hover:bg-[#4ad9e0]">Explore Quiz Creator Web</Button></Link>
+                  <a href="mailto:support@course360.app" className="inline-flex items-center px-4 py-2 underline">Contact support</a>
+                </div> : <div className="flex flex-wrap gap-2">
+                  <Link href={`/${app}/billing`}>
                     <Button className="bg-amber-600 hover:bg-amber-700 text-white gap-2">
                       Upgrade Plan <ExternalLink className="w-4 h-4" />
                     </Button>
@@ -129,7 +132,7 @@ export default function DesktopDownloadPage({ app }: { app: AppKey }) {
                       Buy Standalone App
                     </Button>
                   </Link>
-                </div>
+                </div>}
               </div>
             </CardContent>
           </Card>
