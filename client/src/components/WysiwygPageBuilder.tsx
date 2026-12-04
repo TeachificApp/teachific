@@ -82,6 +82,9 @@ import {
 } from "lucide-react";
 import * as LucideIcons from "lucide-react";
 import { Course360BlockVisibilitySettings } from "@/components/Course360BlockVisibility";
+import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
+import { CatalogComparisonModuleSettings } from "@/components/CatalogComparisonModuleSettings";
+import { CatalogNativePageSection } from "@/components/CatalogNativePageSection";
 
 // ─── Re-use the same Block types from PageBuilder ────────────────────────────
 export type BlockType =
@@ -107,6 +110,7 @@ export type BlockType =
   | "footer"
   | "faq"
   | "embed_html"
+  | "catalog_comparison"
   | "columns";
 
 export interface Block {
@@ -125,6 +129,13 @@ function LucideIcon({ name, size = 18, color = "currentColor" }: { name: string;
 
 // ─── Block Defaults ───────────────────────────────────────────────────────────
 const BLOCK_DEFAULTS: Record<BlockType, Record<string, any>> = {
+  catalog_comparison: {
+    presentation: "catalog", layout: "cards",
+    headline: "Compare selected resources",
+    subtext: "Select 2–4 items from this organization.",
+    selectedItems: [], columns: [], rows: [],
+    accentColor: "#24abbc", bgColor: "#ffffff",
+  },
   banner: {
     headline: "Welcome to Our Course",
     headline2: "",
@@ -389,6 +400,7 @@ const ELEMENT_LIBRARY = [
   { type: "html" as BlockType, label: "HTML Block", icon: Code, category: "Content" },
   { type: "embed_html" as BlockType, label: "Embed (HTML)", icon: Code, category: "Content" },
   // Conversion
+  { type: "catalog_comparison" as BlockType, label: "Catalog Comparison", icon: Grid, category: "Conversion" },
   { type: "cta" as BlockType, label: "CTA / Pricing", icon: MousePointer, category: "Conversion" },
   { type: "pricing" as BlockType, label: "Pricing Table", icon: DollarSign, category: "Conversion" },
   { type: "button" as BlockType, label: "CTA Button", icon: MousePointer, category: "Conversion" },
@@ -894,7 +906,9 @@ function ColumnsCanvas({ data, onChange }: { data: Record<string, any>; onChange
 // Master canvas block renderer
 function renderCanvasBlock(block: Block, onChange: (d: Record<string, any>) => void) {
   const p = { data: block.data ?? {}, onChange };
+  if (p.data.catalogNativeSection === true && ["banner", "html", "image", "cta"].includes(block.type)) return <div onClickCapture={event => { if ((event.target as HTMLElement).closest("a")) event.preventDefault(); }}><CatalogNativePageSection block={block} /></div>;
   switch (block.type) {
+    case "catalog_comparison": return <div onClickCapture={event => { if ((event.target as HTMLElement).closest("a")) event.preventDefault(); }}><CatalogComparisonCards d={p.data} blockId={block.id} /></div>;
     case "banner": return <BannerCanvas {...p} />;
     case "text_media": return <TextMediaCanvas {...p} />;
     case "cta": return <CTACanvas {...p} />;
@@ -1036,6 +1050,11 @@ function PropertiesPanel({ block, onChange, onDelete, onDuplicate, onToggleVisib
         <div className="p-4 space-y-4">
           <Course360BlockVisibilitySettings data={d} onChange={onChange} />
           {/* Block-specific properties */}
+          {block.type === "catalog_comparison" && <>
+            <CatalogComparisonModuleSettings data={d} onChange={onChange} blockId={block.id} expectedOrgId={orgId || undefined} />
+            <ColorProp label="Comparison Accent" field="accentColor" data={d} onChange={onChange} />
+            <ColorProp label="Comparison Background" field="bgColor" data={d} onChange={onChange} />
+          </>}
           {block.type === "banner" && <>
             <TextProp label="Headline Line 1" field="headline" data={d} onChange={onChange} placeholder="Your headline…" />
             <TextProp label="Headline Line 2" field="headline2" data={d} onChange={onChange} placeholder="Second line (optional)…" />
@@ -1580,6 +1599,25 @@ export function WysiwygPageBuilder({ initialBlocks = [], onChange, onSave, isSav
   const historyIdxRef = useRef(0);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+
+  // Only a new external snapshot of a generated page may replace local state.
+  // Local edits/undo with unchanged props never trigger adoption; parent echoes
+  // already equal to local state do not add duplicate history or emit onChange.
+  const catalogExternalSnapshot = useRef(JSON.stringify(initialBlocks));
+  useEffect(() => {
+    const incoming = JSON.stringify(initialBlocks);
+    if (incoming === catalogExternalSnapshot.current) return;
+    catalogExternalSnapshot.current = incoming;
+    if (!initialBlocks.some(block => block.data?.catalogNativeSection === true)) return;
+    if (incoming === JSON.stringify(blocks)) return;
+    setBlocks(initialBlocks);
+    const history = historyRef.current.slice(0, historyIdxRef.current + 1);
+    history.push(initialBlocks);
+    historyRef.current = history;
+    historyIdxRef.current = history.length - 1;
+    setCanUndo(historyIdxRef.current > 0);
+    setCanRedo(false);
+  }, [initialBlocks, blocks]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })

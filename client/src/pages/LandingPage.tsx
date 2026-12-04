@@ -187,6 +187,7 @@ function HeroSection() {
           <span style={{ color: "#147887" }}>Grow.</span>
         </h1>
 
+        <p data-course360-adline className="text-xl font-bold text-[#147887] leading-relaxed mb-4">Not your average LMS</p>
         <p className="text-lg font-semibold text-gray-700 mb-4">Your Knowledge. Your Business. Your Platform.</p>
         <p className="max-w-2xl mx-auto text-xl text-gray-500 leading-relaxed mb-10">
           Turn your expertise into an education business with Course360™. Build courses, deliver learning, connect with your learners and grow your reach — with one LMS built around the way you teach.

@@ -7,15 +7,14 @@ import {
   teachGameQuestions,
   teachGames,
   teachGameSessions,
-  organizations,
+  orgSubscriptions,
 } from "../../drizzle/schema";
 import { getDb, getOrgIdForUserWithFallback, requireOrgAdmin } from "../db";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
+import { hasTeachGamesEntitlement } from "../lib/teachGamesAccess";
 
 const gameStatus = z.enum(["draft", "published", "archived"]);
 const sessionStatus = z.enum(["lobby", "active", "paused", "ended"]);
-const TEACH_GAME_TIERS = ["pro", "enterprise"] as const;
-
 function calculatePoints(basePoints: number, timeLimitMs: number, responseTimeMs: number): number {
   const speedRatio = Math.max(0, 1 - responseTimeMs / Math.max(timeLimitMs, 1));
   return basePoints + Math.round(basePoints * 0.5 * speedRatio);
@@ -29,9 +28,9 @@ async function assertTeachGamesPlan(
   db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
   orgId: number,
 ) {
-  const [org] = await db.select({ plan: organizations.plan }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
-  if (!org) throw new TRPCError({ code: "NOT_FOUND", message: "Organization not found" });
-  if (!(TEACH_GAME_TIERS as readonly string[]).includes(org.plan)) {
+  const [subscription] = await db.select().from(orgSubscriptions).where(eq(orgSubscriptions.orgId, orgId)).limit(1);
+  if (!subscription) throw new TRPCError({ code: "NOT_FOUND", message: "Organization subscription not found" });
+  if (!hasTeachGamesEntitlement(subscription)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Teach Games is available on Pro and Enterprise plans. Upgrade this organization to host or manage games.",

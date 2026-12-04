@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useParams, useLocation } from "wouter";
 import { getSubdomain } from "@/hooks/useSubdomain";
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
+import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
 import { getOrgBaseUrl } from "@/lib/orgUrl";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,10 @@ function RenderBlock({ block, primaryColor, curriculum, pricing, legalDocs, onEn
 }) {
   const d = block.data;
   const [expandedSections, setExpandedSections] = useState<Record<number, boolean>>({});
+
+  if (block.type === "catalog_comparison" || (block.type === "comparison_table" && d?.layout === "cards" && d?.presentation === "catalog")) {
+    return <CatalogComparisonCards d={d ?? {}} blockId={block.id} orgId={course?.orgId} />;
+  }
 
   switch (block.type) {
     case "banner": {

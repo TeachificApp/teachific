@@ -10,6 +10,7 @@ import { eq, and, desc } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { publicProcedure, protectedProcedure, router } from "../_core/trpc";
 import { getDb, requireOrgAdmin } from "../db";
+import { requireCurrentMarketingSchool } from "../lib/marketingAccess";
 import { newsletterSubscribers, organizations, orgThemes } from "../../drizzle/schema";
 import { notifyOwner } from "../_core/notification";
 import {
@@ -248,19 +249,12 @@ export const newsletterRouter = router({
       offset: z.number().int().min(0).default(0),
     }).optional())
     .query(async ({ ctx, input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const isSiteLevel = ctx.user.role === "site_owner" || ctx.user.role === "site_admin";
+      const { db, orgId } = await requireCurrentMarketingSchool(ctx.user, input?.orgId);
 
       const limit = input?.limit ?? 200;
       const offset = input?.offset ?? 0;
-      const orgId = isSiteLevel
-        ? input?.orgId
-        : await requireOrgAdmin(ctx.user.id, ctx.user.role, input?.orgId);
 
-      const whereClause = orgId
-        ? eq(newsletterSubscribers.orgId, orgId)
-        : undefined;
+      const whereClause = eq(newsletterSubscribers.orgId, orgId);
 
       const rows = await db
         .select()
@@ -279,9 +273,7 @@ export const newsletterRouter = router({
       isActive: z.boolean(),
     }))
     .mutation(async ({ ctx, input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const isSiteLevel = ctx.user.role === "site_owner" || ctx.user.role === "site_admin";
+      const { db, orgId } = await requireCurrentMarketingSchool(ctx.user);
       const [subscriber] = await db
         .select({
           orgId: newsletterSubscribers.orgId,
@@ -290,13 +282,9 @@ export const newsletterRouter = router({
           lastName: newsletterSubscribers.lastName,
         })
         .from(newsletterSubscribers)
-        .where(eq(newsletterSubscribers.id, input.id))
+        .where(and(eq(newsletterSubscribers.id, input.id), eq(newsletterSubscribers.orgId, orgId)))
         .limit(1);
       if (!subscriber) throw new TRPCError({ code: "NOT_FOUND" });
-      if (!isSiteLevel) {
-        if (!subscriber.orgId) throw new TRPCError({ code: "FORBIDDEN" });
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, subscriber.orgId);
-      }
       await db
         .update(newsletterSubscribers)
         .set({
@@ -304,7 +292,7 @@ export const newsletterRouter = router({
           updatedAt: new Date(),
           ...(input.isActive ? {} : { unsubscribedAt: Date.now() }),
         })
-        .where(eq(newsletterSubscribers.id, input.id));
+        .where(and(eq(newsletterSubscribers.id, input.id), eq(newsletterSubscribers.orgId, orgId)));
       const name = [subscriber.firstName, subscriber.lastName].filter(Boolean).join(" ") || null;
       if (input.isActive) {
         await addToAllContacts(subscriber.email, name, {
@@ -322,22 +310,16 @@ export const newsletterRouter = router({
   deleteSubscriber: protectedProcedure
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const isSiteLevel = ctx.user.role === "site_owner" || ctx.user.role === "site_admin";
+      const { db, orgId } = await requireCurrentMarketingSchool(ctx.user);
       const [subscriber] = await db
         .select({ orgId: newsletterSubscribers.orgId, email: newsletterSubscribers.email })
         .from(newsletterSubscribers)
-        .where(eq(newsletterSubscribers.id, input.id))
+        .where(and(eq(newsletterSubscribers.id, input.id), eq(newsletterSubscribers.orgId, orgId)))
         .limit(1);
       if (!subscriber) throw new TRPCError({ code: "NOT_FOUND" });
-      if (!isSiteLevel) {
-        if (!subscriber.orgId) throw new TRPCError({ code: "FORBIDDEN" });
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, subscriber.orgId);
-      }
       await db
         .delete(newsletterSubscribers)
-        .where(eq(newsletterSubscribers.id, input.id));
+        .where(and(eq(newsletterSubscribers.id, input.id), eq(newsletterSubscribers.orgId, orgId)));
       await unsubscribeFromAllContacts(subscriber.email, subscriber.orgId);
       return { success: true };
     }),

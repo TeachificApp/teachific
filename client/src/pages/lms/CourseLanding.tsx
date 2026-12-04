@@ -33,6 +33,7 @@ import { useContext } from "react";
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { Course360PublishedBlockInstance, Course360PublishedBlockInstanceContext } from "@/components/Course360PublishedVisibilityAdapters";
 import { Course360LandingReviewSamples } from "@/components/Course360LandingReviewSamples";
+import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -229,6 +230,11 @@ export function RenderBlock({ block, course, onEnroll, onEnrollWithOption, enrol
   }
   const d = block.data;
   switch (block.type) {
+    case "catalog_comparison":
+      return <CatalogComparisonCards d={d} blockId={block.id} orgId={course?.orgId ?? course?.organizationId} />;
+    case "comparison_table":
+      if (d.layout === "cards" && d.presentation === "catalog") return <CatalogComparisonCards d={d} blockId={block.id} orgId={course?.orgId ?? course?.organizationId} />;
+      return null; // Retain this public renderer's previous default for legacy tables.
     case "column_layout": {
       const leftBlocks = Array.isArray(d.leftBlocks) ? d.leftBlocks as Block[] : [];
       const rightBlocks = Array.isArray(d.rightBlocks) ? d.rightBlocks as Block[] : [];

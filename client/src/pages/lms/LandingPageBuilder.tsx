@@ -51,6 +51,8 @@ import { getSubdomain } from "@/hooks/useSubdomain";
 import { BlockPreview } from "@/components/BlockPreview";
 import { consumeLandingAiDraft, landingAiErrorMessage } from "@/lib/landingAiDraft";
 import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
+import { CatalogComparisonModuleSettings } from "@/components/CatalogComparisonModuleSettings";
+import { Course360CatalogPageControls } from "@/components/Course360CatalogPageControls";
 import {
   ArrowLeft, ArrowRight, Save, Eye, Plus, Trash2, GripVertical, Type, Image, Video,
   List, Quote, CreditCard, Minus, Columns, X, Palette, AlignLeft,
@@ -428,6 +430,19 @@ BLOCK_CATALOG.push(
 
 // ─── Extra catalog entries ────────────────────────────────────────────────────
 BLOCK_CATALOG.push(
+  {
+    type: "catalog_comparison",
+    label: "Catalog Comparison",
+    icon: <Table2 size={14} />,
+    category: "Marketing",
+    defaultData: {
+      presentation: "catalog", layout: "cards",
+      headline: "Compare selected resources",
+      subtext: "Select 2–4 items from this organization.",
+      selectedItems: [], columns: [], rows: [],
+      accentColor: "#24abbc", bgColor: "#ffffff",
+    },
+  },
   {
     type: "comparison_table",
     label: "Comparison Table",
@@ -4484,6 +4499,8 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
         </div>
       );
     }
+    case "catalog_comparison":
+      return <CatalogComparisonModuleSettings data={d} onChange={onChange} blockId={block.id} courseId={courseId} />;
     case "comparison_table": {
       const ctCols: Array<{ label: string; highlight?: boolean }> = d.columns ?? [];
       const ctRows: Array<{ feature: string; values: Array<string | boolean | null> }> = d.rows ?? [];
@@ -5924,6 +5941,7 @@ export default function LandingPageBuilder() {
           <span className="text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">Page Editor</span>
         </div>
         <div className={cn("flex min-w-0 items-center gap-2", compact && "w-full flex-wrap")}>
+          <Course360CatalogPageControls pageTitle={courseInfo?.title ?? "Comparison page"} blocks={blocks} expectedOrgId={orgId} targetCourseId={numericCourseId} disabled={isSaving || isLoading} onUpdateBlocks={update => { pushUndo(blocks); setBlocks(update); }} />
           {/* Undo / Redo */}
           <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
             <button onClick={handleUndo} disabled={!undoHistory.length} title="Undo (Ctrl+Z)" className="flex items-center justify-center px-2.5 py-1.5 text-gray-500 hover:text-[var(--org-primary)] hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors">

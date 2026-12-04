@@ -1,4 +1,5 @@
 import type { CookieOptions, Request } from "express";
+import { getPublicRequestHostname } from "../lib/publicOrgRequestScope";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 const PLATFORM_COOKIE_DOMAINS = ["course360.app"] as const;
@@ -49,7 +50,9 @@ export function getSessionCookieOptions(
 
   // In production, share platform sessions across each approved platform's
   // organization subdomains while keeping custom organization domains isolated.
-  const hostname = req.hostname ?? "";
+  // Reuse the retained origin + Cloudflare zone + direct-school-host validator;
+  // generic forwarded-host headers are never cookie-domain authority.
+  const hostname = getPublicRequestHostname(req) ?? "";
   const domain = getPlatformSessionCookieDomain(hostname);
 
   return {

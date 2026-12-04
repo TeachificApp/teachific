@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useOrgScope } from "@/hooks/useOrgScope";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { getOrgSubdomainUrl } from "@/hooks/useSubdomain";
+import { course360PlatformOrgSwitchDestination } from "@/lib/course360PlatformOrgSwitchNavigation";
 import { course360LaunchOwnerNavigate } from "@/lib/course360LaunchOwnerNavigation";
 import {
   DropdownMenu,
@@ -60,7 +60,7 @@ export function OrgSwitcher({ isCollapsed }: OrgSwitcherProps) {
       // before leaving this host. Claims and email never select a school for us.
       await setSelectedOrgId(id);
       setOpen(false);
-      course360LaunchOwnerNavigate(org.slug ? getOrgSubdomainUrl(org.slug, "/lms") : "/lms");
+      course360LaunchOwnerNavigate(course360PlatformOrgSwitchDestination(user?.role, org.slug, window.location));
     } catch {
       setSwitchError("Unable to complete the organization switch. Retry, or ask the school owner to confirm your administrator access.");
     } finally {

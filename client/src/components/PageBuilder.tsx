@@ -1,6 +1,9 @@
 import React, { useState, useCallback, useRef, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
+import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
+import { CatalogComparisonModuleSettings } from "@/components/CatalogComparisonModuleSettings";
+import { CatalogNativePageSection } from "@/components/CatalogNativePageSection";
 import {
   DndContext,
   closestCenter,
@@ -107,6 +110,7 @@ export type BlockType =
   | "feature_grid"
   | "faq"
   | "embed_html"
+  | "catalog_comparison"
   | "columns";
 
 export interface Block {
@@ -119,6 +123,13 @@ export interface Block {
 // ─── Block Defaults ───────────────────────────────────────────────────────────
 
 const BLOCK_DEFAULTS: Record<BlockType, Record<string, any>> = {
+  catalog_comparison: {
+    presentation: "catalog", layout: "cards",
+    headline: "Compare selected resources",
+    subtext: "Select 2–4 items from this organization.",
+    selectedItems: [], columns: [], rows: [],
+    accentColor: "#24abbc", bgColor: "#ffffff",
+  },
   banner: {
     headline: "Welcome to Our Course",
     headline2: "",
@@ -331,6 +342,7 @@ const BLOCK_DEFAULTS: Record<BlockType, Record<string, any>> = {
 // ─── Block Library ──────────────────────────────────────────────────────────────────────
 
 const BLOCK_LIBRARY: { type: BlockType; label: string; icon: React.ComponentType<any>; description: string }[] = [
+  { type: "catalog_comparison", label: "Catalog Comparison", icon: Layout, description: "Compare 2–4 resources from this organization" },
   { type: "banner", label: "Banner / Hero", icon: Layout, description: "Full-width hero with headline and CTA" },
   { type: "text_media", label: "Text & Media", icon: AlignLeft, description: "Text alongside an image" },
   { type: "image", label: "Image Block", icon: Image, description: "Single image or gallery" },
@@ -800,7 +812,9 @@ function FeatureGridPreview({ data }: { data: Record<string, any> }) {
 
 export function renderBlockPreview(block: Block) {
   const safeData = block.data ?? {};
+  if (safeData.catalogNativeSection === true && ["banner", "html", "image", "cta"].includes(block.type)) return <CatalogNativePageSection block={block} />;
   switch (block.type) {
+    case "catalog_comparison": return <CatalogComparisonCards d={safeData} blockId={block.id} />;
     case "banner": return <BannerPreview data={safeData} />;
     case "text_media": return <TextMediaPreview data={safeData} />;
     case "image": return <ImagePreview data={safeData} />;
@@ -1050,6 +1064,8 @@ function BlockSettings({ block, onChange, courses, orgId }: {
   const set = (key: string, val: any) => onChange({ ...d, [key]: val });
 
   switch (block.type) {
+    case "catalog_comparison":
+      return <CatalogComparisonModuleSettings data={d} onChange={onChange} blockId={block.id} expectedOrgId={orgId || undefined} />;
     case "banner":
       return (
         <div className="space-y-3">

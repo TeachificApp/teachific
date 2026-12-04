@@ -4,7 +4,7 @@
  */
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
-import { useAuth } from "@/_core/hooks/useAuth";
+import { useMarketingAccess } from "@/hooks/useMarketingAccess";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,15 +18,13 @@ import {
 } from "lucide-react";
 
 export default function NewsletterSubscribersPage() {
-  const { user, isAuthenticated, loading } = useAuth();
+  const { user, isAuthenticated, loading, allowed: isAdmin, orgId, error: accessError } = useMarketingAccess();
   const utils = trpc.useUtils();
   const [search, setSearch] = useState("");
 
-  const isAdmin = user?.role === "site_owner" || user?.role === "site_admin";
-
-  const { data: subscribers, isLoading, refetch } = trpc.newsletter.listSubscribers.useQuery(
-    { limit: 500, offset: 0 },
-    { enabled: isAdmin },
+  const { data: subscribers, isLoading, refetch, error: subscribersError } = trpc.newsletter.listSubscribers.useQuery(
+    { orgId, limit: 500, offset: 0 },
+    { enabled: isAdmin, placeholderData: undefined },
   );
 
   const updateMutation = trpc.newsletter.updateSubscriber.useMutation({
@@ -108,12 +106,12 @@ export default function NewsletterSubscribersPage() {
     );
   }
 
-  if (!isAdmin) {
+  if (!isAdmin || subscribersError) {
     return (
       <DashboardLayout>
         <div className="container py-12 text-center">
           <Shield className="w-10 h-10 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-500">Admin access required.</p>
+          <p className="text-gray-500">{accessError || subscribersError ? "Unable to verify current school marketing access. Please retry or select your school again." : "Admin access required."}</p>
         </div>
       </DashboardLayout>
     );
@@ -126,7 +124,7 @@ export default function NewsletterSubscribersPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Newsletter Subscribers</h1>
-            <p className="text-sm text-gray-500 mt-1">Manage newsletter subscriptions across all organizations</p>
+            <p className="text-sm text-gray-500 mt-1">Manage newsletter subscriptions for the current school</p>
           </div>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={copySubscribeLink} className="text-xs">

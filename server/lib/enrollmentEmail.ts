@@ -8,6 +8,8 @@
  * automatically when they click the link — no separate login required.
  */
 
+import { resolveCourse360PlatformSenderName } from "./course360PlatformSenderName";
+
 const SENDGRID_API_URL = "https://api.sendgrid.com/v3/mail/send";
 const brandColor = "#0d9488";
 const brandDark = "#0e4a50";
@@ -18,8 +20,7 @@ const LMS_FROM_EMAIL = process.env.LMS_FROM_EMAIL
   || process.env.SENDGRID_FROM_EMAIL
   || "learn@course360.app";
 const LMS_FROM_NAME = process.env.LMS_FROM_NAME
-  || process.env.SENDGRID_FROM_NAME
-  || "Course360™ Learning";
+  || resolveCourse360PlatformSenderName(process.env.SENDGRID_FROM_NAME);
 
 export type ContentType = "course" | "download" | "bundle" | "quiz";
 

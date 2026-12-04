@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
+import { useMarketingAccess } from "@/hooks/useMarketingAccess";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -427,11 +428,13 @@ function ExecutionDialog({ workflow, onClose }: { workflow: any; onClose: () => 
 export function OrganizationWorkflowWorkspace() {
   const [, navigate] = useLocation();
   const utils = trpc.useUtils();
-  const { data: availability, isLoading: availabilityLoading } = trpc.emailWorkflow.getAvailability.useQuery();
-  const { data: workflows = [], isLoading } = trpc.emailWorkflow.listWorkflows.useQuery();
+  const access = useMarketingAccess();
+  const { data: availability, isLoading: availabilityLoading, error: availabilityError } = trpc.emailWorkflow.getAvailability.useQuery({ orgId: access.orgId! }, { enabled: access.allowed, placeholderData: undefined, retry: false });
+  const { data: workflows = [], isLoading, error: workflowsError } = trpc.emailWorkflow.listWorkflows.useQuery({ orgId: access.orgId! }, { enabled: access.allowed, placeholderData: undefined });
   const [draft, setDraft] = useState<OrganizationWorkflowDraft | null>(null);
   const [activityWorkflow, setActivityWorkflow] = useState<any | null>(null);
   const [deleteWorkflow, setDeleteWorkflow] = useState<any | null>(null);
+  useEffect(() => { setDraft(null); setActivityWorkflow(null); setDeleteWorkflow(null); }, [access.scope]);
   const saveMutation = trpc.emailWorkflow.saveWorkflow.useMutation({
     onSuccess: () => {
       toast.success("Email automation saved");
@@ -464,7 +467,9 @@ export function OrganizationWorkflowWorkspace() {
     steps: (workflow.steps ?? []).map((step: any) => ({ delayMinutes: step.delayMinutes ?? 0, subject: step.subject, htmlBody: step.htmlBody, previewText: step.previewText ?? undefined })),
   });
 
-  if (availabilityLoading || isLoading) return <div className="flex justify-center py-20"><RefreshCw className="h-7 w-7 animate-spin text-teal-600" /></div>;
+  if (access.loading || (access.allowed && (availabilityLoading || isLoading))) return <div className="flex justify-center py-20"><RefreshCw className="h-7 w-7 animate-spin text-teal-600" /></div>;
+  if (access.error || availabilityError || workflowsError) return <div className="container py-12 text-center text-slate-500">Unable to verify current school marketing access. Please retry or select your school again.</div>;
+  if (!access.allowed) return <div className="container py-12 text-center text-slate-500">Admin access required.</div>;
 
   return (
     <div className="container max-w-7xl py-8">

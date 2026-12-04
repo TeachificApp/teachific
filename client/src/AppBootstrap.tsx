@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, TRPCClientError } from "@trpc/client";
 import React, { lazy, Suspense } from "react";
 import superjson from "superjson";
-import { getLoginUrl } from "./const";
+import { course360PlatformOrgSwitchLoginRedirect } from "./lib/course360PlatformOrgSwitchNavigation";
 import { isCourse360PlatformRoot } from "./lib/platformRoot";
 import { isCourse360AccountSetupEntry } from "./lib/course360AccountSetupEntry";
 import { isCourse360QuizMarketingEntry } from "./lib/course360QuizMarketingEntry";
@@ -65,7 +65,8 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
   if (typeof window === "undefined") return;
   if (error.message !== UNAUTHED_ERR_MSG) return;
 
-  window.location.href = getLoginUrl();
+  const destination = course360PlatformOrgSwitchLoginRedirect(window.location.pathname, window.location.search);
+  if (destination) window.location.href = destination;
 };
 
 queryClient.getQueryCache().subscribe((event) => {

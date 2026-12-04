@@ -19,11 +19,24 @@ import { OrderBumpOffer, OrderBumpInterstitial } from "@/components/OrderBumpOff
 
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { Course360PublishedBlockContent } from "@/components/Course360PublishedVisibilityAdapters";
+import { createContext, useContext } from "react";
+import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
+
+// Public product ownership comes only from the existing page response. Context
+// preserves the legacy renderBlock signature and its unchanged map invocation.
+const DigitalCatalogComparisonOrgContext = createContext<number | undefined>(undefined);
+function DigitalCatalogComparisonCards({ d, blockId }: { d: Record<string, any>; blockId: string }) {
+  const orgId = useContext(DigitalCatalogComparisonOrgContext);
+  return <CatalogComparisonCards d={d} blockId={blockId} orgId={orgId} />;
+}
 
 // ─── Block renderer (simplified for sales page) ────────────────────────────────
 function renderBlock(block: any, idx: number) {
   return <Course360PublishedBlockBoundary key={block.id ?? idx} data={block.data ?? {}}><Course360PublishedBlockContent render={() => {
   const d = block.data || {};
+  if (block.type === "catalog_comparison" || (block.type === "comparison_table" && d.layout === "cards" && d.presentation === "catalog")) {
+    return <DigitalCatalogComparisonCards d={d} blockId={block.id ?? `download-${idx}`} />;
+  }
   switch (block.type) {
     case "banner": {
       const isVid = d.backgroundType === "video" && d.backgroundVideoUrl;
@@ -436,7 +449,9 @@ export default function DigitalProductSalesPage() {
     <div className="min-h-screen bg-background">
       {/* Hero / Sales Page Blocks */}
       {salesPageBlocks.length > 0 ? (
+        <DigitalCatalogComparisonOrgContext.Provider value={product.orgId}>
         <div>{salesPageBlocks.map((b, i) => renderBlock(b, i))}</div>
+        </DigitalCatalogComparisonOrgContext.Provider>
       ) : (
         <div className="py-20 px-8 text-center bg-gradient-to-br from-primary/10 to-primary/5">
           {product.thumbnailUrl && (

@@ -19,6 +19,7 @@ import { MediaEmbedIframe } from "@/components/MediaEmbedIframe";
 import { RemainingSeatsBlock } from "@/components/RemainingSeatsBlock";
 import { Course360BlockVisibilityRender, Course360BlockVisibilityRenderContext } from "@/components/Course360BlockVisibilityIntegration";
 import { Course360LandingReviewSamples } from "@/components/Course360LandingReviewSamples";
+import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
 
 /**
  * Wraps an image element with the correct click action based on the CTAActionPicker behavior.
@@ -78,6 +79,7 @@ export type BlockType =
   | "column_layout" | "carousel" | "ticker" | "countdown_v2"
   | "live_session"
   | "comparison_table" | "pricing_cards"
+  | "catalog_comparison"
   | "form_embed"
   | "cohort_class"
   | "lesson_assignment"
@@ -1328,7 +1330,10 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       return <CohortClassBlockPreview d={d} />;
     case "lesson_assignment":
       return <LessonAssignmentBlockPreview d={d} />;
+    case "catalog_comparison":
+      return <CatalogComparisonCards d={d} blockId={block.id} />;
     case "comparison_table": {
+      if (d.layout === "cards" && d.presentation === "catalog") return <CatalogComparisonCards d={d} blockId={block.id} />;
       const cols: Array<{ label: string; highlight?: boolean }> = d.columns ?? [];
       const rows: Array<{ feature: string; values: Array<string | boolean | null> }> = d.rows ?? [];
       const accentCol = d.accentColor ?? "#179ca3";

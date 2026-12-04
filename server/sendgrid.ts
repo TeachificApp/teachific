@@ -1,9 +1,10 @@
 import sgMail, { MailService } from "@sendgrid/mail";
 import { createCipheriv, createDecipheriv, scryptSync, randomBytes } from "crypto";
+import { resolveCourse360PlatformSenderName } from "./lib/course360PlatformSenderName";
 
 const PLATFORM_SENDGRID_KEY = process.env.SENDGRID_API_KEY ?? "";
 const FROM_EMAIL = process.env.SENDGRID_FROM_EMAIL ?? "noreply@course360.app";
-const FROM_NAME = process.env.SENDGRID_FROM_NAME ?? "Course360™";
+const FROM_NAME = resolveCourse360PlatformSenderName(process.env.SENDGRID_FROM_NAME);
 
 if (PLATFORM_SENDGRID_KEY) {
   sgMail.setApiKey(PLATFORM_SENDGRID_KEY);

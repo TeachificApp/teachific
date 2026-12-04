@@ -9,7 +9,7 @@
  *  - Sender profiles management tab
  *  - Unsubscribe list management
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import {
   Mail, Plus, BarChart2, Users, Send, Clock, CheckCircle, XCircle,
@@ -19,7 +19,7 @@ import {
   Newspaper, UserX, Search,
 } from "lucide-react";
 import DashboardLayout from "@/components/DashboardLayout";
-import { useAuth } from "@/_core/hooks/useAuth";
+import { useMarketingAccess } from "@/hooks/useMarketingAccess";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -881,7 +881,7 @@ function NewsletterSubscribersTab() {
 export default function EmailCampaignDashboard() {
   const [location, navigate] = useLocation();
   const search = useSearch();
-  const { user, isAuthenticated, loading } = useAuth();
+  const { user, isAuthenticated, loading, allowed: isAdmin, orgId, error: accessError } = useMarketingAccess();
   const utils = trpc.useUtils();
   const [activeTab, setActiveTab] = useState("campaigns");
   const [showEditor, setShowEditor] = useState(false);
@@ -899,20 +899,39 @@ export default function EmailCampaignDashboard() {
     [search],
   );
   const handoffLocation = `${location}${search}`;
+  const verifiedScope = `${user?.id ?? "anonymous"}:${orgId ?? "server-default"}`;
+  const initializedVerifiedScope = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!participantHandoff || openedHandoffLocation === handoffLocation) return;
+    if (initializedVerifiedScope.current === null) {
+      if (loading || !isAdmin || !orgId) return;
+      initializedVerifiedScope.current = verifiedScope;
+      return;
+    }
+    const actorChanged = initializedVerifiedScope.current.split(":")[0] !== String(user?.id ?? "anonymous");
+    // A resolved school or actor change clears an initialized workspace even
+    // when the new access check is loading, denied, or errors. Unknown initial
+    // selection and same-scope refreshes must not consume or erase a handoff.
+    if (!actorChanged && !orgId) return;
+    if (initializedVerifiedScope.current === verifiedScope) return;
+    initializedVerifiedScope.current = verifiedScope;
+    setShowEditor(false); setEditCampaignId(undefined); setInitialAudienceFilter(undefined);
+    setAnalyticsId(null); setDeleteConfirmId(null); setEditingWidget(null); setShowWidgetForm(false);
+  }, [loading, isAdmin, orgId, verifiedScope]);
+
+  useEffect(() => {
+    if (loading || !isAdmin || !orgId || !participantHandoff || openedHandoffLocation === handoffLocation) return;
     setOpenedHandoffLocation(handoffLocation);
     setEditCampaignId(undefined);
     setInitialAudienceFilter(participantHandoff);
     setShowEditor(true);
-  }, [participantHandoff, handoffLocation, openedHandoffLocation]);
+  }, [loading, isAdmin, orgId, participantHandoff, handoffLocation, openedHandoffLocation]);
 
   // ── Queries ─────────────────────────────────────────────────────────────────
-  const { data: campaigns, refetch: refetchCampaigns, isLoading: campaignsLoading } = trpc.emailCampaign.listCampaigns.useQuery(undefined, { enabled: !!user });
-  const { data: senderProfiles, refetch: refetchProfiles } = trpc.emailCampaign.listSenderProfiles.useQuery(undefined, { enabled: !!user });
-  const { data: emailLists } = trpc.emailCampaign.listEmailLists.useQuery(undefined, { enabled: !!user });
-  const { data: leadCaptureWidgets, refetch: refetchWidgets } = trpc.emailCampaign.listLeadCaptureWidgets.useQuery(undefined, { enabled: !!user });
+  const { data: campaigns, refetch: refetchCampaigns, isLoading: campaignsLoading, error: campaignsError } = trpc.emailCampaign.listCampaigns.useQuery({ orgId: orgId! }, { enabled: isAdmin, placeholderData: undefined });
+  const { data: senderProfiles, refetch: refetchProfiles, error: profilesError } = trpc.emailCampaign.listSenderProfiles.useQuery({ orgId: orgId! }, { enabled: isAdmin, placeholderData: undefined });
+  const { data: emailLists, error: listsError } = trpc.emailCampaign.listEmailLists.useQuery({ orgId: orgId! }, { enabled: isAdmin, placeholderData: undefined });
+  const { data: leadCaptureWidgets, refetch: refetchWidgets, error: widgetsError } = trpc.emailCampaign.listLeadCaptureWidgets.useQuery({ orgId: orgId! }, { enabled: isAdmin, placeholderData: undefined });
 
   // ── Mutations ───────────────────────────────────────────────────────────────
   const duplicateMutation = trpc.emailCampaign.duplicateCampaign.useMutation({
@@ -950,7 +969,7 @@ export default function EmailCampaignDashboard() {
   // ── Auth guards ─────────────────────────────────────────────────────────────
   if (loading) return <DashboardLayout><div className="container py-12 flex justify-center"><RefreshCw className="w-6 h-6 animate-spin text-[#189aa1]" /></div></DashboardLayout>;
   if (!isAuthenticated || !user) return <DashboardLayout><div className="container py-12 text-center text-gray-500">Please log in.</div></DashboardLayout>;
-  const isAdmin = user.role === "admin" || (user.appRoles ?? []).includes("platform_admin");
+  if (accessError || campaignsError || profilesError || listsError || widgetsError) return <DashboardLayout><div className="container py-12 text-center text-gray-500">Unable to verify current school marketing access. Please retry or select your school again.</div></DashboardLayout>;
   if (!isAdmin) return <DashboardLayout><div className="container py-12 text-center"><Shield className="w-10 h-10 text-gray-300 mx-auto mb-3" /><p className="text-gray-500">Admin access required.</p></div></DashboardLayout>;
 
   // If editor is open, show it full-page

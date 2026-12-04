@@ -27,7 +27,10 @@ export default function TeachGamesPage() {
   const utils = trpc.useUtils();
   const { orgId, orgs } = useOrgScope();
   const activeOrg = orgs.find((org: any) => org.id === orgId) as any;
-  const hasTeachGamesAccess = ["pro", "enterprise"].includes(activeOrg?.plan ?? "");
+  const { data: orgContext, isLoading: isOrgContextLoading } = trpc.orgs.myContext.useQuery(undefined);
+  const verifiedSubscription = orgContext?.org?.id === orgId ? orgContext.subscription : null;
+  const effectivePlan = verifiedSubscription?.effectivePlan ?? "free";
+  const hasTeachGamesAccess = ["pro", "enterprise"].includes(effectivePlan);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [gameDraft, setGameDraft] = useState(initialGame);
@@ -35,7 +38,7 @@ export default function TeachGamesPage() {
   const [editingQuestionId, setEditingQuestionId] = useState<number | null>(null);
   const [joinCode, setJoinCode] = useState<string | null>(null);
 
-  const { data: games, isLoading } = trpc.teachGames.listGames.useQuery({ status: "all" }, { enabled: !activeOrg || hasTeachGamesAccess });
+  const { data: games, isLoading } = trpc.teachGames.listGames.useQuery({ status: "all" }, { enabled: Boolean(orgId && !isOrgContextLoading && hasTeachGamesAccess) });
   const { data: gameData, isLoading: isGameLoading } = trpc.teachGames.getGame.useQuery(
     { gameId: selectedGameId ?? 0 },
     { enabled: selectedGameId !== null },
@@ -122,7 +125,7 @@ export default function TeachGamesPage() {
     });
   };
 
-  if (activeOrg && !hasTeachGamesAccess) {
+  if (orgId && !isOrgContextLoading && !hasTeachGamesAccess) {
     return (
       <div className="mx-auto max-w-3xl p-4 sm:p-6">
         <Card className="overflow-hidden border-[color-mix(in_srgb,var(--org-primary)_35%,transparent)]">
@@ -132,7 +135,7 @@ export default function TeachGamesPage() {
             <CardDescription className="mx-auto max-w-lg">Live organization-owned games, hosting controls, participant scoring, and question media are available on Pro and Enterprise plans.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col items-center gap-3 py-7 text-center">
-            <p className="text-sm text-muted-foreground">Your selected organization is currently on the <strong className="font-medium text-foreground capitalize">{activeOrg.plan ?? "current"}</strong> plan.</p>
+            <p className="text-sm text-muted-foreground">Your selected organization does not currently have an active Pro or Enterprise Teach Games entitlement.</p>
             <Link href="/billing"><Button className="org-primary-button">Upgrade to Pro</Button></Link>
             <p className="text-xs text-muted-foreground">After the plan is upgraded, return here to create, host, and manage Teach Games for this organization.</p>
           </CardContent>

@@ -23,6 +23,7 @@ import { parse as parseCookie } from "cookie";
 import { eq, and, desc, sql, inArray, isNull } from "drizzle-orm";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
 import { getDb, getOrgIdForUserWithFallback, requireOrgAdmin } from "../db";
+import { getCurrentMarketingAccess, requireCurrentMarketingSchool } from "../lib/marketingAccess";
 import { invokeLLM } from "../_core/llm";
 import { COOKIE_NAME } from "../../shared/const";
 import { createHeartbeatJob, deleteHeartbeatJob } from "../_core/heartbeat";
@@ -232,8 +233,8 @@ async function assertAdmin(userId: number) {
 type EmailMarketingActor = { id: number; role: string };
 type EmailMarketingDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
-async function requireActiveEmailMarketingOrg(user: EmailMarketingActor): Promise<number> {
-  return requireCourse360LaunchPaidToolsMarketingOrg(user);
+async function requireActiveEmailMarketingOrg(user: EmailMarketingActor, orgId?: number): Promise<number> {
+  return (await requireCurrentMarketingSchool(user, orgId)).orgId;
 }
 
 async function assertCampaignAbTestEntitlement(db: EmailMarketingDb, filter: AudienceFilter, orgId: number) {
@@ -1434,8 +1435,10 @@ export const emailCampaignRouter = router({
 
   // ── Admin: sender profiles ───────────────────────────────────────────────
 
-  listSenderProfiles: protectedProcedure.query(async ({ ctx }) => {
-    const orgId = await requireActiveEmailMarketingOrg(ctx.user);
+  getAccess: protectedProcedure.input(z.object({ orgId: z.number().int().positive() }).optional()).query(({ ctx, input }) => getCurrentMarketingAccess(ctx.user, input?.orgId)),
+
+  listSenderProfiles: protectedProcedure.input(z.object({ orgId: z.number().int().positive() }).optional()).query(async ({ ctx, input }) => {
+    const orgId = await requireActiveEmailMarketingOrg(ctx.user, input?.orgId);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
     return db.select().from(emailSenderProfiles).where(eq(emailSenderProfiles.orgId, orgId)).orderBy(desc(emailSenderProfiles.createdAt));
@@ -1777,8 +1780,8 @@ export const emailCampaignRouter = router({
       return requireCampaignForOrg(db, input.id, orgId);
     }),
 
-  listCampaigns: protectedProcedure.query(async ({ ctx }) => {
-    const orgId = await requireActiveEmailMarketingOrg(ctx.user);
+  listCampaigns: protectedProcedure.input(z.object({ orgId: z.number().int().positive() }).optional()).query(async ({ ctx, input }) => {
+    const orgId = await requireActiveEmailMarketingOrg(ctx.user, input?.orgId);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
     const campaigns = await db
@@ -2140,8 +2143,8 @@ export const emailCampaignRouter = router({
 
   // ── Admin: email lists CRUD ───────────────────────────────────────────────
 
-  listEmailLists: protectedProcedure.query(async ({ ctx }) => {
-    const orgId = await requireActiveEmailMarketingOrg(ctx.user);
+  listEmailLists: protectedProcedure.input(z.object({ orgId: z.number().int().positive() }).optional()).query(async ({ ctx, input }) => {
+    const orgId = await requireActiveEmailMarketingOrg(ctx.user, input?.orgId);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
     return db
@@ -2355,8 +2358,8 @@ export const emailCampaignRouter = router({
 
   // ─── Lead Capture Widgets ────────────────────────────────────────────────────
 
-  listLeadCaptureWidgets: protectedProcedure.query(async ({ ctx }) => {
-    const orgId = await requireActiveEmailMarketingOrg(ctx.user);
+  listLeadCaptureWidgets: protectedProcedure.input(z.object({ orgId: z.number().int().positive() }).optional()).query(async ({ ctx, input }) => {
+    const orgId = await requireActiveEmailMarketingOrg(ctx.user, input?.orgId);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
     return db

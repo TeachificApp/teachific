@@ -4,6 +4,8 @@
  * The PDF is attached as a base64 encoded attachment.
  */
 
+import { resolveCourse360PlatformSenderName } from "./course360PlatformSenderName";
+
 const SENDGRID_API_URL = "https://api.sendgrid.com/v3/mail/send";
 const brandColor = "#189aa1";
 const brandDark = "#0e1e2e";
@@ -74,7 +76,7 @@ export async function sendCertificateEmail(opts: {
 }): Promise<boolean> {
   const apiKey = process.env.SENDGRID_API_KEY;
   const senderEmail = opts.senderEmail || process.env.SENDGRID_FROM_EMAIL || "noreply@course360.app";
-  const senderName = opts.senderName || process.env.SENDGRID_FROM_NAME || "Course360™";
+  const senderName = opts.senderName || resolveCourse360PlatformSenderName(process.env.SENDGRID_FROM_NAME);
   const organizationName = opts.organizationName?.trim() || "Course360™";
 
   if (!apiKey) {

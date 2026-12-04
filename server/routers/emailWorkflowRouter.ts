@@ -6,11 +6,12 @@ import { getDb, getOrgIdForUserWithFallback, requireOrgAdmin } from "../db";
 import { emailCampaigns, emailSenderProfiles, emailWorkflowExecutions, emailWorkflows, emailWorkflowSteps, generalFormTemplates, lmsCourses } from "../../drizzle/schema";
 import { assertEmailAutomationEntitlement, EMAIL_WORKFLOW_TRIGGER_TYPES } from "../lib/emailWorkflowEngine";
 import { requireCourse360LaunchPaidToolsMarketingOrg } from "../lib/course360LaunchPaidToolsMarketing";
+import { getCurrentMarketingAccess, requireCurrentMarketingSchool } from "../lib/marketingAccess";
 
 const triggerSchema = z.enum(EMAIL_WORKFLOW_TRIGGER_TYPES);
 const stepSchema = z.object({ id: z.number().int().positive().optional(), delayMinutes: z.number().int().min(0).max(525600).default(0), subject: z.string().trim().min(1).max(500), htmlBody: z.string().min(1).max(250000), previewText: z.string().trim().max(300).optional(), senderProfileId: z.number().int().positive().optional() });
-async function requireWorkflowOrg(user: { id: number; role: string }) {
-  return requireCourse360LaunchPaidToolsMarketingOrg(user);
+async function requireWorkflowOrg(user: { id: number; role: string }, orgId?: number) {
+  return (await requireCurrentMarketingSchool(user, orgId)).orgId;
 }
 
 async function validateWorkflowResources(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, orgId: number, triggerType: string, triggerResourceId: number | undefined, steps: Array<z.infer<typeof stepSchema>>) {
@@ -33,10 +34,9 @@ async function validateWorkflowResources(db: NonNullable<Awaited<ReturnType<type
   }
 }
 export const emailWorkflowRouter = router({
-  getAvailability: protectedProcedure.query(async ({ ctx }) => {
-    const orgId = await requireWorkflowOrg(ctx.user);
-    try { await assertEmailAutomationEntitlement(orgId); return { available: true, requiredPlan: "pro" as const }; }
-    catch (error) { if (error instanceof TRPCError && error.code === "FORBIDDEN") return { available: false, requiredPlan: "pro" as const }; throw error; }
+  getAvailability: protectedProcedure.input(z.object({ orgId: z.number().int().positive() }).optional()).query(async ({ ctx, input }) => {
+    const access = await getCurrentMarketingAccess(ctx.user, input?.orgId);
+    return { orgId: access.orgId, available: access.automationAvailable, requiredPlan: "pro" as const };
   }),
   listForms: protectedProcedure.query(async ({ ctx }) => {
     const orgId = await requireWorkflowOrg(ctx.user);
@@ -57,8 +57,8 @@ export const emailWorkflowRouter = router({
     }
     return [];
   }),
-  listWorkflows: protectedProcedure.query(async ({ ctx }) => {
-    const orgId = await requireWorkflowOrg(ctx.user); const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+  listWorkflows: protectedProcedure.input(z.object({ orgId: z.number().int().positive() }).optional()).query(async ({ ctx, input }) => {
+    const orgId = await requireWorkflowOrg(ctx.user, input?.orgId); const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     const workflows = await db.select().from(emailWorkflows).where(and(eq(emailWorkflows.orgId, orgId), eq(emailWorkflows.managedByPlatform, false))).orderBy(asc(emailWorkflows.name));
     return Promise.all(workflows.map(async (workflow) => ({ ...workflow, steps: await db.select().from(emailWorkflowSteps).where(and(eq(emailWorkflowSteps.orgId, orgId), eq(emailWorkflowSteps.workflowId, workflow.id))).orderBy(asc(emailWorkflowSteps.position)) })));
   }),

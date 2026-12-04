@@ -51,6 +51,7 @@ import { FunnelWorkflowBlock, InlineOrderBumpBlock, ProductOfferStackBlock } fro
 import { FUNNEL_TEMPLATES, getFunnelTemplateBlocks } from "@/lib/funnelTemplates";
 import { BlockPreview } from "@/components/BlockPreview";
 import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
+import { CatalogComparisonModuleSettings } from "@/components/CatalogComparisonModuleSettings";
 import {
   ArrowLeft, ArrowRight, Save, Eye, Plus, Trash2, GripVertical, Type, Image, Video,
   List, Quote, CreditCard, Minus, Columns, X, Palette, AlignLeft,
@@ -434,6 +435,19 @@ BLOCK_CATALOG.push(
 
 // ─── Extra catalog entries ────────────────────────────────────────────────────
 BLOCK_CATALOG.push(
+  {
+    type: "catalog_comparison",
+    label: "Catalog Comparison",
+    icon: <Table2 size={14} />,
+    category: "Marketing",
+    defaultData: {
+      presentation: "catalog", layout: "cards",
+      headline: "Compare selected resources",
+      subtext: "Select 2–4 items from this organization.",
+      selectedItems: [], columns: [], rows: [],
+      accentColor: "#24abbc", bgColor: "#ffffff",
+    },
+  },
   {
     type: "comparison_table",
     label: "Comparison Table",
@@ -4615,6 +4629,8 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
         </div>
       );
     }
+    case "catalog_comparison":
+      return <CatalogComparisonModuleSettings data={d} onChange={onChange} blockId={block.id} courseId={courseId} />;
     case "comparison_table": {
       const ctCols: Array<{ label: string; highlight?: boolean }> = d.columns ?? [];
       const ctRows: Array<{ feature: string; values: Array<string | boolean | null> }> = d.rows ?? [];

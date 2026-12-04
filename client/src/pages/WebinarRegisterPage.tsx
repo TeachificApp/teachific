@@ -10,6 +10,7 @@ import { Clock, Users, CheckCircle, Video, Calendar } from "lucide-react";
 
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { Course360PublishedBlockContent } from "@/components/Course360PublishedVisibilityAdapters";
+import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
 
 // ── Countdown Timer ──────────────────────────────────────────────────────────
 
@@ -67,6 +68,10 @@ function CountdownBlock({ targetDate }: { targetDate: Date }) {
 
 function renderPublicBlock(block: any, webinar: any) {
   return <Course360PublishedBlockBoundary key={block.id} data={block.data ?? {}}><Course360PublishedBlockContent render={() => {
+  const catalogData = block.data ?? {};
+  if (block.type === "catalog_comparison" || (block.type === "comparison_table" && catalogData.layout === "cards" && catalogData.presentation === "catalog")) {
+    return <CatalogComparisonCards d={catalogData} blockId={block.id} orgId={webinar.orgId} />;
+  }
   switch (block.type) {
     case "banner":
       return (

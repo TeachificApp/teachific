@@ -3,6 +3,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DashboardLayout from "@/components/DashboardLayout";
 import NotFound from "@/pages/NotFound";
+import { Course360OrganizationToolRoute } from "@/components/Course360OrganizationToolRoute";
 import { Route, Switch } from "wouter";
 import { useLocation } from "wouter";
 import { Course360PrivateToolRoute } from "@/components/Course360PrivateToolRoute";
@@ -235,6 +236,7 @@ function BareRouter() {
         <Route path="/embed/:id" component={EmbedPage} />
         <Route path="/widget/:token" component={WidgetRenderer} />
         <Route path="/learn/:courseId/overview" component={CourseOverviewPage} />
+        <Route path="/teach-games/join/:joinCode" component={TeachGamePlayPage} />
         <Route path="/learn/:courseId" component={CoursePlayerPage} />
         <Route path="/learn/:courseId/lesson/:lessonId" component={CoursePlayerPage} />
         <Route path="/courses/:slug/player/quiz/:quizId/attempt/:attemptId/lesson/:lessonId" component={CourseQuizResultsPage} />
@@ -384,13 +386,17 @@ function AdminRouter() {
           <Route path="/products/community/:hubId/manage" component={CommunityManagePage} />
           <Route path="/products/categories" component={CategoriesPage} />
           <Route path="/media-library" component={MediaLibraryPage} />
+          <Route path="/lms/teach-games">{() => <Course360OrganizationToolRoute><TeachGamesPage /></Course360OrganizationToolRoute>}</Route>
+          <Route path="/teach-games/host/:sessionId">{() => <Course360OrganizationToolRoute><TeachGameHostPage /></Course360OrganizationToolRoute>}</Route>
           <Route path="/question-bank" component={QuestionBankPage} />
           <Route path="/question-bank/import" component={QuestionBankImportPage} />
           <Route path="/record">{() => { window.location.replace("/media-library#record-edit"); return null; }}</Route>
 
           {/* ── Marketing ── */}
           <Route path="/marketing/website" component={WebsitePage} />
+          <Route path="/marketing/social">{() => <Course360OrganizationToolRoute><SocialContentGeneratorPage /></Course360OrganizationToolRoute>}</Route>
           <Route path="/marketing/email" component={EmailCampaignDashboard} />
+          <Route path="/marketing/email-campaigns" component={EmailCampaignDashboard} />
           <Route path="/marketing/email-automations" component={OrganizationWorkflowWorkspace} />
           <Route path="/marketing/email/:campaignId/edit">{(params) => <EmailCampaignEditor campaignId={Number(params.campaignId)} />}</Route>
           <Route path="/marketing/newsletter" component={NewsletterSubscribersPage} />
@@ -854,6 +860,7 @@ function Router() {
     path.startsWith("/embed/") ||
     path.startsWith("/widget/") ||
     path.startsWith("/learn/") ||
+    path.startsWith("/teach-games/join/") ||
     path.startsWith("/school") ||
     path.startsWith("/p/") ||
     path.startsWith("/funnel/") ||

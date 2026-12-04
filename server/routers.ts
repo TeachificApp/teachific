@@ -142,6 +142,7 @@ import { zapierRouter } from "./zapierRouter";
 import { embeddedCheckoutRouter } from "./embeddedCheckoutRouter";
 import { funnelRouter, funnelPublicRouter, funnelAdminRouter } from "./routers/funnelRouter";
 import { funnelAiRouter } from "./routers/funnelAiRouter";
+import { catalogComparisonRouter } from "./routers/catalogComparisonRouter";
 import { funnel360NativeRouter } from "./routers/funnel360NativeRouter";
 import { funnel360PublicRouter } from "./routers/funnel360PublicRouter";
 import { lmsAdminRouter } from "./routers/lmsAdminRouter";
@@ -293,6 +294,7 @@ export const appRouter = router({
   funnelPublic: funnelPublicRouter,
   funnelAdmin: funnelAdminRouter,
   funnelAi: funnelAiRouter,
+  catalogComparison: catalogComparisonRouter,
   funnel360: funnel360NativeRouter,
   funnel360Public: funnel360PublicRouter,
   lmsAdmin: lmsAdminRouter,
@@ -1075,6 +1077,22 @@ export const appRouter = router({
       .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) return null;
+      // Support identity is platform-scoped; a school membership is not required.
+      // Resolve exactly one active school, never a different membership fallback.
+      if (ctx.user.role === "site_owner" || ctx.user.role === "site_admin") {
+        const selectedId = input?.subdomain ? null : await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role);
+        const org = input?.subdomain ? await getOrgBySlug(input.subdomain) : selectedId ? await getOrgById(selectedId) : null;
+        if (!org?.isActive) return null;
+        const subscription = await getOrgSubscription(org.id);
+        return {
+          org: course360LaunchTenantOrgDto(org, ctx.user.role),
+          cmeEnabled: Boolean(org.cmeEnabled),
+          role: ctx.user.role,
+          subscription: subscription
+            ? { ...course360LaunchTenantSubscriptionDto(subscription), effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null) }
+            : null,
+        };
+      }
       const rows = await db
         .select({ org: organizations, role: orgMembers.role })
         .from(orgMembers)

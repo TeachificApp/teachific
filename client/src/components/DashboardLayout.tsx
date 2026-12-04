@@ -75,7 +75,7 @@ import {
   Plus,
   Network,
 } from "lucide-react";
-import { CSSProperties, useEffect, useRef, useState } from "react";
+import { CSSProperties, createContext, useContext, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { DashboardLayoutSkeleton } from "./DashboardLayoutSkeleton";
 import { Button } from "./ui/button";
@@ -374,7 +374,21 @@ const DEFAULT_WIDTH = 272;
 const MIN_WIDTH = 220;
 const MAX_WIDTH = 400;
 
+// Pages may keep their standalone shell without duplicating an enclosing shell.
+// Only layout chrome is deduplicated; page content and its access guards still run.
+const DashboardLayoutNestingContext = createContext(false);
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const hasDashboardLayout = useContext(DashboardLayoutNestingContext);
+  if (hasDashboardLayout) return <>{children}</>;
+  return (
+    <DashboardLayoutNestingContext.Provider value={true}>
+      <DashboardLayoutRoot>{children}</DashboardLayoutRoot>
+    </DashboardLayoutNestingContext.Provider>
+  );
+}
+
+function DashboardLayoutRoot({ children }: { children: React.ReactNode }) {
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = localStorage.getItem(SIDEBAR_WIDTH_KEY);
     return saved ? parseInt(saved, 10) : DEFAULT_WIDTH;
@@ -561,7 +575,9 @@ function DashboardLayoutContent({
       const itemPath = getItemPath(i);
       if (itemPath === "/lms") return location === "/lms" || location === "/";
       return location.startsWith(itemPath) && itemPath !== "/lms";
-    }) ?? allItems.find((i) => i.path === "/lms");
+    }) ?? allItems.find((i) => i.subItems?.some((sub) =>
+      location === sub.path || (sub.path !== "/" && location.startsWith(sub.path))
+    )) ?? allItems.find((i) => i.path === "/lms");
   // Find the active sub-item (for breadcrumb parent > child display)
   const activeSubItem = activeItem?.subItems?.find((sub) =>
     (sub.path !== "/studio" || hasStudio) &&

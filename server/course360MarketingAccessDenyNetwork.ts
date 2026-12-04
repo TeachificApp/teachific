@@ -1,0 +1,20 @@
+import { beforeAll, afterAll, vi } from "vitest";
+import net from "node:net";
+import tls from "node:tls";
+import http from "node:http";
+import https from "node:https";
+import dns from "node:dns";
+const deny = () => { throw new Error("Network is forbidden in isolated marketing access tests"); };
+beforeAll(() => {
+  vi.spyOn(net, "connect").mockImplementation(deny);
+  vi.spyOn(net, "createConnection").mockImplementation(deny);
+  vi.spyOn(net.Socket.prototype, "connect").mockImplementation(deny);
+  vi.spyOn(tls, "connect").mockImplementation(deny);
+  vi.spyOn(http, "request").mockImplementation(deny);
+  vi.spyOn(http, "get").mockImplementation(deny);
+  vi.spyOn(https, "request").mockImplementation(deny);
+  vi.spyOn(https, "get").mockImplementation(deny);
+  vi.spyOn(dns, "lookup").mockImplementation(deny);
+  vi.stubGlobal("fetch", deny);
+});
+afterAll(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });

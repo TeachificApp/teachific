@@ -40,6 +40,7 @@ export function useOrgScope() {
   // Platform admins: use platformAdmin.listOrgs
   const { data: allOrgs } = trpc.platformAdmin.listOrgs.useQuery(undefined, {
     enabled: !!user && isPlatformAdmin,
+    select: (orgs) => orgs.filter((org) => org.isActive),
   });
 
   // Org admins: only orgs where user has admin-level role

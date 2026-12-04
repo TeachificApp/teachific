@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb, getOrgMember, getUserById } from "./db";
 import { storagePut } from "./storage";
+import { resolveCourse360PlatformSenderName } from "./lib/course360PlatformSenderName";
 import {
   forms, formFields, formBranchingRules, formSubmissions, orgSubscriptions,
   formSessions, formAnalyticsEvents, formIntegrations, orgThemes,
@@ -157,7 +158,7 @@ async function sendFormNotification(opts: {
     try {
       await sgMail.default.send({
         to,
-        from: { email: process.env.SENDGRID_FROM_EMAIL || "hello@course360.app", name: process.env.SENDGRID_FROM_NAME || "Course360™" },
+        from: { email: process.env.SENDGRID_FROM_EMAIL || "hello@course360.app", name: resolveCourse360PlatformSenderName(process.env.SENDGRID_FROM_NAME) },
         subject: `New submission: ${opts.formTitle}`,
         html,
       });

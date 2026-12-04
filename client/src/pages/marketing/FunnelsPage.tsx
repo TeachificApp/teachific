@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { toast } from "sonner";
 import { GitBranch, Plus, MoreVertical, Pencil, Trash2, ArrowRight, Zap } from "lucide-react";
 import { FunnelAiCreateDialog } from "@/components/FunnelAiCreateDialog";
+import { CatalogLandingPageDialog } from "@/components/CatalogLandingPageDialog";
 
 export default function FunnelsPage() {
   const { orgId, ready } = useOrgScope();
@@ -46,6 +47,7 @@ export default function FunnelsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [showAi, setShowAi] = useState(false);
+  const [showComparison, setShowComparison] = useState(false);
 
   const totalVisitors = (funnels ?? []).reduce((s, f) => s + f.totalVisitors, 0);
   const totalConversions = (funnels ?? []).reduce((s, f) => s + f.totalConversions, 0);
@@ -59,6 +61,7 @@ export default function FunnelsPage() {
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" disabled={!ready} onClick={() => setShowAi(true)}>AI Generate</Button>
+          <Button variant="outline" disabled={!ready} onClick={() => setShowComparison(true)}>Comparison page</Button>
         <Button className="gap-2" onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New Funnel</Button>
         </div>
       </div>
@@ -122,6 +125,12 @@ export default function FunnelsPage() {
       {showAi && <FunnelAiCreateDialog onClose={() => setShowAi(false)} onCreated={id => {
         setShowAi(false);
         toast.success("Unpublished draft created");
+        setLocation(`/marketing/funnels/${id}`);
+      }} />}
+      {showComparison && orgId && <CatalogLandingPageDialog expectedOrgId={orgId} onClose={() => setShowComparison(false)} onCreated={id => {
+        setShowComparison(false);
+        void utils.funnel360.list.invalidate({ expectedOrgId: orgId });
+        toast.success("Unpublished comparison draft created");
         setLocation(`/marketing/funnels/${id}`);
       }} />}
     </div>
