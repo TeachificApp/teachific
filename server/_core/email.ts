@@ -60,25 +60,38 @@ export async function getOrgEmailSender(orgId: number): Promise<OrgEmailSender |
 }
 
 /**
- * Send a transactional email, routing through the org's own SendGrid key/sender
- * when available, falling back to Course360's platform key.
+ * Transactional email defaults to the platform identity. Only eligible schools
+ * explicitly opting into white-label sending use their selected own transport.
  */
 export async function sendEmailViaOrg(
   opts: SendEmailOptions,
   orgId: number | null | undefined,
 ): Promise<boolean> {
-  if (orgId) {
-    const orgSender = await getOrgEmailSender(orgId);
-    if (orgSender) {
-      return sendEmail({
-        ...opts,
-        fromName: opts.fromName ?? orgSender.fromName,
-        fromEmail: opts.fromEmail ?? orgSender.fromEmail,
-        _apiKey: orgSender.apiKey,
-      });
-    }
+  const platformSend = () => sendEmail({ ...opts, fromName: getBrandDisplayConfig().senderName,
+    fromEmail: process.env.SENDGRID_FROM_EMAIL || getBrandDisplayConfig().senderEmail, _apiKey: undefined });
+  if (!orgId) return platformSend();
+  try {
+    const { loadSchoolEmailSettings, schoolEmailTransport } = await import("../lib/orgEmailSendingSettings");
+    const { submitSchoolEmail } = await import("../lib/orgEmailProviderTransport");
+    const state = await loadSchoolEmailSettings(orgId);
+    if (!state.settings?.whiteLabelTransactional || !state.whiteLabelEligible) return platformSend();
+    const transport = schoolEmailTransport(state);
+    if (!transport) return false;
+    // The configured own identity is required; never borrow platform or caller credentials.
+    return submitSchoolEmail({ ...opts, fromName: transport.fromName, fromEmail: transport.fromEmail }, transport);
+  } catch {
+    // Unknown configuration/decryption/DB state cannot authorize a platform fallback.
+    return false;
   }
-  return sendEmail(opts);
+}
+
+/** Marketing requires the selected school's saved credentials, never platform fallback. */
+export async function sendCampaignEmailViaOrg(opts: SendEmailOptions, orgId: number): Promise<boolean> {
+  const { requireSchoolEmailTransport } = await import("../lib/orgEmailSendingSettings");
+  const { submitSchoolEmail } = await import("../lib/orgEmailProviderTransport");
+  const accepted = await submitSchoolEmail(opts, await requireSchoolEmailTransport(orgId));
+  _logEmailSend(opts.to, opts.subject, accepted ? "sent" : "failed").catch(() => {});
+  return accepted;
 }
 
 /** Infer email type from subject line for logging purposes */
@@ -122,7 +135,7 @@ interface EmailRecipient {
   email: string;
 }
 
-interface SendEmailOptions {
+export interface SendEmailOptions {
   to: EmailRecipient;
   subject: string;
   htmlBody: string;
@@ -189,8 +202,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<boolean> {
     });
 
     if (!res.ok) {
-      const text = await res.text();
-      console.error(`[email] SendGrid API error ${res.status}: ${text}`);
+      console.error(`[email] SendGrid API rejected the request (${res.status}); provider details withheld.`);
       return false;
     }
 
@@ -198,7 +210,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<boolean> {
     _logEmailSend(opts.to, opts.subject, "sent").catch(() => {});
     return true;
   } catch (err) {
-    console.error("[email] Failed to send email:", err);
+    console.error("[email] Failed to send email; provider details withheld.");
     _logEmailSend(opts.to, opts.subject, "failed").catch(() => {});
     return false;
   }

@@ -149,6 +149,17 @@ export const organizations = mysqlTable("organizations", {
 export type Organization = typeof organizations.$inferSelect;
 export type InsertOrganization = typeof organizations.$inferInsert;
 
+// An absent settings row preserves the existing SendGrid selection; no backfill.
+export const orgEmailSendingSettings = mysqlTable("org_email_sending_settings", {
+  orgId: int("orgId").primaryKey(),
+  provider: mysqlEnum("provider", ["sendgrid", "smtp_com"]).default("sendgrid").notNull(),
+  smtpComApiKeyEncrypted: text("smtpComApiKeyEncrypted"),
+  smtpComChannel: varchar("smtpComChannel", { length: 255 }),
+  whiteLabelTransactional: boolean("whiteLabelTransactional").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 // ─── Organization Members ─────────────────────────────────────────────────────
 export const orgMembers = mysqlTable("org_members", {
   id: int("id").autoincrement().primaryKey(),

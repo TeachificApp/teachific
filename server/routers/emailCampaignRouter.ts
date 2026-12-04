@@ -66,7 +66,9 @@ import {
   pickAbVariant,
   type AudienceFilter,
 } from "../../shared/emailCampaignAudience";
-import { sendEmail, sendEmailViaOrg } from "../_core/email";
+import { sendCampaignEmailViaOrg } from "../_core/email";
+import { emailSendingRouter } from "./emailSendingRouter";
+import { requireSchoolEmailTransport } from "../lib/orgEmailSendingSettings";
 import { assertCourse360LaunchPaidToolsMarketing, course360LaunchPaidToolsClaimOwned, course360LaunchPaidToolsRecipientSuppressed, requireCourse360LaunchPaidToolsMarketingOrg } from "../lib/course360LaunchPaidToolsMarketing";
 import { randomBytes } from "crypto";
 import { addToSendGridGlobalUnsubscribes } from "../lib/sendgridSuppressions";
@@ -744,6 +746,12 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
       .where(and(eq(emailCampaigns.id, campaignId), eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, campaign.status)));
     return;
   }
+  try {
+    await requireSchoolEmailTransport(campaign.orgId, db);
+  } catch {
+    await db.update(emailCampaigns).set({ status: "failed", errorMessage: "School email provider configuration is unavailable. Configure the selected provider before dispatching." }).where(and(eq(emailCampaigns.id, campaignId), eq(emailCampaigns.orgId, campaign.orgId), eq(emailCampaigns.status, campaign.status)));
+    return;
+  }
   const orgContext = await getEmailCampaignOrgContext(db, campaign.orgId);
 
   let filter: AudienceFilter;
@@ -837,7 +845,7 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
     html = wrapLinksForTracking(html, campaignId, recipientKey, variantKey, orgContext.baseUrl);
 
     const displayName = recipient.displayName || recipient.name || recipient.email;
-    const ok = await sendEmailViaOrg({
+    const ok = await sendCampaignEmailViaOrg({
       to: { name: displayName, email: recipient.email },
       subject,
       htmlBody: html,
@@ -913,6 +921,7 @@ export async function handleScheduledEmailCampaignSend(req: Request, res: Respon
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 export const emailCampaignRouter = router({
+  sending: emailSendingRouter,
   // ── User: interest preferences ────────────────────────────────────────────
 
   getCampaignBranding: protectedProcedure.query(async ({ ctx }) => {
@@ -1094,6 +1103,7 @@ export const emailCampaignRouter = router({
       }
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await requireSchoolEmailTransport(orgId, db);
 
       const persistedAttemptCount = await countRecentCampaignTestSends(db, ctx.user.id, ctx.user.email);
       const attemptKey = `${orgId}:${ctx.user.id}:${ctx.user.email.toLowerCase()}`;
@@ -1115,14 +1125,14 @@ export const emailCampaignRouter = router({
 
       // Tests are not campaign sends: do not create recipient tracking or a functional unsubscribe action.
       htmlBody = htmlBody.replaceAll("{{UNSUBSCRIBE_URL}}", `${orgContext.baseUrl ?? "https://course360.app"}/help`);
-      const sent = await sendEmail({
+      const sent = await sendCampaignEmailViaOrg({
         to: { name: ctx.user.name ?? ctx.user.email, email: ctx.user.email },
         subject: `[Test] ${input.subject}`,
         htmlBody,
         previewText: input.previewText,
         fromName: senderProfile?.name,
         fromEmail: senderProfile?.email,
-      });
+      }, orgId);
       if (!sent) {
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Unable to send the test email. Check the configured sender and try again." });
       }
@@ -1149,6 +1159,7 @@ export const emailCampaignRouter = router({
       const orgId = await requireActiveEmailMarketingOrg(ctx.user);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await requireSchoolEmailTransport(orgId, db);
       await assertCourse360LaunchPaidToolsMarketing(orgId, db);
 
       await validateAudienceScopeForOrg(db, input.audienceFilter, orgId);
@@ -1219,6 +1230,7 @@ export const emailCampaignRouter = router({
       const orgId = await requireActiveEmailMarketingOrg(ctx.user);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await requireSchoolEmailTransport(orgId, db);
       await assertCourse360LaunchPaidToolsMarketing(orgId, db);
 
       const orgContext = await getEmailCampaignOrgContext(db, orgId);
@@ -1322,6 +1334,7 @@ export const emailCampaignRouter = router({
       const orgId = await requireActiveEmailMarketingOrg(ctx.user);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      await requireSchoolEmailTransport(orgId, db);
       await assertCourse360LaunchPaidToolsMarketing(orgId, db);
       const campaign = await requireCampaignForOrg(db, input.id, orgId);
       if (campaign.status !== "scheduled") {

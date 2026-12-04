@@ -37,7 +37,10 @@ import {
   emailListSubscribers,
   emailLists,
 } from "../drizzle/schema";
-import { sendEmail, sendOrgEmail, encryptOrgKey } from "./sendgrid";
+import { encryptOrgKey } from "./sendgrid";
+import { sendCampaignEmailViaOrg } from "./_core/email";
+import { requireSchoolEmailTransport, withSendingSettingsAuthority } from "./lib/orgEmailSendingSettings";
+import { requireCurrentMarketingSchool } from "./lib/marketingAccess";
 import { addToSendGridGlobalUnsubscribes, removeFromSendGridGlobalUnsubscribes } from "./lib/sendgridSuppressions";
 import {
   composeCampaignEmailHtml,
@@ -377,13 +380,7 @@ export const emailCampaignsRouter = router({
           throw new TRPCError({ code: "NOT_FOUND", message: "Organization not found" });
         }
 
-        // ── Two-tier email model: campaigns require org's own SendGrid key ──────
-        if (!org[0].ownSendGridKeyEncrypted) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "sendgrid_key_required",
-          });
-        }
+        await requireSchoolEmailTransport(input.orgId, db);
 
         const recipients = await resolveOrgRecipients(db, input.orgId, {});
 
@@ -430,19 +427,11 @@ export const emailCampaignsRouter = router({
               recipientRowId,
               unsubscribeToken,
             );
-            const accepted = await sendOrgEmail(
-              {
-                to: recipient.email,
-                subject: campaign[0].subject,
-                html: finalHtml,
-                text: campaign[0].textBody || undefined,
-              },
-              {
-                ownSendGridKeyEncrypted: org[0].ownSendGridKeyEncrypted,
-                customSenderName: org[0].customSenderName,
-                customSenderEmail: org[0].customSenderEmail,
-              },
-            );
+            const accepted = await sendCampaignEmailViaOrg({
+              to: { name: recipient.name ?? recipient.email, email: recipient.email },
+              subject: campaign[0].subject,
+              htmlBody: finalHtml,
+            }, input.orgId);
             if (!accepted) throw new Error("Provider did not accept the send.");
             await completeCourse360LaunchPaidToolsRecipient(db, input.orgId, input.campaignId, recipient.email, "accepted");
             ok = true;
@@ -512,18 +501,7 @@ export const emailCampaignsRouter = router({
         const campaign = await course360LaunchPaidToolsLegacyCampaign(db, input.campaignId, input.orgId);
         if (campaign.status !== "draft") throw new TRPCError({ code: "CONFLICT", message: "Only a draft campaign can be scheduled." });
         if (input.scheduledFor <= new Date()) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a future scheduled time." });
-        // ── Two-tier email model: campaigns require org's own SendGrid key ──────
-        const [orgForKey] = await db
-          .select({ ownSendGridKeyEncrypted: organizations.ownSendGridKeyEncrypted })
-          .from(organizations)
-          .where(eq(organizations.id, input.orgId))
-          .limit(1);
-        if (!orgForKey?.ownSendGridKeyEncrypted) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "sendgrid_key_required",
-          });
-        }
+        await requireSchoolEmailTransport(input.orgId, db);
 
         const cookie = ctx.req.headers.cookie;
         const sessionToken = parseCookie(Array.isArray(cookie) ? cookie.join("; ") : cookie ?? "")[COOKIE_NAME] ?? "";
@@ -723,7 +701,7 @@ export const emailCampaignsRouter = router({
     get: protectedProcedure
       .input(z.object({ orgId: z.number() }))
       .query(async ({ input, ctx }) => {
-        await requireCourse360LaunchPaidToolsMarketingOrg(ctx.user, input.orgId);
+        await requireCurrentMarketingSchool(ctx.user, input.orgId);
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -739,6 +717,7 @@ export const emailCampaignsRouter = router({
 
         if (!org) throw new TRPCError({ code: "NOT_FOUND" });
 
+        await requireCurrentMarketingSchool(ctx.user, input.orgId);
         return {
           customSenderName: org.customSenderName ?? "",
           customSenderEmail: org.customSenderEmail ?? "",
@@ -756,7 +735,7 @@ export const emailCampaignsRouter = router({
         clearOwnSendGridKey: z.boolean().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        await requireCourse360LaunchPaidToolsMarketingOrg(ctx.user, input.orgId);
+        await requireCurrentMarketingSchool(ctx.user, input.orgId);
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -767,7 +746,10 @@ export const emailCampaignsRouter = router({
         if (input.clearOwnSendGridKey) updates.ownSendGridKeyEncrypted = null;
         if (input.ownSendGridKey) updates.ownSendGridKeyEncrypted = encryptOrgKey(input.ownSendGridKey);
 
-        await db.update(organizations).set(updates).where(eq(organizations.id, input.orgId));
+        await withSendingSettingsAuthority(ctx.user, input.orgId, async tx => {
+          await tx.update(organizations).set(updates).where(eq(organizations.id, input.orgId));
+          await requireCurrentMarketingSchool(ctx.user, input.orgId);
+        });
 
         return { success: true };
       }),

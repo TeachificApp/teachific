@@ -3,6 +3,10 @@ import RichTextEditor from "@/components/RichTextEditor";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Course360EmailProviderChoice, Course360SmtpComCard, Course360TransactionalEmailCard } from "@/components/Course360EmailProviderCards";
+import { useCourse360EmailSendingSettings } from "@/hooks/useCourse360EmailSendingSettings";
+import { useCourse360EmailSettingsScope } from "@/hooks/useCourse360EmailSettingsScope";
+import { EMAIL_CAMPAIGNS_RETURN_PATH, getEmailSetupNavigation, isEmailSendingAccessError } from "@/lib/course360EmailSendingSetup";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,7 +25,7 @@ import {
   AlertTriangle, RefreshCw, DollarSign, ArrowDownCircle, History, ShieldAlert, ReceiptText, Award,
   Code2,
 } from "lucide-react";
-import { useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { getSubdomain } from "@/hooks/useSubdomain";
 import { getOrgBaseUrl } from "@/lib/orgUrl";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -36,13 +40,18 @@ import { ORGANIZATION_TIME_ZONES } from "@shared/emailCampaignSchedule";
 export default function OrgSettingsPage() {
   const { user } = useAuth();
   const utils = trpc.useUtils();
+  const emailSettingsScope = useCourse360EmailSettingsScope();
+  const settingsSearch = useSearch();
+  const emailNavigation = getEmailSetupNavigation(settingsSearch);
+  const [settingsTab, setSettingsTab] = useState(emailNavigation.initialTab);
+  useEffect(() => { setSettingsTab(getEmailSetupNavigation(settingsSearch).initialTab); }, [settingsSearch]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const watermarkInputRef = useRef<HTMLInputElement>(null);
   const faviconInputRef = useRef<HTMLInputElement>(null);
   const siteLogoInputRef = useRef<HTMLInputElement>(null);
 
   const currentSubdomain = getSubdomain() ?? undefined;
-  const { data: orgCtx, isLoading: orgLoading } = trpc.orgs.myContext.useQuery(
+  const { data: orgCtx, isLoading: orgLoading, isFetching: orgContextFetching } = trpc.orgs.myContext.useQuery(
     { subdomain: currentSubdomain },
     { enabled: !!user }
   );
@@ -427,7 +436,22 @@ export default function OrgSettingsPage() {
         <p className="text-muted-foreground mt-0.5">{org.name}</p>
       </div>
 
-      <Tabs defaultValue="general" className="w-full">
+      {emailNavigation.showCampaignReturn && (emailNavigation.returnToOriginalCampaignTab ?
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">
+            Your campaign and audience are still in the original Email Campaigns tab. After saving, return to that tab to continue your draft.
+            If your browser does not close this setup tab, switch to the original tab manually; do not open a new campaign to resume it.
+          </p>
+          <Button variant="outline" onClick={() => {
+            // No opener, cross-tab draft transfer or replacement campaign route.
+            // Some browsers refuse to close a tab; the instructions stay visible.
+            try { window.close(); } catch { /* Switch to the original tab manually. */ }
+          }}>Close setup tab and return to original campaign</Button>
+        </div> :
+        <div><Button variant="outline" asChild><Link href={EMAIL_CAMPAIGNS_RETURN_PATH}>Back to Email Campaigns</Link></Button></div>
+      )}
+
+      <Tabs value={settingsTab} onValueChange={setSettingsTab} className="w-full">
         <TabsList className="h-auto flex flex-wrap gap-1 p-1">
             <TabsTrigger value="general" className="gap-1.5 whitespace-nowrap">
               <Building2 className="h-4 w-4" /> General
@@ -1486,7 +1510,7 @@ export default function OrgSettingsPage() {
         {/* Members Tab */}
         <OrgMembersTab orgId={orgCtx?.org?.id} orgName={orgCtx?.org?.name ?? ""} />
         <OrgCertificatesTabContent orgId={orgCtx?.org?.id} />
-        <OrgEmailSettingsTab orgId={orgCtx?.org?.id} plan={plan} />
+        <OrgEmailSettingsTab actorId={user?.id} orgId={orgCtx?.org?.id} plan={plan} scope={emailSettingsScope.epoch} contextLoading={emailSettingsScope.switching || orgContextFetching} isScopeCurrent={emailSettingsScope.isCurrent} />
         {/* Embed Settings Tab */}
         {orgCtx?.org?.id && (
           <TabsContent value="embed" className="space-y-6">
@@ -3268,59 +3292,39 @@ function OrgCertificatesTabContent({ orgId }: { orgId?: number }) {
 
 
 // ─── OrgEmailSettingsTab ─────────────────────────────────────────────────────
-function OrgEmailSettingsTab({ orgId, plan = "free" }: { orgId?: number; plan?: string }) {
-  const [fromName, setFromName] = useState("");
-  const [fromEmail, setFromEmail] = useState("");
-  const [ownKey, setOwnKey] = useState("");
-  const [showKey, setShowKey] = useState(false);
-  const [initialized, setInitialized] = useState(false);
-
-  const isBuilderOrHigher = ["builder", "professional", "enterprise"].includes(plan);
-
-  const { data: settings } = trpc.emailCampaigns.emailSettings.get.useQuery(
-    { orgId: orgId! },
-    { enabled: !!orgId }
-  );
-
-  useEffect(() => {
-    if (settings && !initialized) {
-      setFromName(settings.customSenderName ?? "");
-      setFromEmail(settings.customSenderEmail ?? "");
-      setInitialized(true);
-    }
-  }, [settings, initialized]);
-
-  const updateMutation = trpc.emailCampaigns.emailSettings.update.useMutation({
-    onSuccess: () => toast.success("Email settings saved"),
-    onError: (e) => toast.error(e.message),
-  });
-
-  const handleSave = () => {
-    if (!orgId) return;
-    updateMutation.mutate({
-      orgId,
-      customSenderName: fromName,
-      customSenderEmail: fromEmail,
-      ...(ownKey ? { ownSendGridKey: ownKey } : {}),
-    });
-  };
-
-  const handleClearKey = () => {
-    if (!orgId) return;
-    updateMutation.mutate({ orgId, clearOwnSendGridKey: true });
-    toast.success("SendGrid key removed");
-  };
-
-  if (!orgId) {
+export function OrgEmailSettingsTab({ actorId, orgId, plan = "free", scope = 0, contextLoading = false, isScopeCurrent = () => true }: { actorId?: number; orgId?: number; plan?: string; scope?: number; contextLoading?: boolean; isScopeCurrent?: () => boolean }) {
+  const identity = `${actorId ?? "anonymous"}:${orgId ?? "none"}:${scope}:${contextLoading}`;
+  const currentIdentity = useRef(identity);
+  currentIdentity.current = identity;
+  if (!actorId || !orgId || contextLoading || !isScopeCurrent()) {
     return (
       <TabsContent value="email" className="space-y-4">
         <div className="text-muted-foreground text-sm">Loading organisation...</div>
       </TabsContent>
     );
   }
+  return <OrgEmailSettingsForm key={identity} actorId={actorId} orgId={orgId} plan={plan} isCurrent={() => currentIdentity.current === identity && isScopeCurrent()} />;
+}
+
+function OrgEmailSettingsForm({ actorId, orgId, plan, isCurrent }: { actorId: number; orgId: number; plan: string; isCurrent: () => boolean }) {
+  const model = useCourse360EmailSendingSettings(actorId, orgId, isCurrent);
+  const { fromName, setFromName, fromEmail, setFromEmail, ownKey, setOwnKey, showKey, setShowKey, settings, handleSave, handleClearKey } = model;
+  const isProPlus = ["pro", "enterprise"].includes(plan);
+  if (model.query.isError) return <TabsContent value="email" className="space-y-4">
+    <div role="alert" className="rounded-lg border p-4 text-sm">{isEmailSendingAccessError(model.query.error)
+      ? "School administrator permission is required to manage this school's email settings. Select the correct school or ask an administrator."
+      : "Unable to load this school's email settings. Please retry; no settings have been changed."}
+      <Button variant="outline" className="ml-2" onClick={() => { if (isCurrent()) void model.query.refetch(); }}>Retry email settings</Button>
+    </div>
+  </TabsContent>;
+  if (!model.verified || !model.initialized) return <TabsContent value="email" className="space-y-4">
+    <div role="status" className="text-sm text-muted-foreground">Checking this school's email settings…</div>
+    <Skeleton className="h-32 w-full" />
+  </TabsContent>;
 
   return (
     <TabsContent value="email" className="space-y-6">
+      <Course360EmailProviderChoice model={model} />
       {/* Sender Identity */}
       <Card>
         <CardHeader>
@@ -3329,8 +3333,8 @@ function OrgEmailSettingsTab({ orgId, plan = "free" }: { orgId?: number; plan?: 
           </CardTitle>
           <CardDescription>
             Customise how your name and email address appear in emails sent to your students.
-            When you add your own SendGrid key below, all emails (campaigns and transactional notifications)
-            are sent through your account and domain.
+            Campaigns use your selected SendGrid or SMTP.com account and verified domain.
+            This identity also applies to supported school notifications if you opt into white-label transactional email below.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -3342,6 +3346,7 @@ function OrgEmailSettingsTab({ orgId, plan = "free" }: { orgId?: number; plan?: 
                 placeholder="e.g. Lara Williams"
                 value={fromName}
                 onChange={(e) => setFromName(e.target.value)}
+                disabled={!model.ready}
               />
               <p className="text-xs text-muted-foreground">
                 Displayed as the sender name in your students' inboxes.
@@ -3355,6 +3360,7 @@ function OrgEmailSettingsTab({ orgId, plan = "free" }: { orgId?: number; plan?: 
                 placeholder="e.g. hello@yourdomain.com"
                 value={fromEmail}
                 onChange={(e) => setFromEmail(e.target.value)}
+                disabled={!model.ready}
               />
               <p className="text-xs text-muted-foreground">
                 Must be a verified sender address. Contact support if you need help verifying.
@@ -3365,49 +3371,49 @@ function OrgEmailSettingsTab({ orgId, plan = "free" }: { orgId?: number; plan?: 
           <div className="flex items-center gap-2 p-3 rounded-lg bg-muted/50 border border-border text-sm text-muted-foreground">
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-500" />
             <span>
-              Without a custom SendGrid key, transactional emails (receipts, course access, password resets)
-              use the Teachific platform sender. Email campaigns require your own SendGrid key.
+              Transactional emails are sent by Course360™ unless you enable white-label transactional email.
+              Email campaigns require your own SendGrid or SMTP.com setup and a Pro or Enterprise plan.
             </span>
           </div>
         </CardContent>
       </Card>
 
-      {/* Bring Your Own SendGrid Key — Builder+ only */}
-      <Card className={!isBuilderOrHigher ? "opacity-70" : ""}>
+      {/* Administrators may prepare setup on any tier; campaign sending stays Pro+. */}
+      <Card>
         <CardHeader>
           <div className="flex items-start justify-between gap-2">
             <div>
               <CardTitle className="flex items-center gap-2">
                 <Key className="h-5 w-5" /> Custom SendGrid Account
-                {!isBuilderOrHigher && (
+                {!isProPlus && (
                   <Badge variant="secondary" className="ml-1 gap-1">
-                    <Crown className="h-3 w-3" /> Builder+
+                    <Crown className="h-3 w-3" /> Campaign sending: Pro+
                   </Badge>
                 )}
               </CardTitle>
               <CardDescription className="mt-1">
-                Use your own SendGrid API key to send campaigns and all transactional emails through your
-                own domain. <strong>Email campaigns are blocked until a key is configured.</strong>{" "}
-                Available on Builder and higher plans.
+                Use your own SendGrid API key to send campaigns through your own domain and, if enabled below, supported white-label transactional notifications.
+                <strong>Email campaigns require a configured selected provider.</strong>{" "}
+                Campaign sending is available on Pro and Enterprise plans.
               </CardDescription>
             </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          {!isBuilderOrHigher ? (
+          {!isProPlus && (
             <div className="flex items-center gap-3 p-4 rounded-lg border border-dashed border-border bg-muted/30">
               <Crown className="h-5 w-5 text-amber-500 shrink-0" />
               <div>
-                <p className="text-sm font-medium">Upgrade to Builder or higher</p>
+                <p className="text-sm font-medium">Upgrade to Pro or Enterprise to send campaigns</p>
                 <p className="text-xs text-muted-foreground">
-                  Connect your own SendGrid account to send from your own domain with full deliverability control.
+                  Administrators can prepare provider settings here. Configuring a provider does not unlock marketing access on your current plan.
                 </p>
               </div>
             </div>
-          ) : (
+          )}
             <div className="space-y-3">
               {settings?.hasOwnSendGridKey && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-sm text-green-700 dark:text-green-400">
+                <div className="flex items-center gap-2 p-3 rounded-lg border text-sm" style={{ background: "#4ad9e01a", borderColor: "#24abbc" }}>
                   <Check className="h-4 w-4 shrink-0" />
                   <span>A custom SendGrid key is configured. Enter a new key below to replace it.</span>
                   <Button
@@ -3415,6 +3421,7 @@ function OrgEmailSettingsTab({ orgId, plan = "free" }: { orgId?: number; plan?: 
                     size="sm"
                     className="ml-auto text-red-500 hover:text-red-600"
                     onClick={handleClearKey}
+                    disabled={!model.ready}
                   >
                     Remove
                   </Button>
@@ -3430,10 +3437,15 @@ function OrgEmailSettingsTab({ orgId, plan = "free" }: { orgId?: number; plan?: 
                     value={ownKey}
                     onChange={(e) => setOwnKey(e.target.value)}
                     className="pr-10"
+                    disabled={!model.ready}
+                    autoComplete="new-password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowKey(!showKey)}
+                    aria-label={showKey ? "Hide SendGrid API key" : "Show SendGrid API key"}
+                    aria-pressed={showKey}
+                    disabled={!model.ready}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                   >
                     {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -3441,16 +3453,20 @@ function OrgEmailSettingsTab({ orgId, plan = "free" }: { orgId?: number; plan?: 
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Your key is encrypted at rest. We never display it again after saving.
+                  {" "}Leave blank to preserve the saved key; use Remove only when you want to delete it.
                 </p>
               </div>
             </div>
-          )}
         </CardContent>
       </Card>
 
-      <div className="flex justify-end">
-        <Button onClick={handleSave} disabled={updateMutation.isPending}>
-          {updateMutation.isPending ? (
+      <Course360SmtpComCard model={model} />
+      <Course360TransactionalEmailCard model={model} />
+      <p className="text-xs text-muted-foreground">Validate saved setup checks provider credentials without sending a real email (SendGrid sandbox validation or SMTP.com channel lookup). Save changes first.</p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" onClick={model.validateSaved} disabled={!model.ready}>Validate saved setup</Button>
+        <Button onClick={handleSave} disabled={!model.ready} style={{ background: "#24abbc", color: "#0b1d35" }}>
+          {model.updateMutation.isPending ? (
             <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Saving…</>
           ) : (
             "Save Email Settings"

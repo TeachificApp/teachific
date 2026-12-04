@@ -21,6 +21,7 @@ import {
 import DashboardLayout from "@/components/DashboardLayout";
 import { useMarketingAccess } from "@/hooks/useMarketingAccess";
 import { trpc } from "@/lib/trpc";
+import { Course360EmailSendingSetupGate } from "@/components/Course360EmailSendingSetupGate";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -881,7 +882,7 @@ function NewsletterSubscribersTab() {
 export default function EmailCampaignDashboard() {
   const [location, navigate] = useLocation();
   const search = useSearch();
-  const { user, isAuthenticated, loading, allowed: isAdmin, orgId, error: accessError } = useMarketingAccess();
+  const { user, isAuthenticated, loading, allowed: isAdmin, orgId, scope, error: accessError } = useMarketingAccess();
   const utils = trpc.useUtils();
   const [activeTab, setActiveTab] = useState("campaigns");
   const [showEditor, setShowEditor] = useState(false);
@@ -974,7 +975,10 @@ export default function EmailCampaignDashboard() {
 
   // If editor is open, show it full-page
   if (showEditor) {
-    return <EmailCampaignEditor campaignId={editCampaignId} initialAudienceFilter={initialAudienceFilter} onClose={() => { setShowEditor(false); setEditCampaignId(undefined); setInitialAudienceFilter(undefined); refetchCampaigns(); }} />;
+    return <>
+      <Course360EmailSendingSetupGate actorId={user.id} orgId={orgId} scope={scope} allowed={isAdmin} loading={loading} />
+      <EmailCampaignEditor campaignId={editCampaignId} initialAudienceFilter={initialAudienceFilter} onClose={() => { setShowEditor(false); setEditCampaignId(undefined); setInitialAudienceFilter(undefined); refetchCampaigns(); }} />
+    </>;
   }
 
   // ── Derived stats ────────────────────────────────────────────────────────────
@@ -993,6 +997,8 @@ export default function EmailCampaignDashboard() {
   );
 
   return (
+    <>
+    <Course360EmailSendingSetupGate actorId={user.id} orgId={orgId} scope={scope} allowed={isAdmin} loading={loading} />
     <DashboardLayout>
       <div className="container py-8 max-w-7xl">
         {/* Breadcrumb */}
@@ -1336,5 +1342,6 @@ export default function EmailCampaignDashboard() {
         </DialogContent>
       </Dialog>
     </DashboardLayout>
+    </>
   );
 }

@@ -16,7 +16,7 @@ import {
 import { getDb } from "../db";
 import { sdk } from "../_core/sdk";
 import { createHeartbeatJob } from "../_core/heartbeat";
-import { sendEmailViaOrg } from "../_core/email";
+import { sendEmail, sendCampaignEmailViaOrg } from "../_core/email";
 import { getEffectiveSubscriptionPlan, type Course360SchoolSubscription } from "../../shared/subscriptionEntitlement";
 import { getOrgBaseUrl } from "./orgUrl";
 import { prepareEmailRichTextHtml } from "../../shared/emailRichTextHtml";
@@ -176,7 +176,8 @@ export async function executeEmailWorkflowExecution(executionId: number) {
     await db.update(emailWorkflowExecutions).set({ status: "skipped", completedAt: new Date(), errorMessage: "Recipient was suppressed before provider dispatch." }).where(and(eq(emailWorkflowExecutions.id, executionId), eq(emailWorkflowExecutions.orgId, execution.orgId), eq(emailWorkflowExecutions.status, "sending")));
     return { ok: true, skipped: true };
   }
-  const sent = await sendEmailViaOrg({ to: { name: execution.recipientName ?? execution.recipientEmail, email: execution.recipientEmail }, subject: step[0].subject.replaceAll("{{recipient_name}}", execution.recipientName ?? "there").replaceAll("{{org_name}}", displayName), htmlBody, previewText: step[0].previewText ?? undefined, fromName: sender[0]?.name, fromEmail: sender[0]?.email, listUnsubscribeUrl: unsubscribeUrl }, execution.orgId);
+  const sendWorkflowEmail = workflow[0].managedByPlatform ? (opts: Parameters<typeof sendEmail>[0]) => sendEmail({ ...opts, fromName: undefined, fromEmail: undefined, _apiKey: undefined }) : (opts: Parameters<typeof sendEmail>[0]) => sendCampaignEmailViaOrg(opts, execution.orgId);
+  const sent = await sendWorkflowEmail({ to: { name: execution.recipientName ?? execution.recipientEmail, email: execution.recipientEmail }, subject: step[0].subject.replaceAll("{{recipient_name}}", execution.recipientName ?? "there").replaceAll("{{org_name}}", displayName), htmlBody, previewText: step[0].previewText ?? undefined, fromName: sender[0]?.name, fromEmail: sender[0]?.email, listUnsubscribeUrl: unsubscribeUrl });
   await db.update(emailWorkflowExecutions).set({ status: sent ? "sent" : "failed", sentAt: sent ? new Date() : null, completedAt: new Date(), errorMessage: sent ? null : "Email provider did not accept the send." }).where(and(eq(emailWorkflowExecutions.id, executionId), eq(emailWorkflowExecutions.orgId, execution.orgId), eq(emailWorkflowExecutions.status, "sending")));
   return { ok: sent };
   } catch {

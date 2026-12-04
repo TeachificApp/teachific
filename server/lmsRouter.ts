@@ -2506,22 +2506,22 @@ export const lmsRouter = router({
     list: protectedProcedure
       .input(z.object({ orgId: z.number() }))
       .query(async ({ input, ctx }) => {
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, input.orgId);
+        const { requireCurrentMarketingSchool } = await import("./lib/marketingAccess");
+        await requireCurrentMarketingSchool(ctx.user, input.orgId);
         return listEmailCampaigns(input.orgId);
       }),
     stats: protectedProcedure
       .input(z.object({ orgId: z.number() }))
       .query(async ({ input, ctx }) => {
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, input.orgId);
+        const { requireCurrentMarketingSchool } = await import("./lib/marketingAccess");
+        await requireCurrentMarketingSchool(ctx.user, input.orgId);
         return getEmailCampaignStats(input.orgId);
       }),
     get: protectedProcedure
       .input(z.object({ id: z.number() }))
       .query(async ({ input, ctx }) => {
-        const c = await getEmailCampaignById(input.id);
-        if (!c) throw new TRPCError({ code: "NOT_FOUND" });
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, c.orgId!);
-        return c;
+        const { requireLegacyMarketingCampaign } = await import("./lib/course360LegacyEmailMarketing");
+        return (await requireLegacyMarketingCampaign(ctx.user, input.id)).campaign;
       }),
     create: protectedProcedure
       .input(z.object({
@@ -2534,8 +2534,8 @@ export const lmsRouter = router({
         scheduledAt: z.date().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, input.orgId);
-        return createEmailCampaign({ ...input, createdBy: ctx.user.id });
+        const { createLegacyMarketingDraft } = await import("./lib/course360LegacyEmailMarketing");
+        return createLegacyMarketingDraft(ctx.user, input);
       }),
     update: protectedProcedure
       .input(z.object({
@@ -2548,19 +2548,15 @@ export const lmsRouter = router({
         scheduledAt: z.date().optional().nullable(),
       }))
       .mutation(async ({ input, ctx }) => {
-        const c = await getEmailCampaignById(input.id);
-        if (!c) throw new TRPCError({ code: "NOT_FOUND" });
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, c.orgId!);
+        const { changeLegacyMarketingDraft } = await import("./lib/course360LegacyEmailMarketing");
         const { id, ...data } = input;
-        return updateEmailCampaign(id, data);
+        return changeLegacyMarketingDraft(ctx.user, id, data);
       }),
     delete: protectedProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input, ctx }) => {
-        const c = await getEmailCampaignById(input.id);
-        if (!c) throw new TRPCError({ code: "NOT_FOUND" });
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, c.orgId!);
-        await deleteEmailCampaign(input.id);
+        const { changeLegacyMarketingDraft } = await import("./lib/course360LegacyEmailMarketing");
+        await changeLegacyMarketingDraft(ctx.user, input.id, null);
         return { ok: true };
       }),
     send: protectedProcedure
@@ -2570,85 +2566,19 @@ export const lmsRouter = router({
         courseId: z.number().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        const c = await getEmailCampaignById(input.id);
-        if (!c) throw new TRPCError({ code: "NOT_FOUND" });
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, c.orgId!);
-        if (c.status === "sent") throw new TRPCError({ code: "BAD_REQUEST", message: "Campaign already sent" });
-        // Mark as sending
-        await updateEmailCampaign(input.id, { status: "sending" });
-        // Gather recipients
-        const members = await getOrgMembers(c.orgId!);
-        const recipientUserIds = members.map((m: any) => m.userId).filter(Boolean) as number[];
-        // Load org config for per-org SendGrid key + custom sender
-        const orgConfig = await getOrgById(c.orgId!);
-        // ── Two-tier email model: campaigns require org's own SendGrid key ──────
-        if (!orgConfig?.ownSendGridKeyEncrypted) {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "sendgrid_key_required",
-          });
-        }
-        // Clear previous recipient rows (idempotent re-send)
-        const { getDb } = await import("./db");
-        const db = await getDb();
-        const { emailCampaignRecipients } = await import("../drizzle/schema");
-        const { eq: eqDrizzle } = await import("drizzle-orm");
-        if (db) {
-          await db.delete(emailCampaignRecipients).where(eqDrizzle(emailCampaignRecipients.campaignId, input.id));
-        }
-        let sentCount = 0;
-        let failedCount = 0;
-        for (const userId of recipientUserIds) {
-          const user = await getUserById(userId);
-          if (!user?.email) { failedCount++; continue; }
-          const unsubToken = buildUnsubscribeToken(c.orgId!, userId);
-          const html = resolveMergeTags(c.htmlBody, {
-            user_name: user.name ?? user.email,
-            org_name: orgConfig?.name ?? String(c.orgId),
-            course_title: "",
-            unsubscribe_url: `${process.env.VITE_OAUTH_PORTAL_URL ?? ""}/unsubscribe?token=${unsubToken}`,
-            site_url: process.env.VITE_OAUTH_PORTAL_URL ?? "",
-            year: String(new Date().getFullYear()),
-          });
-          const ok = await sendOrgEmail(
-            { to: user.email, subject: c.subject, html },
-            {
-              ownSendGridKeyEncrypted: orgConfig?.ownSendGridKeyEncrypted,
-              customSenderName: orgConfig?.customSenderName,
-              customSenderEmail: orgConfig?.customSenderEmail,
-            },
-          );
-          if (ok) sentCount++; else failedCount++;
-          // Write per-recipient tracking row
-          if (db) {
-            await db.insert(emailCampaignRecipients).values({
-              campaignId: input.id,
-              userId,
-              email: user.email,
-              status: ok ? "sent" : "failed",
-              sentAt: ok ? new Date() : null,
-              errorMessage: ok ? null : "Send failed",
-            });
-          }
-        }
-        await updateEmailCampaign(input.id, {
-          status: "sent",
-          sentAt: new Date(),
-          sentCount,
-          failedCount,
-          recipientCount: recipientUserIds.length,
-        });
-        return { sentCount, failedCount, total: recipientUserIds.length };
+        const { requireLegacyMarketingCampaign } = await import("./lib/course360LegacyEmailMarketing");
+        const { orgId } = await requireLegacyMarketingCampaign(ctx.user, input.id);
+        // These compatibility fields historically did not filter recipients. Keep the same
+        // exact-school member audience; do not introduce cross-school course/list expansion.
+        const result = await emailCampaignsRouter.createCaller(ctx).campaigns.send({ campaignId: input.id, orgId });
+        const { campaign } = await requireLegacyMarketingCampaign(ctx.user, input.id);
+        return { sentCount: result.sentCount, failedCount: result.failedCount, total: campaign.recipientCount ?? result.sentCount + result.failedCount };
       }),
     analytics: protectedProcedure
       .input(z.object({ id: z.number() }))
       .query(async ({ input, ctx }) => {
-        const c = await getEmailCampaignById(input.id);
-        if (!c) throw new TRPCError({ code: "NOT_FOUND" });
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, c.orgId!);
-        const { getDb } = await import("./db");
-        const db = await getDb();
-        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const { requireLegacyMarketingCampaign } = await import("./lib/course360LegacyEmailMarketing");
+        const { campaign: c, db } = await requireLegacyMarketingCampaign(ctx.user, input.id);
         const { emailCampaignRecipients } = await import("../drizzle/schema");
         const { eq: eqDrizzle, desc: descDrizzle } = await import("drizzle-orm");
         const recipientRows = await db
@@ -2680,20 +2610,16 @@ export const lmsRouter = router({
     duplicate: protectedProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ input, ctx }) => {
-        const c = await getEmailCampaignById(input.id);
-        if (!c) throw new TRPCError({ code: "NOT_FOUND" });
-        await requireOrgAdmin(ctx.user.id, ctx.user.role, c.orgId!);
-        return createEmailCampaign({
-          orgId: c.orgId,
+        const { requireLegacyMarketingCampaign, createLegacyMarketingDraft } = await import("./lib/course360LegacyEmailMarketing");
+        const { campaign: c, orgId } = await requireLegacyMarketingCampaign(ctx.user, input.id);
+        return createLegacyMarketingDraft(ctx.user, {
+          orgId,
           name: `${c.name} (Copy)`,
           templateId: c.templateId ?? undefined,
           subject: c.subject,
           htmlBody: c.htmlBody,
           textBody: c.textBody ?? undefined,
           status: "draft",
-          createdBy: ctx.user.id,
-          createdAt: new Date(),
-          updatedAt: new Date(),
         });
       }),
   }),
