@@ -4,6 +4,7 @@ import { z } from "zod";
 import { lmsCourses, lmsPricingOptions, digitalProducts, digitalProductPrices, physicalProducts, physicalProductPricingOptions } from "../../drizzle/schema";
 import { assertCatalogLandingRefsMatch, assertCatalogLandingSchool, catalogLandingImageUrlSchema, catalogLandingItemSchema, catalogLandingKey, catalogLandingRefSchema, type CatalogLandingItem, type CatalogLandingRef } from "../../shared/catalogLanding";
 import { catalogDigest, type Course360CatalogReader, type Course360CatalogScope } from "./course360CatalogScope";
+import { course360CatalogCoursePrice, formatCourse360CatalogPrice } from "./course360CatalogPricing";
 
 const LIMIT = 60;
 const MAX_OPTIONS = 12;
@@ -38,6 +39,9 @@ const productSelection = {
   status: physicalProducts.status, subtitle: physicalProducts.subtitle, thumbnailUrl: physicalProducts.thumbnailUrl,
   price: physicalProducts.price, currency: physicalProducts.currency, isFree: physicalProducts.isFree, checkoutMode: physicalProducts.checkoutMode,
 };
+// Current LMS schema has no isDefault. Select/hash it only if the real table
+// schema exposes it; never fabricate a SQL column or adopt bundle defaults.
+const courseDefaultColumn = (lmsPricingOptions as typeof lmsPricingOptions & { isDefault?: typeof lmsPricingOptions.isActive }).isDefault;
 const courseOptionSelection = {
   id: lmsPricingOptions.id, parentId: lmsPricingOptions.courseId, ownerOrgId: lmsCourses.orgId,
   pricingType: lmsPricingOptions.pricingType, price: lmsPricingOptions.price,
@@ -46,6 +50,8 @@ const courseOptionSelection = {
   installmentCount: lmsPricingOptions.installmentCount, installmentAmount: lmsPricingOptions.installmentAmount, installmentIntervalDays: lmsPricingOptions.installmentIntervalDays,
   isTeamPricing: lmsPricingOptions.isTeamPricing, minSeats: lmsPricingOptions.minSeats, maxSeats: lmsPricingOptions.maxSeats, perSeatPrice: lmsPricingOptions.perSeatPrice,
   ctaUrl: lmsPricingOptions.ctaUrl, sortOrder: lmsPricingOptions.sortOrder,
+  isActive: lmsPricingOptions.isActive,
+  ...(courseDefaultColumn ? { isDefault: courseDefaultColumn } : {}),
 };
 const downloadPriceSelection = {
   id: digitalProductPrices.id, parentId: digitalProductPrices.productId, ownerOrgId: digitalProducts.orgId,
@@ -75,9 +81,7 @@ export function course360CatalogPublicImageUrl(value: unknown): string | undefin
 }
 /** All local base and option amounts are stored in DOLLARS; never divide by 100. */
 export function course360CatalogPriceLabel(row: Row, hasOptions = false): string {
-  if (hasOptions || row.bundleOnly || row.isFree || row.enrollmentClosed || (row.checkoutMode && row.checkoutMode !== "native") || (row.pricingType && row.pricingType !== "one_time")) return DETAILS;
-  if (typeof row.price !== "string" || !/^\d{1,8}(?:\.\d{1,2})?$/.test(row.price) || Number(row.price) <= 0 || typeof row.currency !== "string" || !/^[A-Za-z]{3}$/.test(row.currency)) return DETAILS;
-  return `${row.currency.toUpperCase()} ${Number(row.price).toFixed(2)}`;
+  return formatCourse360CatalogPrice(row, hasOptions);
 }
 function toItem(type: CatalogLandingRef["type"], row: Row, scope: Pick<Course360CatalogScope, "orgId" | "baseUrl">, options: Row[]): CatalogLandingItem | null {
   const course = (courseTypes as readonly string[]).includes(type);
@@ -87,8 +91,8 @@ function toItem(type: CatalogLandingRef["type"], row: Row, scope: Pick<Course360
   if (!title) return null;
   const description = course360CatalogPlainText(row.description) || "Not specified";
   const priceLabel = type === "download"
-    ? options.length === 1 ? course360CatalogPriceLabel({ ...options[0], enrollmentClosed: row.enrollmentClosed }) : DETAILS
-    : course360CatalogPriceLabel(row, options.length > 0);
+    ? options.length === 1 ? course360CatalogPriceLabel({ ...options[0], enrollmentClosed: row.enrollmentClosed, hidePricingOptions: row.hidePricingOptions }) : DETAILS
+    : course ? course360CatalogCoursePrice(row, options) : course360CatalogPriceLabel(row, options.length > 0);
   const days = course ? row.accessDurationDays : type === "download" ? row.defaultAccessDays : undefined;
   const features = [
     { label: "Format", value: { course: "Online course", quiz: "Quiz", cohort: "Cohort course", download: "Digital download", product: "Physical product" }[type] },

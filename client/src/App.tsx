@@ -66,6 +66,8 @@ import CourseQuizResultsPage from "./pages/lms/CourseQuizResultsPage";
 import CourseOverviewPage from "./pages/lms/CourseOverviewPage";
 import PublicPhysicalProductSalesPage from "./pages/lms/PublicPhysicalProductSalesPage";
 import TeachGamesPage from "./pages/lms/TeachGamesPage";
+import Course360EducationLibraryPage from "./pages/lms/Course360EducationLibraryPage";
+import Course360CollectionPage from "./pages/lms/Course360CollectionPage";
 import TeachGameHostPage from "./pages/lms/TeachGameHostPage";
 import TeachGamePlayPage from "./pages/TeachGamePlayPage";
 import OrgPoliciesPage from "./pages/OrgPoliciesPage";
@@ -235,12 +237,14 @@ function BareRouter() {
       <Switch>
         <Route path="/embed/:id" component={EmbedPage} />
         <Route path="/widget/:token" component={WidgetRenderer} />
+        <Route path="/learn/education-library" component={Course360EducationLibraryPage} />
         <Route path="/learn/:courseId/overview" component={CourseOverviewPage} />
         <Route path="/teach-games/join/:joinCode" component={TeachGamePlayPage} />
         <Route path="/learn/:courseId" component={CoursePlayerPage} />
         <Route path="/learn/:courseId/lesson/:lessonId" component={CoursePlayerPage} />
         <Route path="/courses/:slug/player/quiz/:quizId/attempt/:attemptId/lesson/:lessonId" component={CourseQuizResultsPage} />
         <Route path="/courses/:slug/player" component={CoursePlayer} />
+        <Route path="/courses/:slug" component={CourseLanding} />
         <Route path="/p/:slug" component={PublicPagePage} />
         <Route path="/funnel/:funnelSlug/:pageSlug" component={PublicFunnelPage} />
         <Route path="/webinar/:slug/register" component={WebinarRegisterPage} />
@@ -253,6 +257,11 @@ function BareRouter() {
         <Route path="/forms/:orgSlug/:slug" component={FormPlayerPage} />
         <Route path="/forms/:slug" component={FormPlayerPage} />
         <Route path="/school/:orgSlug/p/:slug" component={PublicPagePage} />
+        <Route path="/education-library" component={Course360EducationLibraryPage} />
+        <Route path="/collections/:id" component={Course360CollectionPage} />
+        <Route path="/collections" component={Course360EducationLibraryPage} />
+        <Route path="/school/:orgSlug/education-library" component={Course360EducationLibraryPage} />
+        <Route path="/school/:orgSlug/collections/:id" component={Course360CollectionPage} />
         <Route path="/school">{() => <SchoolPage />}</Route>
         <Route path="/school/:orgSlug">{() => <SchoolPage />}</Route>
         <Route path="/school/courses/:courseId/thank-you" component={ThankYouPage} />
@@ -743,12 +752,16 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/files">{() => { window.location.replace("/media-library#library"); return null; }}</Route>
         <Route path="/record">{() => { window.location.replace("/media-library#record-edit"); return null; }}</Route>
         <Route path="/play/:id" component={PlayerPage} />
+        <Route path="/learn/education-library" component={Course360EducationLibraryPage} />
 
         {/* ── Learner / public routes ── */}
         <Route path="/learn/:courseId/overview" component={CourseOverviewPage} />
         <Route path="/learn/:courseId/lesson/:lessonId" component={CoursePlayerPage} />
         <Route path="/learn/:courseId" component={CoursePlayerPage} />
         <Route path="/my-courses" component={SchoolMyCoursesPage} />
+        <Route path="/education-library" component={Course360EducationLibraryPage} />
+        <Route path="/collections/:id" component={Course360CollectionPage} />
+        <Route path="/collections" component={Course360EducationLibraryPage} />
         <Route path="/profile" component={SchoolProfilePage} />
         <Route path="/my-certificates">{() => <DashboardLayout><MyCertificatesPage /></DashboardLayout>}</Route>
         <Route path="/my-receipts">{() => <DashboardLayout><MyReceiptsPage /></DashboardLayout>}</Route>
@@ -857,6 +870,8 @@ function Router() {
 
   const isBare =
     path === "/" ||
+    path === "/education-library" ||
+    path === "/collections" || path.startsWith("/collections/") ||
     path.startsWith("/embed/") ||
     path.startsWith("/widget/") ||
     path.startsWith("/learn/") ||

@@ -41,6 +41,7 @@ import { getOrgBaseUrl } from "../lib/orgUrl";
 import { getFreePreviewCourseUrl } from "../lib/freePreviewUrl";
 import { resolvePublicOrganizationScope } from "../lib/publicOrgRequestScope";
 import { resolvePublicLandingEmbeddedResources, sanitizePublicLandingBlocks } from "../lib/landingEmbeddedResources";
+import { listPublicCollections, getPublicCollection } from "../lib/course360Collections";
 import { canPreviewNonPublicCourseInActiveOrg } from "../lib/courseVisibility";
 import { canUseHiddenPrivateCourseVisibility } from "../lib/courseVisibilityEntitlement";
 import { ensureInlineLessonQuizSchema } from "../lib/ensureInlineLessonQuizSchema";
@@ -638,37 +639,26 @@ export const lmsPublicRouter = router({
       .orderBy(asc(lmsInstructors.name));
   }),
 
-  /** List all published collections (with course count) */
-  listCollections: publicProcedure.query(async () => {
-    const db = await getDb();
-    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-    const collections = await db.select().from(lmsCollections)
-      .where(eq(lmsCollections.isPublished, true))
-      .orderBy(asc(lmsCollections.position));
-    return Promise.all(collections.map(async (col) => {
-      const [{ count }] = await db.select({ count: sql<number>`count(*)` })
-        .from(lmsCollectionCourses).where(eq(lmsCollectionCourses.collectionId, col.id));
-      return { ...col, courseCount: Number(count) };
-    }));
-  }),
-
-  /** Get a single collection with its courses */
-  getCollection: publicProcedure
-    .input(z.object({ id: z.number() }))
-    .query(async ({ input }) => {
+  /** Directory discovery: exact host school, published and listed only. */
+  listCollections: publicProcedure
+    .input(z.object({ orgSlug: z.string().optional() }).optional())
+    .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const [col] = await db.select().from(lmsCollections)
-        .where(and(eq(lmsCollections.id, input.id), eq(lmsCollections.isPublished, true))).limit(1);
-      if (!col) throw new TRPCError({ code: "NOT_FOUND" });
-      const cc = await db.select().from(lmsCollectionCourses)
-        .where(eq(lmsCollectionCourses.collectionId, col.id)).orderBy(asc(lmsCollectionCourses.position));
-      const courses = await Promise.all(cc.map(async ({ courseId }) => {
-        const [c] = await db.select().from(lmsCourses)
-          .where(and(eq(lmsCourses.id, courseId), eq(lmsCourses.status, "public"))).limit(1);
-        return c ? { ...c, _source: "lms_course" as const } : null;
-      }));
-      return { ...col, courses: courses.filter(Boolean) };
+      const scope = await resolvePublicOrganizationScope(db as any, ctx.req, input?.orgSlug);
+      if (!scope) return [];
+      return listPublicCollections(db, scope.id);
+    }),
+
+  /** Published hidden collections remain available by direct link, never drafts. */
+  getCollection: publicProcedure
+    .input(z.object({ id: z.number().int().positive(), orgSlug: z.string().optional() }))
+    .query(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const scope = await resolvePublicOrganizationScope(db as any, ctx.req, input.orgSlug);
+      if (!scope) throw new TRPCError({ code: "NOT_FOUND", message: "Collection not found" });
+      return getPublicCollection(db, scope.id, input.id);
     }),
 
   /** Fetch course title + sections + lessons by course ID — used by curriculum_auto block on funnel pages */

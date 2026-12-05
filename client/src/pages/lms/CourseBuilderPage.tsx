@@ -8150,9 +8150,12 @@ function TrashTab() {
   );
 }
 
+import { Course360CollectionVisibilityControl, Course360CollectionVisibilityBadge, Course360CollectionDirectLinks, collectionDirectoryVisibility, type CollectionDirectoryVisibility } from "@/components/Course360CollectionVisibilityControl";
+import { useCourse360CollectionScope, useCollectionDraftFence, type Course360CollectionScope } from "@/hooks/useCourse360CollectionScope";
+
 // ─── Collections Tab ──────────────────────────────────────────────────────────
 // ─── Sortable Collection Row ──────────────────────────────────────────────────
-function SortableCollectionRow({ col, onEdit, onDelete }: { col: any; onEdit: (c: any) => void; onDelete: (c: any) => void }) {
+function SortableCollectionRow({ col, scope, onEdit, onDelete }: { col: any; scope: Course360CollectionScope; onEdit: (c: any) => void; onDelete: (c: any) => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: col.id });
   const style: React.CSSProperties = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1 };
   return (
@@ -8167,13 +8170,15 @@ function SortableCollectionRow({ col, onEdit, onDelete }: { col: any; onEdit: (c
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-medium text-gray-800 text-sm">{col.title}</span>
+          <Course360CollectionVisibilityBadge value={col.directoryVisibility} />
           {col.label && <Badge variant="outline" className="text-xs">{col.label}</Badge>}
           {!col.isPublished && <Badge variant="outline" className="text-xs text-orange-600 border-orange-300">Draft</Badge>}
         </div>
         {col.description && <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{col.description}</p>}
         <p className="text-xs text-gray-400 mt-1">{col.courseCount} course{col.courseCount !== 1 ? "s" : ""}</p>
       </div>
-      <div className="flex gap-1 flex-shrink-0">
+      <div className="flex gap-1 flex-shrink-0 flex-wrap">
+        <Course360CollectionDirectLinks collection={col} scope={scope} />
         <Button size="sm" variant="ghost" className="h-7 text-xs text-[var(--org-primary)] hover:bg-[color:color-mix(in_srgb,var(--org-primary)_10%,transparent)]" onClick={() => onEdit(col)}>
           <Edit2 className="w-3 h-3 mr-1" /> Edit
         </Button>
@@ -8186,20 +8191,26 @@ function SortableCollectionRow({ col, onEdit, onDelete }: { col: any; onEdit: (c
 }
 
 function CollectionsTab() {
+  const scope = useCourse360CollectionScope();
+  if (!scope.ready) return <div role={scope.error ? "alert" : "status"} className="rounded-lg border border-border p-4 text-sm">{scope.error ? "Collections unavailable. Confirm your sign-in and active school, then reload." : "Confirming collection access for your active school…"}</div>;
+  return <ScopedCollectionsTab key={scope.key} scope={scope} />;
+}
+
+function ScopedCollectionsTab({ scope: confirmedScope }: { scope: Course360CollectionScope }) {
+  const isTabCurrent = useCollectionDraftFence(confirmedScope);
+  const scope = { ...confirmedScope, isCurrent: isTabCurrent };
   const utils = trpc.useUtils();
-  const { data: collections, isLoading } = trpc.lmsAdmin.listCollections.useQuery();
-  const { data: allCourses } = trpc.lmsAdmin.listCourses.useQuery({ status: "all", page: 1, pageSize: 200 });
+  const { data: collections, isLoading, isError } = trpc.lmsAdmin.listCollections.useQuery(scope.input, { enabled: scope.ready, staleTime: 0 });
+  const { data: allCourses } = trpc.lmsAdmin.listCourses.useQuery({ status: "all", page: 1, pageSize: 200 }, { staleTime: 0, refetchOnMount: "always", select: data => ({ ...data, courses: data.courses.filter((course: any) => course.orgId === scope.input.orgId) }) });
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editCollection, setEditCollection] = useState<any>(null);
   const [localOrder, setLocalOrder] = useState<any[]>([]);
 
-  // Sync local order when server data loads
-  const prevCollectionsRef = useRef<any[]>([]);
-  if (collections && collections !== prevCollectionsRef.current) {
-    prevCollectionsRef.current = collections as any[];
-    setLocalOrder(collections as any[]);
-  }
+  // Never stage another actor/school's cached rows.
+  useEffect(() => {
+    if (collections && scope.isCurrent()) setLocalOrder((collections as any[]).filter(c => c.orgId === scope.input.orgId && c.actorId === scope.input.actorId));
+  }, [collections, scope.key]);
 
   const collectionSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -8209,44 +8220,46 @@ function CollectionsTab() {
   const [pendingCourseIds, setPendingCourseIds] = useState<number[]>([]);
   const createCollection = trpc.lmsAdmin.createCollection.useMutation({
     onSuccess: (newCol) => {
+      if (!scope.isCurrent()) return;
       if (pendingCourseIds.length > 0) {
-        setCourses.mutate({ collectionId: newCol.id, courseIds: pendingCourseIds }, {
-          onSettled: () => { toast.success("Collection created"); utils.lmsAdmin.listCollections.invalidate(); setCreateOpen(false); setPendingCourseIds([]); },
+        setCourses.mutate({ ...scope.input, collectionId: newCol.id, courseIds: pendingCourseIds }, {
+          onSettled: () => { if (!scope.isCurrent()) return; toast.success("Collection created"); utils.lmsAdmin.listCollections.invalidate(scope.input); setCreateOpen(false); setPendingCourseIds([]); },
         });
       } else {
-        toast.success("Collection created"); utils.lmsAdmin.listCollections.invalidate(); setCreateOpen(false);
+        toast.success("Collection created"); utils.lmsAdmin.listCollections.invalidate(scope.input); setCreateOpen(false);
       }
     },
-    onError: e => toast.error(e.message),
+    onError: e => { if (scope.isCurrent()) toast.error(e.message); },
   });
   const updateCollection = trpc.lmsAdmin.updateCollection.useMutation({
-    onSuccess: () => { toast.success("Collection updated"); utils.lmsAdmin.listCollections.invalidate(); setEditCollection(null); },
-    onError: e => toast.error(e.message),
+    onSuccess: () => { if (!scope.isCurrent()) return; toast.success("Collection updated"); utils.lmsAdmin.listCollections.invalidate(scope.input); setEditCollection(null); },
+    onError: e => { if (scope.isCurrent()) toast.error(e.message); },
   });
   const deleteCollection = trpc.lmsAdmin.deleteCollection.useMutation({
-    onSuccess: () => { toast.success("Collection deleted"); utils.lmsAdmin.listCollections.invalidate(); },
-    onError: e => toast.error(e.message),
+    onSuccess: () => { if (!scope.isCurrent()) return; toast.success("Collection deleted"); utils.lmsAdmin.listCollections.invalidate(scope.input); },
+    onError: e => { if (scope.isCurrent()) toast.error(e.message); },
   });
   const setCourses = trpc.lmsAdmin.setCollectionCourses.useMutation({
-    onSuccess: () => { utils.lmsAdmin.listCollections.invalidate(); },
-    onError: e => toast.error(e.message),
+    onSuccess: () => { if (!scope.isCurrent()) return; utils.lmsAdmin.listCollections.invalidate(scope.input); },
+    onError: e => { if (scope.isCurrent()) toast.error(e.message); },
   });
   const reorderCollections = trpc.lmsAdmin.reorderCollections.useMutation({
-    onError: e => toast.error(e.message),
+    onError: e => { if (scope.isCurrent()) toast.error(e.message); },
   });
 
   const handleCollectionDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
-    if (!over || active.id === over.id) return;
+    if (!scope.isCurrent() || !over || active.id === over.id) return;
     setLocalOrder(prev => {
       const oldIndex = prev.findIndex((c: any) => c.id === active.id);
       const newIndex = prev.findIndex((c: any) => c.id === over.id);
       const next = arrayMove(prev, oldIndex, newIndex);
-      reorderCollections.mutate({ orderedIds: next.map((c: any) => c.id) });
+      reorderCollections.mutate({ ...scope.input, orderedIds: next.map((c: any) => c.id) });
       return next;
     });
   };
 
+  if (isError) return <div role="alert" className="rounded-lg border border-border p-4 text-sm">Collections could not be loaded. No cached collections are shown. Please reload.</div>;
   if (isLoading) return <div className="space-y-2">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-16 w-full" />)}</div>;
 
   return (
@@ -8254,9 +8267,9 @@ function CollectionsTab() {
       <div className="flex items-center justify-between">
         <div>
           <h3 className="font-semibold text-gray-800">Collections</h3>
-          <p className="text-xs text-gray-500 mt-0.5">Group courses by custom labels — shown as filter tabs on the Education Library. Drag to reorder.</p>
+          <p className="text-xs text-gray-500 mt-0.5">Group courses by custom labels — Listed published collections appear in the Education Library directory; hidden published collections use direct links only. Drag to reorder.</p>
         </div>
-        <Button size="sm" className=" hover:" onClick={() => setCreateOpen(true)}>
+        <Button size="sm" className=" hover:" onClick={() => { if (scope.isCurrent()) setCreateOpen(true); }}>
           <Plus className="w-3.5 h-3.5 mr-1" /> New Collection
         </Button>
       </div>
@@ -8275,8 +8288,9 @@ function CollectionsTab() {
               <SortableCollectionRow
                 key={col.id}
                 col={col}
-                onEdit={setEditCollection}
-                onDelete={(c) => { if (confirm(`Delete collection "${c.title}"?`)) deleteCollection.mutate({ id: c.id }); }}
+                scope={scope}
+                onEdit={c => { if (scope.isCurrent()) setEditCollection(c); }}
+                onDelete={(c) => { if (scope.isCurrent() && confirm(`Delete collection "${c.title}"?`)) deleteCollection.mutate({ ...scope.input, id: c.id }); }}
               />
             ))}
           </div>
@@ -8284,25 +8298,30 @@ function CollectionsTab() {
       </DndContext>
 
       {/* Create Dialog */}
-      <CollectionFormDialog
+      {createOpen && <CollectionFormDialog
+        key={`${scope.key}:new`}
+        scope={scope}
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         allCourses={allCourses?.courses ?? []}
-        onSave={(data, courseIds) => { setPendingCourseIds(courseIds); createCollection.mutate({ ...data, isPublished: data.isPublished ?? true } as any); }}
+        onSave={(data, courseIds) => { if (!scope.isCurrent()) return; setPendingCourseIds(courseIds); createCollection.mutate({ ...data, ...scope.input, isPublished: data.isPublished ?? true } as any); }}
         saving={createCollection.isPending}
         title="New Collection"
-      />
+      />}
 
       {/* Edit Dialog */}
       {editCollection && (
         <CollectionFormDialog
+          key={`${scope.key}:${editCollection.id}`}
+          scope={scope}
           open={!!editCollection}
           onClose={() => setEditCollection(null)}
           allCourses={allCourses?.courses ?? []}
           initial={editCollection}
           onSave={(data, courseIds) => {
-            updateCollection.mutate({ id: editCollection.id, ...data } as any);
-            setCourses.mutate({ collectionId: editCollection.id, courseIds });
+            if (!scope.isCurrent()) return;
+            updateCollection.mutate({ ...data, ...scope.input, id: editCollection.id } as any);
+            setCourses.mutate({ ...scope.input, collectionId: editCollection.id, courseIds });
           }}
           saving={updateCollection.isPending || setCourses.isPending}
           title="Edit Collection"
@@ -8314,8 +8333,9 @@ function CollectionsTab() {
 
 // ─── Collection Form Dialog ────────────────────────────────────────────────────
 function CollectionFormDialog({
-  open, onClose, allCourses, initial, onSave, saving, title,
+  open, onClose, allCourses, initial, onSave, saving, title, scope,
 }: {
+  scope: Course360CollectionScope;
   open: boolean;
   onClose: () => void;
   allCourses: any[];
@@ -8324,6 +8344,8 @@ function CollectionFormDialog({
   saving: boolean;
   title: string;
 }) {
+  const isDraftCurrent = useCollectionDraftFence(scope);
+  const [directoryVisibility, setDirectoryVisibility] = useState<CollectionDirectoryVisibility>(collectionDirectoryVisibility(initial?.directoryVisibility));
   const [colTitle, setColTitle] = useState(initial?.title ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [label, setLabel] = useState(initial?.label ?? "");
@@ -8334,10 +8356,11 @@ function CollectionFormDialog({
   const [coverImageUrl, setCoverImageUrl] = useState<string>(initial?.coverImageUrl ?? "");
   const [imageUploading, setImageUploading] = useState(false);
   const uploadCollectionImage = trpc.lmsAdmin.uploadCollectionImage.useMutation({
-    onSuccess: (data) => { setCoverImageUrl(data.url); setImageUploading(false); },
-    onError: (e) => { toast.error(e.message); setImageUploading(false); },
+    onSuccess: (data) => { if (!isDraftCurrent()) return; setCoverImageUrl(data.url); setImageUploading(false); },
+    onError: (e) => { if (!isDraftCurrent()) return; toast.error(e.message); setImageUploading(false); },
   });
   const handleImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isDraftCurrent()) return;
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 8_000_000) { toast.error("Image must be under 8 MB"); return; }
@@ -8345,8 +8368,9 @@ function CollectionFormDialog({
     setImageUploading(true);
     const reader = new FileReader();
     reader.onload = (ev) => {
+      if (!isDraftCurrent()) return;
       const dataUri = ev.target?.result as string;
-      uploadCollectionImage.mutate({ collectionId: initial.id, dataUri, mimeType: file.type as any });
+      uploadCollectionImage.mutate({ ...scope.input, collectionId: initial.id, dataUri, mimeType: file.type as any });
     };
     reader.readAsDataURL(file);
   };
@@ -8362,8 +8386,8 @@ function CollectionFormDialog({
   };
 
   const handleSave = () => {
-    if (!colTitle.trim()) return;
-    onSave({ title: colTitle.trim(), description: description || undefined, label: label || undefined, color, isPublished, coverImageUrl: coverImageUrl || undefined }, selectedCourseIds);
+    if (!isDraftCurrent() || !colTitle.trim()) return;
+    onSave({ title: colTitle.trim(), description: description || undefined, label: label || undefined, color, isPublished, directoryVisibility, coverImageUrl: coverImageUrl || undefined }, selectedCourseIds);
   };
 
   return (
@@ -8395,8 +8419,11 @@ function CollectionFormDialog({
               <Input value={description} onChange={e => setDescription(e.target.value)} placeholder="Short description (optional)" className="mt-1" />
             </div>
             <div className="col-span-2 flex items-center gap-2">
-              <Switch checked={isPublished} onCheckedChange={setIsPublished} />
-              <Label className="text-xs">Published (visible on Education Library)</Label>
+              <Switch aria-label="Published (available by direct link)" checked={isPublished} onCheckedChange={setIsPublished} />
+              <Label className="text-xs">Published (available by direct link)</Label>
+            </div>
+            <div className="col-span-2">
+              <Course360CollectionVisibilityControl value={directoryVisibility} onChange={setDirectoryVisibility} disabled={saving} />
             </div>
             <div className="col-span-2">
               <Label className="text-xs font-medium">Hero Banner Image</Label>

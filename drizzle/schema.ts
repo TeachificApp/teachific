@@ -3414,6 +3414,22 @@ export const lmsCollections = mysqlTable("lms_collections", {
 export type LmsCollection = typeof lmsCollections.$inferSelect;
 export type InsertLmsCollection = typeof lmsCollections.$inferInsert;
 
+// Publication and directory discovery are independent; existing collections stay intact.
+export const lmsCollectionPublishing = mysqlTable("lms_collection_publishing", {
+  collectionId: int("collection_id").primaryKey(),
+  orgId: int("orgId").notNull(),
+  isPublished: boolean("is_published").default(true).notNull(),
+  directoryVisibility: mysqlEnum("directory_visibility", ["listed", "hidden"]).default("listed").notNull(),
+  label: varchar("label", { length: 100 }),
+  color: varchar("color", { length: 20 }),
+  coverImageUrl: text("cover_image_url"),
+  position: int("position").default(0).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+});
+export type LmsCollectionPublishing = typeof lmsCollectionPublishing.$inferSelect;
+export type InsertLmsCollectionPublishing = typeof lmsCollectionPublishing.$inferInsert;
+
 export const lmsCollectionCourses = mysqlTable("lms_collection_courses", {
   id: int("id").autoincrement().primaryKey(),
   orgId: int("orgId").notNull(),

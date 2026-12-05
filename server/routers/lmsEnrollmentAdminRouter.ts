@@ -96,6 +96,8 @@ import { requireCourse360AiIntegrationSchool } from "../lib/course360AiIntegrati
 import { validateCourse360ReviewedDraft, course360ReviewedLessonBlocks } from "../lib/course360AiIntegrationDraft";
 import { generateImage } from "../_core/imageGeneration";
 
+import * as course360Collections from "../lib/course360Collections";
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 import { assertAdmin, assertCourseOwnership, generateSlug, uniqueSlug, recalcProgress, issueCertificateIfEnabled } from "./lmsHelpers";
 
@@ -1034,20 +1036,23 @@ export const lmsEnrollmentAdminRouter = router({
 
   // ─── Collections Admin ────────────────────────────────────────────────────
 
-  /** List all collections (admin — includes unpublished) */
-  listCollections: protectedProcedure.query(async ({ ctx }) => {
-    await assertAdmin(ctx);
+  /** Fresh actual-actor/current-school authority for query keys and stale callback fences. */
+  collectionScope: protectedProcedure.query(async ({ ctx }) => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-    const collections = await db.select().from(lmsCollections).orderBy(asc(lmsCollections.position));
-    return Promise.all(collections.map(async (col) => {
-      const cc = await db.select({ courseId: lmsCollectionCourses.courseId })
-        .from(lmsCollectionCourses).where(eq(lmsCollectionCourses.collectionId, col.id));
-      return { ...col, courseCount: cc.length, courseIds: cc.map(c => c.courseId) };
-    }));
+    return course360Collections.collectionScope(db, ctx.user);
   }),
 
-  /** Create a collection */
+  /** List exact-school collections, including hidden and draft collections. */
+  listCollections: protectedProcedure
+    .input(course360Collections.collectionScopeInput)
+    .query(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      return course360Collections.listAdminCollections(db, ctx.user, input);
+    }),
+
+  /** Native name/description and independent publication sidecar are coupled transactionally. */
   createCollection: protectedProcedure
     .input(z.object({
       title: z.string().min(1).max(200),
@@ -1056,126 +1061,77 @@ export const lmsEnrollmentAdminRouter = router({
       color: z.string().max(20).optional(),
       coverImageUrl: z.string().optional(),
       isPublished: z.boolean().default(true),
+      directoryVisibility: course360Collections.collectionDirectoryVisibility.default("listed"),
+      ...course360Collections.collectionScopeFields,
     }))
     .mutation(async ({ ctx, input }) => {
-      await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const [{ maxPos }] = await db.select({ maxPos: sql<number>`COALESCE(MAX(position), -1)` }).from(lmsCollections);
-      const [result] = await db.insert(lmsCollections).values({
-        title: input.title,
-        description: input.description ?? null,
-        label: input.label ?? null,
-        color: input.color ?? "#189aa1",
-        coverImageUrl: input.coverImageUrl ?? null,
-        position: Number(maxPos) + 1,
-        isPublished: input.isPublished,
-      }).$returningId();
-      return { id: result.id };
+      return course360Collections.createCollection(db, ctx.user, input);
     }),
 
-  /** Update a collection */
   updateCollection: protectedProcedure
     .input(z.object({
-      id: z.number(),
+      id: z.number().int().positive(),
       title: z.string().min(1).max(200).optional(),
       description: z.string().optional(),
       label: z.string().max(100).optional(),
       color: z.string().max(20).optional(),
       coverImageUrl: z.string().optional(),
       isPublished: z.boolean().optional(),
+      directoryVisibility: course360Collections.collectionDirectoryVisibility.optional(),
       position: z.number().int().optional(),
+      ...course360Collections.collectionScopeFields,
     }))
     .mutation(async ({ ctx, input }) => {
-      await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const { id, ...rest } = input;
-      const updates: Record<string, unknown> = {};
-      if (rest.title !== undefined) updates.title = rest.title;
-      if (rest.description !== undefined) updates.description = rest.description;
-      if (rest.label !== undefined) updates.label = rest.label;
-      if (rest.color !== undefined) updates.color = rest.color;
-      if (rest.coverImageUrl !== undefined) updates.coverImageUrl = rest.coverImageUrl;
-      if (rest.isPublished !== undefined) updates.isPublished = rest.isPublished;
-      if (rest.position !== undefined) updates.position = rest.position;
-      await db.update(lmsCollections).set(updates).where(eq(lmsCollections.id, id));
-      return { success: true };
+      return course360Collections.updateCollection(db, ctx.user, input);
     }),
 
-  /** Delete a collection */
   deleteCollection: protectedProcedure
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id: z.number().int().positive(), ...course360Collections.collectionScopeFields }))
     .mutation(async ({ ctx, input }) => {
-      await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await db.delete(lmsCollectionCourses).where(eq(lmsCollectionCourses.collectionId, input.id));
-      await db.delete(lmsCollections).where(eq(lmsCollections.id, input.id));
-      return { success: true };
+      return course360Collections.deleteCollection(db, ctx.user, input);
     }),
 
-  /** Set courses in a collection (replaces existing) */
+  /** Every requested course is exact-school validated before replacing relations. */
   setCollectionCourses: protectedProcedure
     .input(z.object({
-      collectionId: z.number(),
-      courseIds: z.array(z.number()),
+      collectionId: z.number().int().positive(),
+      courseIds: z.array(z.number().int().positive()).max(1000),
+      ...course360Collections.collectionScopeFields,
     }))
     .mutation(async ({ ctx, input }) => {
-      await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await db.delete(lmsCollectionCourses).where(eq(lmsCollectionCourses.collectionId, input.collectionId));
-      if (input.courseIds.length > 0) {
-        await db.insert(lmsCollectionCourses).values(
-          input.courseIds.map((courseId, i) => ({ collectionId: input.collectionId, courseId, position: i }))
-        );
-      }
-      return { success: true };
+      return course360Collections.setCollectionCourses(db, ctx.user, input);
     }),
 
-  /** Reorder collections by providing an ordered array of IDs */
+  /** Batch preflight and deterministic locks prevent partial cross-school reorder. */
   reorderCollections: protectedProcedure
-    .input(z.object({ orderedIds: z.array(z.number()) }))
+    .input(z.object({ orderedIds: z.array(z.number().int().positive()).max(1000), ...course360Collections.collectionScopeFields }))
     .mutation(async ({ ctx, input }) => {
-      await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await Promise.all(
-        input.orderedIds.map((id, i) =>
-          db.update(lmsCollections).set({ position: i }).where(eq(lmsCollections.id, id))
-        )
-      );
-      return { success: true };
+      return course360Collections.reorderCollections(db, ctx.user, input);
     }),
 
   // ─── Upload Collection Hero Image ─────────────────────────────────────────
 
   uploadCollectionImage: protectedProcedure
     .input(z.object({
-      collectionId: z.number(),
+      collectionId: z.number().int().positive(),
       dataUri: z.string().min(1).max(10_000_000),
       mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]),
+      ...course360Collections.collectionScopeFields,
     }))
     .mutation(async ({ ctx, input }) => {
-      await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-
-      const [col] = await db.select({ title: lmsCollections.title }).from(lmsCollections).where(eq(lmsCollections.id, input.collectionId)).limit(1);
-      if (!col) throw new TRPCError({ code: "NOT_FOUND" });
-
-      const b64Marker = ";base64,";
-      const b64Idx = input.dataUri.indexOf(b64Marker);
-      const base64Data = b64Idx >= 0 ? input.dataUri.slice(b64Idx + b64Marker.length) : input.dataUri;
-      const buffer = Buffer.from(base64Data, "base64");
-      const ext = input.mimeType.split("/")[1];
-      const suffix = randomBytes(4).toString("hex");
-      const fileKey = `lms-collection-hero/${input.collectionId}-${suffix}.${ext}`;
-
-      const { url } = await storagePut(fileKey, buffer, input.mimeType);
-      await db.update(lmsCollections).set({ coverImageUrl: url }).where(eq(lmsCollections.id, input.collectionId));
-      return { url };
+      return course360Collections.uploadCollectionImage(db, ctx.user, input, storagePut);
     }),
 
   // ─── Duplicate Course ─────────────────────────────────────────────────────

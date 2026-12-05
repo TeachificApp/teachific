@@ -29,6 +29,7 @@ import { injectUserParams, injectUserParamsIntoHtml, type UserParamSource } from
 import { getStoredAffiliateCode } from "@/pages/AffiliateRedirect";
 import { getLoginUrl } from "@/const";
 import { getSubdomain } from "@/hooks/useSubdomain";
+import { publicCourseSchoolHint } from "@/lib/course360PublicCourseHint";
 import { useContext } from "react";
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { Course360PublishedBlockInstance, Course360PublishedBlockInstanceContext } from "@/components/Course360PublishedVisibilityAdapters";
@@ -1035,16 +1036,17 @@ export default function CourseLanding() {
   const [fpSubmitting, setFpSubmitting] = useState(false);
 
   const organizationSlug = getSubdomain();
+  const publicOrganizationSlug = organizationSlug ?? publicCourseSchoolHint(window.location.hostname, _urlSearchParams);
   const { data: organization } = trpc.orgs.publicSchoolBySlug.useQuery(
-    { slug: organizationSlug! },
-    { enabled: !!organizationSlug },
+    { slug: publicOrganizationSlug! },
+    { enabled: !!publicOrganizationSlug },
   );
   const { data: organizationTheme } = trpc.lms.publicSchool.themeBySlug.useQuery(
-    { slug: organizationSlug! },
-    { enabled: !!organizationSlug },
+    { slug: publicOrganizationSlug! },
+    { enabled: !!publicOrganizationSlug },
   );
   const { data: course, isLoading } = trpc.lmsPublic.getCourse.useQuery(
-    { slug: slug!, orgSlug: organizationSlug ?? undefined, preview: isPreview || undefined },
+    { slug: slug!, orgSlug: publicOrganizationSlug, preview: isPreview || undefined },
     { enabled: !!slug },
   );
   const { data: myCourses } = trpc.lmsLearner.getMyCourses.useQuery(undefined, { enabled: !!user });
