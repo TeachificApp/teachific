@@ -1,3 +1,4 @@
+import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 /**
@@ -81,6 +82,7 @@ export type BlockType =
   | "column_layout" | "carousel" | "ticker" | "countdown_v2"
   | "live_session"
   | "comparison_table" | "pricing_cards"
+  | "animated_text"
   | "catalog_comparison"
   | "form_embed"
   | "cohort_class"
@@ -144,6 +146,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     bwMaxBP ? <div style={{ maxWidth: bwMaxBP, marginLeft: "auto", marginRight: "auto", width: "100%" }}>{inner}</div> : <>{inner}</>;
 
   switch (block.type) {
+    case "animated_text":
+      return wrapWidth(<AnimatedTextBlock data={d} blockId={block.id} />);
     case "hero": {
       const bgType = d.bgType ?? "color";
       let heroBg: React.CSSProperties = {};

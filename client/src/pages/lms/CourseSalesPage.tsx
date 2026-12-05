@@ -5,6 +5,7 @@ import { useParams, useLocation } from "wouter";
 import { getSubdomain } from "@/hooks/useSubdomain";
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
+import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
 import { getOrgBaseUrl } from "@/lib/orgUrl";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -60,6 +61,8 @@ function RenderBlock({ block, primaryColor, curriculum, pricing, legalDocs, onEn
   }
 
   switch (block.type) {
+    case "animated_text":
+      return <AnimatedTextBlock data={block.data ?? {}} blockId={block.id} />;
     case "banner": {
       const isVid = d.backgroundType === "video" && d.backgroundVideoUrl;
       const bannerBg = d.backgroundType === "gradient"

@@ -10,6 +10,8 @@ import {
 import { BlockPreview, Block, BlockType } from "@/components/BlockPreview";
 import { Button } from "@/components/ui/button";
 import RichTextEditor from "@/components/RichTextEditor";
+import { createAnimatedTextDefaults } from "@shared/course360AnimatedText";
+import { AnimatedTextSettings } from "@/components/AnimatedTextSettings";
 
 const SUCCESS_PAGE_BLOCKS: {
   type: BlockType;
@@ -19,6 +21,7 @@ const SUCCESS_PAGE_BLOCKS: {
 }[] = [
   { type: "hero", label: "Hero / Heading", icon: <Heading size={14} />, defaultData: { headline: "Thank you!", subheadline: "Your submission was received.", bgColor: "#ffffff", textColor: "#111827" } },
   { type: "text", label: "Rich Text", icon: <Type size={14} />, defaultData: { html: "<p>Enter your message here. Use merge fields like {{name}} or {{score_percent}}.</p>", bgColor: "#ffffff" } },
+  { type: "animated_text", label: "Animated Text", icon: <Type size={14} />, get defaultData() { return createAnimatedTextDefaults(); } },
   { type: "image", label: "Image", icon: <Image size={14} />, defaultData: { src: "", alt: "", caption: "", bgColor: "#ffffff" } },
   { type: "video", label: "Video", icon: <Video size={14} />, defaultData: { url: "", caption: "", bgColor: "#ffffff" } },
   { type: "bullets", label: "Bullet List", icon: <List size={14} />, defaultData: { headline: "Next steps", items: ["Step 1", "Step 2"], bgColor: "#ffffff" } },
@@ -32,6 +35,10 @@ const SUCCESS_PAGE_BLOCKS: {
 function BlockSettings({ block, onUpdate }: { block: Block; onUpdate: (data: Record<string, unknown>) => void }) {
   const d = block.data;
   const set = (key: string, val: unknown) => onUpdate({ ...d, [key]: val });
+
+  if (block.type === "animated_text") {
+    return <AnimatedTextSettings data={d} onChange={onUpdate} />;
+  }
 
   if (block.type === "hero") {
     return (

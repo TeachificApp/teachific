@@ -1,3 +1,5 @@
+import { createAnimatedTextDefaults } from "@shared/course360AnimatedText";
+import { AnimatedTextSettings } from "@/components/AnimatedTextSettings";
 /**
  * LandingPageBuilder.tsx
  * Full-screen drag-and-drop WYSIWYG landing page editor.
@@ -107,6 +109,8 @@ export const BLOCK_CATALOG: { type: BlockType; label: string; icon: React.ReactN
     defaultData: { height: 48 } },
   { type: "divider", label: "Divider", icon: <Minus size={14} />, category: "Layout",
     defaultData: { style: "solid", color: "#e5e7eb", thickness: 1, spacing: 32 } },
+  { type: "animated_text", label: "Animated Text", icon: <Type size={14} />, category: "Content",
+    get defaultData() { return createAnimatedTextDefaults(); } },
   // ── Content
   { type: "text", label: "Text / Rich Text", icon: <Type size={14} />, category: "Content",
     defaultData: { html: "<p>Add your content here. Click to edit.</p>", align: "left", bgColor: "#ffffff", textColor: "#1a1a1a" } },
@@ -2620,6 +2624,8 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
   };
   // Render block-specific settings via switch, then append global spacing
   const blockSpecific = (() => { switch (block.type) {
+    case "animated_text":
+      return <AnimatedTextSettings data={d} onChange={onChange} />;
     case "hero": {
       const bgType = d.bgType ?? "color";
       const buttons: Array<{ text: string; color: string; textColor: string; link: string; style: string; animation?: string; behavior?: string; leadCapture?: boolean; leadModalTitle?: string; leadModalSubtext?: string; leadTags?: string; campaignId?: number | null; showStrikethrough?: boolean; strikethroughPrice?: string; showOptOut?: boolean; optOutText?: string; optOutUrl?: string; checkoutProductType?: string; checkoutProductId?: number; checkoutPromoCode?: string }> =

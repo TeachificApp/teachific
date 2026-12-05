@@ -1,6 +1,9 @@
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 import React, { useState, useCallback, useRef, useEffect } from "react";
+import { createAnimatedTextDefaults } from "@shared/course360AnimatedText";
+import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
+import { AnimatedTextSettings } from "@/components/AnimatedTextSettings";
 import { trpc } from "@/lib/trpc";
 import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
 import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
@@ -92,6 +95,7 @@ function LucideIcon({ name, size = 20, color = "#fff" }: { name: string; size?: 
 // ─── Block Types ─────────────────────────────────────────────────────────────
 
 export type BlockType =
+  | "animated_text"
   | "banner"
   | "text_media"
   | "image"
@@ -125,6 +129,7 @@ export interface Block {
 // ─── Block Defaults ───────────────────────────────────────────────────────────
 
 const BLOCK_DEFAULTS: Record<BlockType, Record<string, any>> = {
+  get animated_text() { return createAnimatedTextDefaults(); },
   catalog_comparison: {
     presentation: "catalog", layout: "cards",
     headline: "Compare selected resources",
@@ -347,6 +352,7 @@ const BLOCK_LIBRARY: { type: BlockType; label: string; icon: React.ComponentType
   { type: "catalog_comparison", label: "Catalog Comparison", icon: Layout, description: "Compare 2–4 resources from this organization" },
   { type: "banner", label: "Banner / Hero", icon: Layout, description: "Full-width hero with headline and CTA" },
   { type: "text_media", label: "Text & Media", icon: AlignLeft, description: "Text alongside an image" },
+  { type: "animated_text", label: "Animated Text", icon: Type, description: "Styled text with configurable animation" },
   { type: "image", label: "Image Block", icon: Image, description: "Single image or gallery" },
   { type: "cta", label: "Call to Action", icon: MousePointer, description: "Centered headline with button" },
   { type: "course_outline", label: "Course Outline", icon: BookOpen, description: "Display course curriculum" },
@@ -816,6 +822,7 @@ export function renderBlockPreview(block: Block) {
   const safeData = block.data ?? {};
   if (safeData.catalogNativeSection === true && ["banner", "html", "image", "cta"].includes(block.type)) return <CatalogNativePageSection block={block} />;
   switch (block.type) {
+    case "animated_text": return <AnimatedTextBlock data={safeData} blockId={block.id} />;
     case "catalog_comparison": return <CatalogComparisonCards d={safeData} blockId={block.id} />;
     case "banner": return <BannerPreview data={safeData} />;
     case "text_media": return <TextMediaPreview data={safeData} />;
@@ -1066,6 +1073,8 @@ function BlockSettings({ block, onChange, courses, orgId }: {
   const set = (key: string, val: any) => onChange({ ...d, [key]: val });
 
   switch (block.type) {
+    case "animated_text":
+      return <AnimatedTextSettings data={d} onChange={onChange} />;
     case "catalog_comparison":
       return <CatalogComparisonModuleSettings data={d} onChange={onChange} blockId={block.id} expectedOrgId={orgId || undefined} />;
     case "banner":

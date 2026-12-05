@@ -44,6 +44,7 @@ export function extractJson(raw: string): any {
 
 /** All valid landing page block types */
 export const VALID_BLOCK_TYPES = new Set([
+  "animated_text",
   "hero","text","image","video","audio","bullets","testimonial","pricing_cta",
   "divider","two_column","divided_columns","spacer","faq","image_text","gallery",
   "icon_grid","countdown","instructor","logos","reviews","embed","cta_standalone",

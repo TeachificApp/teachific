@@ -11,10 +11,13 @@ import { Plus, Trash2, GripVertical, Type, Image, Video, List, Minus, AlertTrian
 import { BlockPreview, Block, BlockType } from "@/components/BlockPreview";
 import { Button } from "@/components/ui/button";
 import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
+import { createAnimatedTextDefaults } from "@shared/course360AnimatedText";
+import { AnimatedTextSettings } from "@/components/AnimatedTextSettings";
 
 // ─── Block catalog (subset relevant for assignments) ─────────────────────────
 const ASSIGNMENT_BLOCKS: { type: BlockType; label: string; icon: React.ReactNode; defaultData: Record<string, any> }[] = [
   { type: "text", label: "Text / Rich Text", icon: <Type size={14} />, defaultData: { html: "<p>Enter your text here...</p>", bgColor: "#ffffff" } },
+  { type: "animated_text", label: "Animated Text", icon: <Type size={14} />, get defaultData() { return createAnimatedTextDefaults(); } },
   { type: "image", label: "Image", icon: <Image size={14} />, defaultData: { src: "", alt: "", caption: "", bgColor: "#ffffff" } },
   { type: "video", label: "Video", icon: <Video size={14} />, defaultData: { url: "", caption: "", bgColor: "#ffffff" } },
   { type: "bullets", label: "Bullet List", icon: <List size={14} />, defaultData: { headline: "", items: ["Item 1", "Item 2"], bgColor: "#ffffff" } },
@@ -33,6 +36,8 @@ function BlockSettings({ block, onUpdate }: { block: Block; onUpdate: (data: Rec
   const set = (key: string, val: any) => onUpdate({ ...d, [key]: val });
 
   switch (block.type) {
+    case "animated_text":
+      return <AnimatedTextSettings data={d} onChange={onUpdate} />;
     case "text":
       return (
         <div className="space-y-2">

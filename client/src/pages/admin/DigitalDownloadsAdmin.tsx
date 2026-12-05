@@ -60,6 +60,7 @@ function DownloadMemberPageEditor({ productId, productSlug }: { productId: numbe
 
   const MEMBER_BLOCK_TYPES: { type: BlockType; label: string; icon: string }[] = [
     { type: "text", label: "Rich Text", icon: "T" },
+    { type: "animated_text", label: "Animated Text", icon: "Aa" },
     { type: "image", label: "Image", icon: "🖼" },
     { type: "video", label: "Video", icon: "▶" },
     { type: "audio", label: "Audio", icon: "🔊" },

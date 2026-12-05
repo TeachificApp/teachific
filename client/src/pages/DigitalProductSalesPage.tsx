@@ -22,6 +22,7 @@ import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisi
 import { Course360PublishedBlockContent } from "@/components/Course360PublishedVisibilityAdapters";
 import { createContext, useContext } from "react";
 import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
+import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
 
 // Public product ownership comes only from the existing page response. Context
 // preserves the legacy renderBlock signature and its unchanged map invocation.
@@ -39,6 +40,8 @@ function renderBlock(block: any, idx: number) {
     return <DigitalCatalogComparisonCards d={d} blockId={block.id ?? `download-${idx}`} />;
   }
   switch (block.type) {
+    case "animated_text":
+      return <AnimatedTextBlock data={d} blockId={block.id} />;
     case "banner": {
       const isVid = d.backgroundType === "video" && d.backgroundVideoUrl;
       const bannerBg = d.backgroundType === "gradient"

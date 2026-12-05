@@ -13,6 +13,8 @@ import { toast } from "sonner";
 import RichTextEditor from "@/components/RichTextEditor";
 import { BlockPreview } from "@/components/BlockPreview";
 import type { Block, BlockType } from "@/components/BlockPreview";
+import { createAnimatedTextDefaults } from "@shared/course360AnimatedText";
+import { AnimatedTextSettings } from "@/components/AnimatedTextSettings";
 import {
   Plus, Trash2, Edit, Copy, ToggleLeft, ToggleRight, TrendingUp,
   ArrowRight, Package, BookOpen, Download, Layers, X, LayoutTemplate, Video, Users,
@@ -73,6 +75,7 @@ const TYPE_ICONS: Record<string, React.ReactNode> = {
 const BUMP_BLOCK_TYPES: Array<{ type: BlockType; label: string; category: string }> = [
   { type: "hero", label: "Hero Banner", category: "Layout" },
   { type: "text", label: "Rich Text", category: "Content" },
+  { type: "animated_text", label: "Animated Text", category: "Content" },
   { type: "image", label: "Image", category: "Content" },
   { type: "video", label: "Video", category: "Content" },
   { type: "bullets", label: "Bullet List", category: "Content" },
@@ -92,6 +95,7 @@ function generateId() {
 
 function getDefaultData(type: BlockType): Record<string, any> {
   switch (type) {
+    case "animated_text": return createAnimatedTextDefaults();
     case "hero": return { headline: "Special One-Time Offer", subheadline: "Add this to your order at a special price", bgColor: "#179ca3", textColor: "#fff", ctaText: "Add to Order", buttons: [] };
     case "text": return { html: "<p>Describe your offer here...</p>" };
     case "image": return { url: "", alt: "" };
@@ -114,6 +118,8 @@ function BlockDataEditor({ block, onUpdate }: { block: Block; onUpdate: (data: R
   const set = (key: string, val: any) => onUpdate({ ...d, [key]: val });
 
   switch (block.type) {
+    case "animated_text":
+      return <AnimatedTextSettings data={d} onChange={onUpdate} />;
     case "hero":
       return (
         <div className="space-y-2">

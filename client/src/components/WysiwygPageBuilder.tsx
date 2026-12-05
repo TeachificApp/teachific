@@ -87,9 +87,13 @@ import { Course360BlockVisibilitySettings } from "@/components/Course360BlockVis
 import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
 import { CatalogComparisonModuleSettings } from "@/components/CatalogComparisonModuleSettings";
 import { CatalogNativePageSection } from "@/components/CatalogNativePageSection";
+import { createAnimatedTextDefaults } from "@shared/course360AnimatedText";
+import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
+import { AnimatedTextSettings } from "@/components/AnimatedTextSettings";
 
 // ─── Re-use the same Block types from PageBuilder ────────────────────────────
 export type BlockType =
+  | "animated_text"
   | "banner"
   | "text_media"
   | "image"
@@ -131,6 +135,7 @@ function LucideIcon({ name, size = 18, color = "currentColor" }: { name: string;
 
 // ─── Block Defaults ───────────────────────────────────────────────────────────
 const BLOCK_DEFAULTS: Record<BlockType, Record<string, any>> = {
+  get animated_text() { return createAnimatedTextDefaults(); },
   catalog_comparison: {
     presentation: "catalog", layout: "cards",
     headline: "Compare selected resources",
@@ -390,6 +395,7 @@ const ELEMENT_LIBRARY = [
   { type: "divider" as BlockType, label: "Divider", icon: Minus, category: "Layout" },
   // Content
   { type: "text_media" as BlockType, label: "Text & Media", icon: AlignLeft, category: "Content" },
+  { type: "animated_text" as BlockType, label: "Animated Text", icon: Type, category: "Content" },
   { type: "video" as BlockType, label: "Video", icon: Video, category: "Content" },
   { type: "image" as BlockType, label: "Image Block", icon: Image, category: "Content" },
   { type: "checklist" as BlockType, label: "Checklist", icon: CheckSquare, category: "Content" },
@@ -910,6 +916,7 @@ function renderCanvasBlock(block: Block, onChange: (d: Record<string, any>) => v
   const p = { data: block.data ?? {}, onChange };
   if (p.data.catalogNativeSection === true && ["banner", "html", "image", "cta"].includes(block.type)) return <div onClickCapture={event => { if ((event.target as HTMLElement).closest("a")) event.preventDefault(); }}><CatalogNativePageSection block={block} /></div>;
   switch (block.type) {
+    case "animated_text": return <AnimatedTextBlock data={p.data} blockId={block.id} />;
     case "catalog_comparison": return <div onClickCapture={event => { if ((event.target as HTMLElement).closest("a")) event.preventDefault(); }}><CatalogComparisonCards d={p.data} blockId={block.id} /></div>;
     case "banner": return <BannerCanvas {...p} />;
     case "text_media": return <TextMediaCanvas {...p} />;
@@ -1052,6 +1059,7 @@ function PropertiesPanel({ block, onChange, onDelete, onDuplicate, onToggleVisib
         <div className="p-4 space-y-4">
           <Course360BlockVisibilitySettings data={d} onChange={onChange} />
           {/* Block-specific properties */}
+          {block.type === "animated_text" && <AnimatedTextSettings data={d} onChange={onChange} />}
           {block.type === "catalog_comparison" && <>
             <CatalogComparisonModuleSettings data={d} onChange={onChange} blockId={block.id} expectedOrgId={orgId || undefined} />
             <ColorProp label="Comparison Accent" field="accentColor" data={d} onChange={onChange} />

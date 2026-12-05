@@ -1,3 +1,4 @@
+import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 /**
@@ -233,6 +234,8 @@ export function RenderBlock({ block, course, onEnroll, onEnrollWithOption, enrol
   }
   const d = block.data;
   switch (block.type) {
+    case "animated_text":
+      return <AnimatedTextBlock data={d} blockId={block.id} />;
     case "catalog_comparison":
       return <CatalogComparisonCards d={d} blockId={block.id} orgId={course?.orgId ?? course?.organizationId} />;
     case "comparison_table":

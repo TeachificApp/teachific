@@ -1,3 +1,4 @@
+import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
 import { useState, useEffect, useCallback } from "react";
 import { sanitize, sanitizeCss } from "@/lib/sanitize";
 import { useParams, useLocation } from "wouter";
@@ -73,6 +74,8 @@ function renderPublicBlock(block: any, webinar: any) {
     return <CatalogComparisonCards d={catalogData} blockId={block.id} orgId={webinar.orgId} />;
   }
   switch (block.type) {
+    case "animated_text":
+      return <AnimatedTextBlock data={block.data ?? block} blockId={block.id} />;
     case "banner":
       return (
         <div

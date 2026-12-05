@@ -7,6 +7,7 @@ import { getSubdomain } from "@/hooks/useSubdomain";
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 import { Course360PublishedBlockContent } from "@/components/Course360PublishedVisibilityAdapters";
 import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
+import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
 
 const DEFAULT_PRIMARY = "#189aa1";
 const DEFAULT_ACCENT = "#4ad9e0";
@@ -130,6 +131,8 @@ export default function PublicPhysicalProductSalesPage() {
     if (block.type === "catalog_comparison" || (block.type === "comparison_table" && data.layout === "cards" && data.presentation === "catalog")) {
       return <CatalogComparisonCards d={data} blockId={block.id} orgId={product.orgId} />;
     }
+
+    if (block.type === "animated_text") return <AnimatedTextBlock data={data} blockId={block.id} />;
 
     if (["hero", "cta_standalone", "pricing_cta", "cta"].includes(block.type)) {
       return (

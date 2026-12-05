@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node", "vitest/globals"]
+  },
+  "files": [
+    "shared/course360AnimatedText.ts",
+    "client/src/components/AnimatedTextBlock.tsx",
+    "client/src/components/AnimatedTextSettings.tsx",
+    "client/src/components/course360AnimatedTextCore.test.tsx",
+    "course360AnimatedTextCore.vitest.config.ts"
+  ]
+}
