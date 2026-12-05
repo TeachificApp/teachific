@@ -1,3 +1,5 @@
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
+import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 import React, { useState, useCallback, useRef, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
@@ -391,9 +393,9 @@ function BannerPreview({ data }: { data: Record<string, any> }) {
           {data.headline2 && <h1 style={{ color: h2Color, fontSize: "2.5rem", fontWeight: 700, margin: "0 0 16px" }}>{data.headline2}</h1>}
           {data.subtext && <p style={{ color: data.textColor || "#fff", fontSize: "1.125rem", margin: "0 0 24px", opacity: 0.9 }}>{data.subtext}</p>}
           <div style={{ display: "flex", gap: "12px", justifyContent: data.alignment === "center" && !hasInlineMedia ? "center" : "flex-start", flexWrap: "wrap" }}>
-            {data.ctaText && <a href={data.ctaUrl || "#"} style={{ backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 600, fontSize: "1rem" }}>{data.ctaText}</a>}
-            {data.ctaSecondaryText && <a href={data.ctaSecondaryUrl || "#"} style={{ backgroundColor: data.ctaSecondaryBgColor || "transparent", color: data.ctaSecondaryTextColor || data.textColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 600, fontSize: "1rem", border: `2px solid ${data.ctaSecondaryBgColor || data.textColor || "#fff"}` }}>{data.ctaSecondaryText}</a>}
-            {data.previewPageUrl && <a href={data.previewPageUrl} style={{ backgroundColor: "transparent", color: data.textColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 500, fontSize: "0.95rem", border: "1.5px solid rgba(255,255,255,0.5)", opacity: 0.85 }}>Preview</a>}
+            {data.ctaText && <a href={normalizeAuthoredLink(data.ctaUrl || "#")} style={{ backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 600, fontSize: "1rem" }}>{data.ctaText}</a>}
+            {data.ctaSecondaryText && <a href={normalizeAuthoredLink(data.ctaSecondaryUrl || "#")} style={{ backgroundColor: data.ctaSecondaryBgColor || "transparent", color: data.ctaSecondaryTextColor || data.textColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 600, fontSize: "1rem", border: `2px solid ${data.ctaSecondaryBgColor || data.textColor || "#fff"}` }}>{data.ctaSecondaryText}</a>}
+            {data.previewPageUrl && <a href={normalizeAuthoredLink(data.previewPageUrl)} style={{ backgroundColor: "transparent", color: data.textColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 500, fontSize: "0.95rem", border: "1.5px solid rgba(255,255,255,0.5)", opacity: 0.85 }}>Preview</a>}
           </div>
         </div>
         {hasInlineMedia && (
@@ -418,7 +420,7 @@ function TextMediaPreview({ data }: { data: Record<string, any> }) {
         <div style={{ flex: 1 }}>
           {data.headline && <h2 style={{ color: data.textColor || "#1e293b", fontSize: "1.875rem", fontWeight: 700, marginBottom: "16px" }}>{data.headline}</h2>}
           {data.body && <p style={{ color: data.textColor || "#1e293b", lineHeight: 1.7, opacity: 0.85 }}>{data.body}</p>}
-          {data.ctaText && <a href={data.ctaUrl || "#"} style={{ display: "inline-block", marginTop: "24px", backgroundColor: "#189aa1", color: "#fff", padding: "10px 24px", borderRadius: "8px", textDecoration: "none", fontWeight: 600 }}>{data.ctaText}</a>}
+          {data.ctaText && <a href={normalizeAuthoredLink(data.ctaUrl || "#")} style={{ display: "inline-block", marginTop: "24px", backgroundColor: "#189aa1", color: "#fff", padding: "10px 24px", borderRadius: "8px", textDecoration: "none", fontWeight: 600 }}>{data.ctaText}</a>}
         </div>
         <div style={{ flex: 1 }}>
           {data.imageUrl ? (
@@ -474,7 +476,7 @@ function CTAPreview({ data }: { data: Record<string, any> }) {
         <h2 style={{ color: h1Color, fontSize: "2rem", fontWeight: 700, marginBottom: data.headline2 ? "4px" : "12px" }}>{data.headline}</h2>
         {data.headline2 && <h2 style={{ color: h2Color, fontSize: "2rem", fontWeight: 700, marginBottom: "12px" }}>{data.headline2}</h2>}
         {data.subtext && <p style={{ color: data.textColor || "#fff", opacity: 0.8, marginBottom: "32px", fontSize: "1.125rem" }}>{data.subtext}</p>}
-        {data.ctaText && <a href={data.ctaUrl || "#"} style={{ backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "14px 36px", borderRadius: "8px", textDecoration: "none", fontWeight: 700, fontSize: "1.125rem" }}>{data.ctaText}</a>}
+        {data.ctaText && <a href={normalizeAuthoredLink(data.ctaUrl || "#")} style={{ backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "14px 36px", borderRadius: "8px", textDecoration: "none", fontWeight: 700, fontSize: "1.125rem" }}>{data.ctaText}</a>}
       </div>
     </div>
   );
@@ -669,7 +671,7 @@ function ButtonPreview({ data }: { data: Record<string, any> }) {
   const align = data.alignment === "left" ? "flex-start" : data.alignment === "right" ? "flex-end" : "center";
   return (
     <div style={{ backgroundColor: data.backgroundColor || "#fff", padding: "40px", display: "flex", justifyContent: align }}>
-      <a href={data.url || "#"} style={{ ...styles[data.variant || "primary"], ...sizes[data.size || "medium"], borderRadius: "8px", textDecoration: "none", fontWeight: 600, display: "inline-block", cursor: "pointer" }}>
+      <a href={normalizeAuthoredLink(data.url || "#")} style={{ ...styles[data.variant || "primary"], ...sizes[data.size || "medium"], borderRadius: "8px", textDecoration: "none", fontWeight: 600, display: "inline-block", cursor: "pointer" }}>
         {data.text || "Button"}
       </a>
     </div>
@@ -864,7 +866,7 @@ function EmbedHtmlPreviewBlock({ data }: { data: Record<string, any> }) {
   if (!code.trim()) return null;
   return (
     <div style={{ backgroundColor: data.backgroundColor || "#fff", padding: "40px 24px" }}>
-      <div style={{ maxWidth: `${maxW}px`, margin: "0 auto" }} dangerouslySetInnerHTML={{ __html: code }} />
+      <div style={{ maxWidth: `${maxW}px`, margin: "0 auto" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(code) }} />
     </div>
   );
 }
@@ -877,8 +879,8 @@ function ColumnsPreview({ data }: { data: Record<string, any> }) {
   return (
     <div style={{ backgroundColor: data.backgroundColor || "#fff", padding: `${data.paddingY || 40}px 24px` }}>
       <div style={{ display: "grid", gridTemplateColumns: gridCols, gap: `${gap}px`, maxWidth: "1100px", margin: "0 auto" }}>
-        {data.leftContent && <div dangerouslySetInnerHTML={{ __html: data.leftContent }} />}
-        {data.rightContent && <div dangerouslySetInnerHTML={{ __html: data.rightContent }} />}
+        {data.leftContent && <div dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(data.leftContent) }} />}
+        {data.rightContent && <div dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(data.rightContent) }} />}
         {!data.leftContent && !data.rightContent && (
           <>
             <div style={{ padding: "40px", textAlign: "center", color: "#94a3b8", border: "1px dashed #e2e8f0", borderRadius: "8px" }}>Left column</div>

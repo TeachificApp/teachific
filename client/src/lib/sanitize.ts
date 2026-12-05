@@ -4,12 +4,13 @@
  * Usage: dangerouslySetInnerHTML={{ __html: sanitize(html) }}
  */
 import DOMPurify from "dompurify";
+import { normalizeAuthoredHtmlLinks } from "./course360AuthoredHtmlLinks";
 
 /** Sanitize an HTML string for safe rendering with dangerouslySetInnerHTML. */
 export const sanitize = (html: string | null | undefined): string => {
   if (!html) return "";
   if (typeof window === "undefined") return html; // SSR fallback
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
+  return DOMPurify.sanitize(normalizeAuthoredHtmlLinks(html), { USE_PROFILES: { html: true } });
 };
 
 /** Sanitize CSS for use in <style> tags — strips everything except valid CSS. */

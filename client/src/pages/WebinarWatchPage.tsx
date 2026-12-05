@@ -1,3 +1,4 @@
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { sanitize, sanitizeCss } from "@/lib/sanitize";
 import { useParams, useSearch } from "wouter";
@@ -210,7 +211,7 @@ export default function WebinarWatchPage() {
   }
 
   if (paid && !webinar) {
-    return <div className="min-h-screen flex items-center justify-center bg-gray-950 text-white text-center px-6"><div><h1 className="text-2xl font-bold mb-2">Webinar access requires verification</h1><p>{watchError?.message || "Sign in with the account that purchased this webinar, or ask the school owner to verify your purchase."}</p><Button asChild className="mt-4"><a href={`/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`}>Sign in or recover access</a></Button></div></div>;
+    return <div className="min-h-screen flex items-center justify-center bg-gray-950 text-white text-center px-6"><div><h1 className="text-2xl font-bold mb-2">Webinar access requires verification</h1><p>{watchError?.message || "Sign in with the account that purchased this webinar, or ask the school owner to verify your purchase."}</p><Button asChild className="mt-4"><a href={normalizeAuthoredLink(`/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`)}>Sign in or recover access</a></Button></div></div>;
   }
   if (!webinar) {
     return (
@@ -267,7 +268,7 @@ export default function WebinarWatchPage() {
           <p className="text-gray-400 text-sm">
             {src === "zoom" ? "Zoom" : "Microsoft Teams"} meeting
           </p>
-          <a href={webinar.meetingUrl} target="_blank" rel="noopener noreferrer">
+          <a href={normalizeAuthoredLink(webinar.meetingUrl)} target="_blank" rel="noopener noreferrer">
             <Button size="lg">
               <ExternalLink className="w-4 h-4 mr-2" />
               Join {src === "zoom" ? "Zoom" : "Teams"} Meeting
@@ -411,7 +412,7 @@ export default function WebinarWatchPage() {
                 <p className="text-gray-600 mb-6">
                   Thank you for attending! We have a special offer for you.
                 </p>
-                <a href={webinar.postWebinarUrl} target="_blank" rel="noopener noreferrer">
+                <a href={normalizeAuthoredLink(webinar.postWebinarUrl)} target="_blank" rel="noopener noreferrer">
                   <Button size="lg" className="w-full">
                     <ExternalLink className="w-4 h-4 mr-2" />
                     Claim Your Offer

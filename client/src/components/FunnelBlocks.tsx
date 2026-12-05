@@ -1,3 +1,4 @@
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CheckCircle, Gift, Package, ShoppingCart, Truck, Plus } from "lucide-react";
@@ -23,7 +24,7 @@ export type FunnelProduct = {
 export type InlineOrderBumpProductType = "digital" | "physical";
 
 function openLink(url?: string, fallback?: () => void) {
-  if (url) window.location.href = url;
+  if (url) window.location.href = normalizeAuthoredLink(url);
   else fallback?.();
 }
 

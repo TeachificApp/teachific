@@ -1,3 +1,4 @@
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -238,7 +239,7 @@ export default function OrgLandingPage({ subdomainOrg, fallback }: { subdomainOr
 
   const handleCta = () => {
     if (heroCtaUrl) {
-      window.location.href = heroCtaUrl;
+      window.location.href = normalizeAuthoredLink(heroCtaUrl);
     } else {
       // Scroll to courses section
       document.getElementById("courses-section")?.scrollIntoView({ behavior: "smooth" });

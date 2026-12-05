@@ -1,3 +1,4 @@
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { useState } from "react";
 import { sanitize, sanitizeCss } from "@/lib/sanitize";
 import { useParams } from "wouter";
@@ -67,7 +68,7 @@ function renderBlock(block: any, idx: number) {
               {d.headline2 && <h1 className="text-4xl font-bold mb-2" style={{ color: h2c }}>{d.headline2}</h1>}
               {(d.subheadline || d.subtext) && <p className="text-xl opacity-90 mt-3" style={{ color: d.textColor || "#fff" }}>{d.subheadline || d.subtext}</p>}
               {d.ctaText && (
-                <a href={d.ctaUrl || "#"} className="inline-block mt-4">
+                <a href={normalizeAuthoredLink(d.ctaUrl || "#")} className="inline-block mt-4">
                   <button className="px-8 py-3 rounded-full font-semibold" style={{ backgroundColor: d.ctaBgColor || "rgba(255,255,255,0.2)", color: d.ctaTextColor || "#fff", border: d.ctaBgColor ? "none" : "2px solid rgba(255,255,255,0.7)" }}>{d.ctaText}</button>
                 </a>
               )}
@@ -113,7 +114,7 @@ function renderBlock(block: any, idx: number) {
           {d.headline2 && <h2 className="text-3xl font-bold mb-3" style={{ color: ctaH2 }}>{d.headline2}</h2>}
           {d.subtext && <p className="mb-6 opacity-80" style={{ color: d.textColor }}>{d.subtext}</p>}
           {d.ctaText && (
-            <a href={d.ctaUrl || "#"} className="inline-block">
+            <a href={normalizeAuthoredLink(d.ctaUrl || "#")} className="inline-block">
               <button className="px-8 py-3 rounded-lg font-semibold" style={{ backgroundColor: d.ctaBgColor || "#6366f1", color: d.ctaTextColor || "#fff" }}>{d.ctaText}</button>
             </a>
           )}

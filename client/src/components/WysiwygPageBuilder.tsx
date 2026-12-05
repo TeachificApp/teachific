@@ -1,3 +1,5 @@
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
+import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 /**
  * WysiwygPageBuilder — Weebly-style drag-and-drop page editor
  *
@@ -564,7 +566,7 @@ function TextMediaCanvas({ data, onChange }: { data: Record<string, any>; onChan
         <div style={{ flex: 1 }}>
           <InlineText tag="h2" value={data.headline} onChange={v => onChange({ ...data, headline: v })} style={{ color: data.textColor || "#1e293b", fontSize: "1.875rem", fontWeight: 700, marginBottom: "16px" }} placeholder="Headline…" />
           <InlineText tag="p" value={data.body} onChange={v => onChange({ ...data, body: v })} style={{ color: data.textColor || "#1e293b", lineHeight: "1.7", opacity: 0.85 }} placeholder="Body text…" multiline />
-          {data.ctaText && <a href={data.ctaUrl || "#"} style={{ display: "inline-block", marginTop: "24px", backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "10px 24px", borderRadius: "8px", textDecoration: "none", fontWeight: 600 }}>{data.ctaText}</a>}
+          {data.ctaText && <a href={normalizeAuthoredLink(data.ctaUrl || "#")} style={{ display: "inline-block", marginTop: "24px", backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "10px 24px", borderRadius: "8px", textDecoration: "none", fontWeight: 600 }}>{data.ctaText}</a>}
         </div>
         <div style={{ flex: 1 }}>
           {data.imageUrl ? (
@@ -891,12 +893,12 @@ function ColumnsCanvas({ data, onChange }: { data: Record<string, any>; onChange
         <div style={{ border: "2px dashed #e2e8f0", borderRadius: "8px", padding: "24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: "0.875rem" }}>
           <Columns2 size={24} style={{ marginBottom: "8px", opacity: 0.5 }} />
           Left Column
-          {(data.leftContent) && <div style={{ marginTop: "8px", color: "#1e293b", fontSize: "0.8125rem", textAlign: "center" }} dangerouslySetInnerHTML={{ __html: data.leftContent }} />}
+          {(data.leftContent) && <div style={{ marginTop: "8px", color: "#1e293b", fontSize: "0.8125rem", textAlign: "center" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(data.leftContent) }} />}
         </div>
         <div style={{ border: "2px dashed #e2e8f0", borderRadius: "8px", padding: "24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: "0.875rem" }}>
           <Columns2 size={24} style={{ marginBottom: "8px", opacity: 0.5 }} />
           Right Column
-          {(data.rightContent) && <div style={{ marginTop: "8px", color: "#1e293b", fontSize: "0.8125rem", textAlign: "center" }} dangerouslySetInnerHTML={{ __html: data.rightContent }} />}
+          {(data.rightContent) && <div style={{ marginTop: "8px", color: "#1e293b", fontSize: "0.8125rem", textAlign: "center" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(data.rightContent) }} />}
         </div>
       </div>
     </div>

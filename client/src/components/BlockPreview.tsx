@@ -1,3 +1,5 @@
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
+import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 /**
  * BlockPreview.tsx
  * Shared read-only block renderer used by CoursePlayer, CourseOverview, and LandingPageBuilder.
@@ -35,13 +37,13 @@ export function ImageLinkWrapper({ d, children, onAction }: { d: Record<string, 
   if (!behavior) return <>{children}</>;
 
   if (behavior === "url" && d.linkUrl) {
-    return <a href={d.linkUrl} target={newTab ? "_blank" : undefined} rel="noopener noreferrer" style={style} onClick={e => e.stopPropagation()}>{children}</a>;
+    return <a href={normalizeAuthoredLink(d.linkUrl)} target={newTab ? "_blank" : undefined} rel="noopener noreferrer" style={style} onClick={e => e.stopPropagation()}>{children}</a>;
   }
   if (behavior === "send_email" && d.linkEmailAddress) {
-    return <a href={`mailto:${d.linkEmailAddress}`} style={style} onClick={e => e.stopPropagation()}>{children}</a>;
+    return <a href={normalizeAuthoredLink(`mailto:${d.linkEmailAddress}`)} style={style} onClick={e => e.stopPropagation()}>{children}</a>;
   }
   if (behavior === "download_file" && d.linkDownloadUrl) {
-    return <a href={d.linkDownloadUrl} download target="_blank" rel="noopener noreferrer" style={style} onClick={e => e.stopPropagation()}>{children}</a>;
+    return <a href={normalizeAuthoredLink(d.linkDownloadUrl)} download target="_blank" rel="noopener noreferrer" style={style} onClick={e => e.stopPropagation()}>{children}</a>;
   }
   if (behavior === "scroll_to_section" && d.linkScrollAnchor) {
     const anchor = d.linkScrollAnchor.replace(/^#/, "");
@@ -51,7 +53,7 @@ export function ImageLinkWrapper({ d, children, onAction }: { d: Record<string, 
   }
   if (behavior === "open_popup" && d.linkPopupUrl) {
     return (
-      <span style={style} onClick={e => { e.stopPropagation(); const w = 800, h = 600; const left = window.screenX + (window.outerWidth - w) / 2; const top = window.screenY + (window.outerHeight - h) / 2; window.open(d.linkPopupUrl, "_blank", `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`); }}>{children}</span>
+      <span style={style} onClick={e => { e.stopPropagation(); const w = 800, h = 600; const left = window.screenX + (window.outerWidth - w) / 2; const top = window.screenY + (window.outerHeight - h) / 2; window.open(normalizeAuthoredLink(d.linkPopupUrl), "_blank", `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`); }}>{children}</span>
     );
   }
   // Checkout/free_preview/pricing_option/free_enrollment behaviors — delegate to onAction if provided
@@ -157,13 +159,13 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const heroClickHandler = d.heroClickable && d.heroBehavior && d.heroBehavior !== "next_funnel_step"
         ? (() => {
             const beh = d.heroBehavior as string;
-            if (beh === "url" && d.heroLink) window.open(d.heroLink, "_blank");
+            if (beh === "url" && d.heroLink) window.open(normalizeAuthoredLink(d.heroLink), "_blank");
             else if (beh === "send_email" && d.heroEmail) window.location.href = `mailto:${d.heroEmail}`;
             else if (beh === "scroll_to_section" && d.heroScrollAnchor) {
               const el = document.getElementById(d.heroScrollAnchor.replace(/^#/, ""));
               el?.scrollIntoView({ behavior: "smooth" });
-            } else if (beh === "download_file" && d.heroDownloadUrl) window.open(d.heroDownloadUrl, "_blank");
-            else if (beh === "open_popup" && d.heroPopupUrl) window.open(d.heroPopupUrl, "_blank");
+            } else if (beh === "download_file" && d.heroDownloadUrl) window.open(normalizeAuthoredLink(d.heroDownloadUrl), "_blank");
+            else if (beh === "open_popup" && d.heroPopupUrl) window.open(normalizeAuthoredLink(d.heroPopupUrl), "_blank");
           })
         : undefined;
       const heroTopBorderStyle: React.CSSProperties = d.heroTopBorder
@@ -190,10 +192,10 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
           } ${hasInlineMedia && placement === "left" ? "sm:flex-row-reverse" : ""}`}>
             <div className={hasInlineMedia && isHorizontal ? "w-full sm:flex-1 min-w-0" : "max-w-3xl w-full"}>
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-3 sm:mb-4 leading-tight break-words">
-                <span style={d.headlineColor ? { color: d.headlineColor } : undefined} dangerouslySetInnerHTML={{ __html: d.headline ?? '' }} />
-                {d.headline2 && <><br /><span style={d.headline2Color ? { color: d.headline2Color } : undefined} dangerouslySetInnerHTML={{ __html: d.headline2 }} /></>}
+                <span style={d.headlineColor ? { color: d.headlineColor } : undefined} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline ?? '') }} />
+                {d.headline2 && <><br /><span style={d.headline2Color ? { color: d.headline2Color } : undefined} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline2) }} /></>}
               </h1>
-              {d.subheadline && <p className="text-base sm:text-lg md:text-xl opacity-90 mb-6 sm:mb-8 break-words" dangerouslySetInnerHTML={{ __html: d.subheadline }} />}
+              {d.subheadline && <p className="text-base sm:text-lg md:text-xl opacity-90 mb-6 sm:mb-8 break-words" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subheadline) }} />}
               {!d.hideButtons && <div className="flex flex-wrap gap-3" style={{ justifyContent: d.align === "center" ? "center" : d.align === "right" ? "flex-end" : "flex-start" }}>
                 {heroButtons.map((btn, i) => (
                   <div key={i} className="flex flex-col items-center gap-1">
@@ -240,7 +242,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       return (
         <div className="py-6 sm:py-8" style={{ backgroundColor: d.bgColor ?? "#fff", color: d.textColor ?? "#1a1a1a" }}
           onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}>
-          <CC style={{ textAlign: d.align ?? "left" }}><div className="prose" dangerouslySetInnerHTML={{ __html: d.html ?? "" }} /></CC>
+          <CC style={{ textAlign: d.align ?? "left" }}><div className="prose" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.html ?? "") }} /></CC>
         </div>
       );
     case "image":
@@ -366,7 +368,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       );
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#f8fffe" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-6 text-gray-900" dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-6 text-gray-900" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {bulletItems.map((item: string, i: number) => (
               <div key={i} className="flex items-start gap-3">
@@ -384,8 +386,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       );
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-2 text-gray-900" dangerouslySetInnerHTML={{ __html: d.headline }} />}
-          {d.subHeading && <p className="text-gray-500 mb-6 text-base leading-relaxed" dangerouslySetInnerHTML={{ __html: d.subHeading }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-2 text-gray-900" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+          {d.subHeading && <p className="text-gray-500 mb-6 text-base leading-relaxed" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subHeading) }} />}
           {!d.subHeading && d.headline && <div className="mb-6" />}
           <div className="space-y-4">
             {numItems.map((item: string, i: number) => (
@@ -406,8 +408,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       );
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-2 text-gray-900" dangerouslySetInnerHTML={{ __html: d.headline }} />}
-          {d.subHeading && <p className="text-gray-500 mb-6 text-base leading-relaxed" dangerouslySetInnerHTML={{ __html: d.subHeading }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-2 text-gray-900" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+          {d.subHeading && <p className="text-gray-500 mb-6 text-base leading-relaxed" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subHeading) }} />}
           {!d.subHeading && d.headline && <div className="mb-6" />}
           <div className="space-y-3">
             {clItems.map((item, i) => (
@@ -427,7 +429,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "icon_grid":
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-8 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-8 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="grid gap-6" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.floor(100 / (d.columns ?? 3))}%), 1fr))` }}>
             {(d.items ?? []).map((item: any, i: number) => (
               <div key={i} className="text-center p-4">
@@ -460,7 +462,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "reviews":
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-8 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-8 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {(d.reviews ?? []).map((r: any, i: number) => (
               <div key={i} className="rounded-xl p-5 shadow-sm" style={{ backgroundColor: d.cardBgColor ?? "#f9fafb" }}>
@@ -481,7 +483,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "logos":
       return (
         <div className="py-6 sm:py-8" style={{ backgroundColor: d.bgColor ?? "#f9fafb" }}><CC>
-          {d.headline && <p className="text-center text-sm font-semibold text-gray-500 uppercase tracking-wider mb-6" dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <p className="text-center text-sm font-semibold text-gray-500 uppercase tracking-wider mb-6" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="flex flex-wrap items-center justify-center gap-8">
             {(d.logos ?? []).map((logo: any, i: number) => (
               logo.url ? <img key={i} src={logo.url} alt={logo.alt ?? ""} className="h-10 object-contain opacity-70 hover:opacity-100 transition-opacity" />
@@ -495,7 +497,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "faq":
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-8" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-8" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="space-y-3">
             {(d.items ?? []).map((item: any, i: number) => (
               <details key={i} className="rounded-lg overflow-hidden group" style={{ border: `1px solid ${d.accentColor ?? "#e5e7eb"}`, backgroundColor: d.itemBgColor ?? "transparent" }}>
@@ -507,7 +509,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
                 >
                   {item.q}
                 </summary>
-                <div className="px-5 py-4 prose prose-sm max-w-none" style={{ color: d.answerColor ?? "#4b5563", borderTop: `1px solid ${d.dividerColor ?? "#f3f4f6"}` }} dangerouslySetInnerHTML={{ __html: item.a ?? "" }} />
+                <div className="px-5 py-4 prose prose-sm max-w-none" style={{ color: d.answerColor ?? "#4b5563", borderTop: `1px solid ${d.dividerColor ?? "#f3f4f6"}` }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(item.a ?? "") }} />
               </details>
             ))}
           </div>
@@ -519,7 +521,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const placeholders = mode === "event" ? ["00", "00", "00", "00"] : [String(Math.floor((d.durationMinutes ?? 90) / 60)).padStart(2, "0"), String((d.durationMinutes ?? 90) % 60).padStart(2, "0"), "00"];
       return (
         <div className={`px-8 py-10 text-center ${d.showBorder ? "border-2 rounded-2xl mx-4 my-4" : ""}`} style={{ backgroundColor: d.bgColor ?? "#ffffff", color: d.textColor ?? "#0e1e2e", borderColor: d.showBorder ? (d.accentColor ?? "#179ca3") : undefined }}>
-          {d.headline && <h2 className="text-lg font-bold uppercase tracking-wide mb-4" style={{ color: d.accentColor ?? "#179ca3" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-lg font-bold uppercase tracking-wide mb-4" style={{ color: d.accentColor ?? "#179ca3" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="flex justify-center items-center gap-2">
             {units.map((unit, i) => (
               <div key={unit} className="flex items-center gap-2">
@@ -547,7 +549,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "flip_cards":
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#f8fffe" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-8 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-8 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             {(d.cards ?? []).map((card: any, i: number) => (
               <div key={i} className="rounded-xl overflow-hidden shadow-sm border border-gray-200 group cursor-pointer">
@@ -586,8 +588,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       );
       return (
         <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#fff" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC className="text-center">
-          {d.headline && <h2 className="text-3xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: d.headline }} />}
-          {d.subtext && <p className="text-gray-600 mb-6 max-w-xl mx-auto" dangerouslySetInnerHTML={{ __html: d.subtext }} />}
+          {d.headline && <h2 className="text-3xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+          {d.subtext && <p className="text-gray-600 mb-6 max-w-xl mx-auto" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           {priceAbove && priceBlock}
           {ctaBtn}
           {d.ctaBehavior === "direct_checkout" && <p className="text-[10px] text-[var(--org-primary)] mt-1">→ Stripe Checkout</p>}
@@ -600,8 +602,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const standaloneCtaBeh = d.ctaBehavior ?? (d.ctaLink && d.ctaLink.startsWith("http") ? "url" : "direct_checkout");
       return (
         <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#f0fafa" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC style={{ textAlign: d.align ?? "center" }}>
-          {d.headline && <h2 className="text-2xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: d.headline }} />}
-          {d.subtext && <p className="text-gray-600 mb-6" dangerouslySetInnerHTML={{ __html: d.subtext }} />}
+          {d.headline && <h2 className="text-2xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+          {d.subtext && <p className="text-gray-600 mb-6" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           {(d.showStrikethrough && d.strikethroughPrice) && (
             <p className="text-lg text-gray-400 line-through mb-1">{d.strikethroughPrice}</p>
           )}
@@ -617,7 +619,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
           {d.ctaBehavior === "direct_checkout" && <p className="text-[10px] text-[var(--org-primary)] mt-1">→ Stripe Checkout</p>}
           <ButtonSubtext d={d} />
           {(d.showOptOut || d.optOutEnabled) && d.optOutText && (
-            <div className="mt-3"><a href={d.optOutUrl || d.optOutCustomUrl || "#"} className="text-xs text-gray-400 underline hover:text-gray-600">{d.optOutText}</a></div>
+            <div className="mt-3"><a href={normalizeAuthoredLink(d.optOutUrl || d.optOutCustomUrl || "#")} className="text-xs text-gray-400 underline hover:text-gray-600">{d.optOutText}</a></div>
           )}
         </CC></div>
       );
@@ -638,8 +640,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         : { backgroundColor: d.bgColor ?? "#179ca3" };
       return (
         <div className="py-8 sm:py-12" style={{ ...lcBgStyle, color: d.textColor ?? "#fff" }}><CC className="text-center">
-          {d.headline && <h2 className="text-2xl font-bold mb-3" dangerouslySetInnerHTML={{ __html: d.headline }} />}
-          {d.subtext && <p className="opacity-90 mb-6" dangerouslySetInnerHTML={{ __html: d.subtext }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-3" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+          {d.subtext && <p className="opacity-90 mb-6" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           <div className="flex max-w-md mx-auto gap-2">
             {(d.showNameField ?? true) && <input type="text" placeholder={d.namePlaceholder ?? "Your name"} className="flex-1 px-4 py-3 rounded-lg text-gray-900 border-0" />}
             <input type="email" placeholder={d.emailPlaceholder ?? "Your email address"} className="flex-1 px-4 py-3 rounded-lg text-gray-900 border-0 focus:ring-2 focus:ring-white/50" />
@@ -652,8 +654,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const optinCtaBeh = d.ctaBehavior ?? "direct_checkout";
       return (
         <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#f0fafa" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC style={{ textAlign: d.align ?? "center" }}>
-          {d.headline && <h2 className="text-2xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: d.headline }} />}
-          {d.subtext && <p className="text-gray-600 mb-6" dangerouslySetInnerHTML={{ __html: d.subtext }} />}
+          {d.headline && <h2 className="text-2xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+          {d.subtext && <p className="text-gray-600 mb-6" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           {(d.showStrikethrough && d.strikethroughPrice) && (
             <p className="text-lg text-gray-400 line-through mb-1">{d.strikethroughPrice}</p>
           )}
@@ -685,7 +687,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       return (
         <div className={`px-8 py-10 text-center ${d.showBorder ? "border-2 rounded-2xl mx-4 my-4" : ""}`} style={{ backgroundColor: d.bgColor ?? "#ffffff", color: d.textColor ?? "#0e1e2e", borderColor: d.showBorder ? (d.borderColor ?? "#1a5f7a") : undefined }}>
           {d.imageUrl && <img src={d.imageUrl} alt="" className="w-full max-w-lg mx-auto rounded-lg mb-6 object-cover" />}
-          {d.headline && <h2 className="text-2xl md:text-3xl font-black uppercase mb-6 whitespace-pre-line" dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl md:text-3xl font-black uppercase mb-6 whitespace-pre-line" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           {items.length > 0 && (
             <div className="space-y-2 mb-8 max-w-md mx-auto text-left">
               {items.map((item, i) => (
@@ -731,9 +733,9 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
             </div>
           </div>
           {/* Content section */}
-          {d.headline && <h2 className="text-2xl md:text-3xl font-black text-center mb-4 whitespace-pre-line" dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl md:text-3xl font-black text-center mb-4 whitespace-pre-line" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           {d.description && <p className="italic mb-4" style={{ color: d.accentColor ?? "#179ca3" }}>{d.description}</p>}
-          {d.bodyHtml && <div className="prose max-w-none mb-6" dangerouslySetInnerHTML={{ __html: d.bodyHtml }} />}
+          {d.bodyHtml && <div className="prose max-w-none mb-6" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.bodyHtml) }} />}
           {(d.showStrikethrough && d.strikethroughPrice) && (
             <p className="text-xl text-gray-400 line-through text-center mt-4">{d.strikethroughPrice}</p>
           )}
@@ -882,7 +884,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
             {cardInstructor && <p className="text-xs mb-3" style={{ color: d.lessonCountColor ?? "#9ca3af" }}>by {cardInstructor}</p>}
             {cardPrice && <p className="text-lg font-bold mb-3" style={{ color: cardCtaColor }}>{cardPrice}</p>}
             <a
-              href={cardCtaUrl}
+              href={normalizeAuthoredLink(cardCtaUrl)}
               className="block w-full text-center py-2 rounded-lg font-semibold text-sm text-white"
               style={{ backgroundColor: cardCtaColor }}
             >
@@ -893,7 +895,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       );
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className={`text-2xl font-bold mb-6 ${hAlign === "center" ? "text-center" : hAlign === "right" ? "text-right" : "text-left"}`} style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className={`text-2xl font-bold mb-6 ${hAlign === "center" ? "text-center" : hAlign === "right" ? "text-right" : "text-left"}`} style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           {showCourseCard ? (
             <div className="flex gap-6 items-start">
               <div className="hidden sm:block" style={{ position: "sticky", top: 16 }}>{courseCardEl}</div>
@@ -918,7 +920,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const priceColor = d.priceColor ?? "#179ca3";
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#f9fafb" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-8 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-8 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="flex justify-center gap-6 max-w-3xl mx-auto">
             {pCards.map((card: any, i: number) => {
               const isFeatured = i === Math.floor(pCards.length / 2);
@@ -932,7 +934,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
                     <h3 className="font-bold mb-2" style={{ color: titleColor }}>{card.label || ["Basic", "Pro", "Enterprise"][i] || `Option ${i + 1}`}</h3>
                     {card.sublabel && <p className="text-xs mb-2" style={{ color: d.answerColor ?? "#6b7280" }}>{card.sublabel}</p>}
                     <p className="text-2xl font-bold mb-4" style={{ color: priceColor }}>$0</p>
-                    <a href={card.ctaUrl || "#"} className="block w-full py-2 rounded-lg font-semibold text-sm text-center" style={{ backgroundColor: isFeatured ? ctaColor : "#f3f4f6", color: isFeatured ? ctaTextColor : "#374151" }}>{card.ctaLabel || "Select"}</a>
+                    <a href={normalizeAuthoredLink(card.ctaUrl || "#")} className="block w-full py-2 rounded-lg font-semibold text-sm text-center" style={{ backgroundColor: isFeatured ? ctaColor : "#f3f4f6", color: isFeatured ? ctaTextColor : "#374151" }}>{card.ctaLabel || "Select"}</a>
                   </div>
                 </div>
               );
@@ -952,7 +954,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const renderCol = (side: "left" | "right") => {
         const colType = d[`${side}Type`] ?? "rich_text";
         switch (colType) {
-          case "rich_text": return <div className="prose" dangerouslySetInnerHTML={{ __html: d[`${side}Html`] ?? "" }} />;
+          case "rich_text": return <div className="prose" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d[`${side}Html`] ?? "") }} />;
           case "cta": return <div className="flex items-center justify-center h-full"><button className={`px-6 py-3 rounded-lg font-semibold shadow ${d[`${side}CtaAnimation`] && d[`${side}CtaAnimation`] !== "none" ? `animate-${d[`${side}CtaAnimation`]}` : ""}`} style={{ backgroundColor: d[`${side}CtaColor`] ?? "#179ca3", color: d[`${side}CtaTextColor`] ?? "#fff" }}>{d[`${side}CtaText`] ?? "Click Here"}</button></div>;
           case "countdown": return <div className="text-center"><p className="text-xs font-bold mb-1">{d[`${side}CountdownHeadline`] ?? ""}</p><div className="flex justify-center gap-2">{["00","00","00"].map((v,i) => <span key={i} className="bg-gray-900 text-white px-2 py-1 rounded text-sm font-mono">{v}</span>)}</div></div>;
           case "contact_form": return <div className="space-y-2"><p className="text-sm font-semibold">{d[`${side}FormHeadline`] ?? "Get in Touch"}</p>{(d[`${side}FormFields`] ?? "name,email,message").split(",").map((f: string) => <div key={f} className="h-7 bg-gray-100 rounded border border-gray-200 px-2 flex items-center text-xs text-gray-400">{f.trim()}</div>)}<button className="w-full h-7 rounded text-xs text-white font-medium" style={{ backgroundColor: d[`${side}FormBtnColor`] ?? "#179ca3" }}>Submit</button></div>;
@@ -978,7 +980,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
           onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC>
           <div className="grid" style={{ gridTemplateColumns: `repeat(${cols.length}, 1fr)`, gap: `${d.gap ?? 32}px` }}>
             {cols.map((col: any, i: number) => (
-              <div key={i} className="prose" dangerouslySetInnerHTML={{ __html: col.html ?? "" }} />
+              <div key={i} className="prose" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(col.html ?? "") }} />
             ))}
           </div>
         </CC></div>
@@ -990,9 +992,9 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         <div className="py-6 sm:py-8" style={{ backgroundColor: d.bgColor ?? "#fff" }}
           onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 items-stretch">
-            <div className="prose prose-sm pr-4" style={divStyle} dangerouslySetInnerHTML={{ __html: d.col1Html ?? "" }} />
-            <div className="prose prose-sm px-4" style={divStyle} dangerouslySetInnerHTML={{ __html: d.col2Html ?? "" }} />
-            <div className="prose prose-sm pl-4" dangerouslySetInnerHTML={{ __html: d.col3Html ?? "" }} />
+            <div className="prose prose-sm pr-4" style={divStyle} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.col1Html ?? "") }} />
+            <div className="prose prose-sm px-4" style={divStyle} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.col2Html ?? "") }} />
+            <div className="prose prose-sm pl-4" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.col3Html ?? "") }} />
           </div>
         </CC></div>
       );
@@ -1055,7 +1057,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       }));
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#f9fafb" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold text-center mb-2" style={{ color: d.textColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold text-center mb-2" style={{ color: d.textColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           {d.subtext && <p className="text-center text-sm mb-6 opacity-70" style={{ color: d.textColor ?? "#111827" }}>{d.subtext}</p>}
           <div className={layout === "grid" ? `grid grid-cols-1 sm:grid-cols-${Math.min(maxItems, 3)} gap-4` : "space-y-3"}>
             {mockCards.map((card, i) => (
@@ -1185,7 +1187,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
             {isAudio && <audio src={fileUrl} controls className="w-full" />}
             {/* Always show download button in inline mode */}
             <div className="mt-3 flex justify-end">
-              <a href={fileUrl} download={fileName}
+              <a href={normalizeAuthoredLink(fileUrl)} download={fileName}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold"
                 style={{ backgroundColor: d.buttonColor ?? "#179ca3", color: d.buttonTextColor ?? "#fff" }}>
                 <Upload size={14} />{d.buttonText ?? "Download"}
@@ -1210,7 +1212,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
               {d.showFileSize !== false && d.fileSize && <p className="text-xs text-gray-400 mt-0.5">{d.fileSize}</p>}
               {!fileUrl && <p className="text-xs text-amber-500 mt-0.5">No file selected</p>}
             </div>
-            <a href={fileUrl || "#"} download={fileName} onClick={e => !fileUrl && e.preventDefault()}
+            <a href={normalizeAuthoredLink(fileUrl || "#")} download={fileName} onClick={e => !fileUrl && e.preventDefault()}
               className="px-5 py-2.5 rounded-lg text-sm font-semibold flex-shrink-0 transition-opacity"
               style={{ backgroundColor: d.buttonColor ?? "#179ca3", color: d.buttonTextColor ?? "#ffffff", opacity: fileUrl ? 1 : 0.4 }}>
               {d.buttonText ?? "Download"}
@@ -1339,8 +1341,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const accentCol = d.accentColor ?? "#179ca3";
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-2 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: d.headline }} />}
-          {d.subtext && <p className="text-center text-gray-500 mb-8 text-sm" dangerouslySetInnerHTML={{ __html: d.subtext }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-2 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+          {d.subtext && <p className="text-center text-gray-500 mb-8 text-sm" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           {!d.subtext && d.headline && <div className="mb-8" />}
           <div className="overflow-x-auto">
             <table className="w-full text-sm border-collapse">
@@ -1392,8 +1394,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       };
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#f8fffe" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-2 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: d.headline }} />}
-          {d.subtext && <p className="text-center text-gray-500 mb-8 text-sm" dangerouslySetInnerHTML={{ __html: d.subtext }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-2 text-center text-gray-900" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+          {d.subtext && <p className="text-center text-gray-500 mb-8 text-sm" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           {!d.subtext && d.headline && <div className="mb-8" />}
           <div className="grid gap-6" style={{ gridTemplateColumns: `repeat(${tiers.length || 1}, 1fr)` }}>
             {tiers.map((tier, ti) => (
@@ -1469,7 +1471,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       if (displayMode === "list" || displayMode === "groups") {
         return (
           <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-            {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+            {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
             <div className="space-y-4">
               {sampleGroups.map((g, i) => (
                 <div key={i} className="rounded-2xl border overflow-hidden" style={{ borderColor: `${accentColor}33`, backgroundColor: `${accentColor}06` }}>
@@ -1508,7 +1510,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         const nextGroup = sampleGroups[0];
         return (
           <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-            {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+            {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
             <div className="rounded-2xl border overflow-hidden" style={{ borderColor: `${accentColor}33`, backgroundColor: `${accentColor}06` }}>
               <div className="p-6">
                 <div className="flex items-center gap-2 mb-2">
@@ -1535,7 +1537,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         const sampleDays = [6, 9, 16, 23, 30];
         return (
           <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-            {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+            {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
             <div className="rounded-2xl border overflow-hidden" style={{ borderColor: `${accentColor}33` }}>
               <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: `${accentColor}22`, backgroundColor: `${accentColor}08` }}>
                 <span className="font-semibold text-gray-800 text-sm">June 2025 — Live Sessions</span>
@@ -1566,7 +1568,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       // Legacy "sessions" mode fallback — show list preview
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="space-y-4">
             {sampleGroups.slice(0, 2).map((g, i) => (
               <div key={i} className="rounded-2xl border overflow-hidden" style={{ borderColor: `${accentColor}33`, backgroundColor: `${accentColor}06` }}>
@@ -1604,7 +1606,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       if (cardDisplayModeCICA === "embed") {
         return (
           <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-            {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+            {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
             <div className="space-y-8">
               {sampleGroupsCICA.map((g, i) => (
                 <div key={i} className="rounded-2xl border overflow-hidden" style={{ borderColor: `${accentColorCICA}22` }}>
@@ -1627,7 +1629,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       }
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
-          {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+          {d.headline && <h2 className="text-2xl font-bold mb-6 text-center" style={{ color: d.headlineColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           <div className="space-y-4">
             {sampleGroupsCICA.map((g, i) => (
               <div key={i} className="rounded-2xl border overflow-hidden" style={{ borderColor: `${accentColorCICA}33`, backgroundColor: `${accentColorCICA}06` }}>
@@ -1715,7 +1717,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
             {d.showCountdown !== false && wh_scheduledAt && wh_scheduledAt > new Date() && (
               <WebinarCountdownTimer targetDate={wh_scheduledAt} accentColor={wh_accentColor} textColor={d.textColor ?? "#fff"} />
             )}
-            <a href={d.ctaLink ?? "#register"} className="inline-block mt-6 px-8 py-3 rounded-xl font-bold text-base transition-opacity hover:opacity-90" style={{ backgroundColor: wh_accentColor, color: "#0e1e2e" }}>
+            <a href={normalizeAuthoredLink(d.ctaLink ?? "#register")} className="inline-block mt-6 px-8 py-3 rounded-xl font-bold text-base transition-opacity hover:opacity-90" style={{ backgroundColor: wh_accentColor, color: "#0e1e2e" }}>
               {d.ctaText ?? "Reserve Your Spot"}
             </a>
           </div>
@@ -1777,11 +1779,11 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
           <h3 className="text-xl font-bold" style={{ color: d.headlineColor ?? "#111827" }}>{d.name || "Host Name"}</h3>
           {d.title && <p className="font-semibold text-sm mt-0.5" style={{ color: whb_accentColor }}>{d.title}</p>}
           {d.credentials && <p className="text-xs text-gray-500 mt-0.5">{d.credentials}</p>}
-          {d.bio && <div className="text-gray-600 leading-relaxed mt-3 text-sm" dangerouslySetInnerHTML={{ __html: d.bio }} />}
+          {d.bio && <div className="text-gray-600 leading-relaxed mt-3 text-sm" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.bio) }} />}
           {(d.socialLinks ?? []).length > 0 && (
             <div className="flex gap-2 mt-3">
               {(d.socialLinks as Array<{ platform: string; url: string }>).map((s, i) => (
-                <a key={i} href={s.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center w-8 h-8 rounded-full text-white text-xs font-bold" style={{ backgroundColor: whb_accentColor }}>
+                <a key={i} href={normalizeAuthoredLink(s.url)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center w-8 h-8 rounded-full text-white text-xs font-bold" style={{ backgroundColor: whb_accentColor }}>
                   {socialIcons[s.platform] ?? s.platform.slice(0, 2).toUpperCase()}
                 </a>
               ))}
@@ -1931,7 +1933,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       return (
         <div className="py-10" style={{ backgroundColor: d.bgColor ?? "#f9fafb" }}>
           <div className="max-w-5xl mx-auto px-4">
-            {d.headline && <h2 className="text-2xl font-bold text-center mb-2" style={{ color: d.textColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
+            {d.headline && <h2 className="text-2xl font-bold text-center mb-2" style={{ color: d.textColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
             {d.subtext && <p className="text-center text-sm mb-6 opacity-70" style={{ color: d.textColor ?? "#111827" }}>{d.subtext}</p>}
             <div className={d.layout === "list" ? "space-y-3" : `grid grid-cols-1 sm:grid-cols-${Math.min(d.columns ?? 3, 3)} gap-4`}>
               {mockItems.map((item) => (
@@ -1961,7 +1963,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         <div className="py-6 sm:py-8" style={{ backgroundColor: d.bgColor ?? "#fff", color: d.textColor ?? "#1a1a1a" }}>
           <CC style={{ textAlign: d.align ?? "left" }}>
             {d.html ? (
-              <div className="prose" dangerouslySetInnerHTML={{ __html: d.html }} />
+              <div className="prose" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.html) }} />
             ) : (
               <div className="flex flex-col items-center justify-center gap-2 py-8 text-gray-400">
                 <Sparkles className="w-6 h-6 text-[var(--org-primary)] opacity-70" />
@@ -2087,8 +2089,8 @@ function InstructorBlockPreview({ d }: { d: Record<string, any> }) {
             : <div className="w-28 h-28 rounded-full bg-[color:color-mix(in_srgb,var(--org-primary)_14%,transparent)] flex items-center justify-center mx-auto mb-4"><Users size={40} className="text-[var(--org-primary)]" /></div>}
           <h3 className="text-2xl font-bold mb-1" style={{ color: headlineColor }}>{name}</h3>
           {title && <p className="font-semibold mb-3" style={{ color: titleColor }}>{title}</p>}
-          {showBio && bio && <div className="text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: bio }} />}
-          {showWebsite && website && <a href={website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 mt-3 text-sm font-medium" style={{ color: titleColor }}><Globe size={14} /> {website.replace(/^https?:\/\//, "")}</a>}
+          {showBio && bio && <div className="text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(bio) }} />}
+          {showWebsite && website && <a href={normalizeAuthoredLink(website)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 mt-3 text-sm font-medium" style={{ color: titleColor }}><Globe size={14} /> {website.replace(/^https?:\/\//, "")}</a>}
         </div>
       </CC></div>
     );
@@ -2103,8 +2105,8 @@ function InstructorBlockPreview({ d }: { d: Record<string, any> }) {
         <div className="min-w-0">
           <h3 className="text-xl font-bold" style={{ color: headlineColor }}>{name}</h3>
           {title && <p className="font-semibold mb-2" style={{ color: titleColor }}>{title}</p>}
-          {showBio && bio && <div className="text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: bio }} />}
-          {showWebsite && website && <a href={website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 mt-2 text-sm font-medium" style={{ color: titleColor }}><Globe size={14} /> {website.replace(/^https?:\/\//, "")}</a>}
+          {showBio && bio && <div className="text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(bio) }} />}
+          {showWebsite && website && <a href={normalizeAuthoredLink(website)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 mt-2 text-sm font-medium" style={{ color: titleColor }}><Globe size={14} /> {website.replace(/^https?:\/\//, "")}</a>}
         </div>
       </div>
     </CC></div>
@@ -2272,11 +2274,11 @@ export function CountdownV2Block({ data: d }: { data: Record<string, any> }) {
         <h2
           className="mb-2"
           style={{ color: textColor, fontSize: headlineSize, fontWeight: headlineWeight }}
-          dangerouslySetInnerHTML={{ __html: d.headline }}
+          dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }}
         />
       )}
       {d.subtext && (
-        <p className="mb-6 opacity-75 text-sm" dangerouslySetInnerHTML={{ __html: d.subtext }} />
+        <p className="mb-6 opacity-75 text-sm" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />
       )}
       {expired ? (
         <p className="text-lg font-semibold" style={{ color: accentColor }}>
@@ -2377,9 +2379,9 @@ function LiveSessionBlockPreview({ d }: { d: Record<string, any> }) {
     if (!meetingUrl) return;
     if (openInline) {
       // Open inline in an iframe overlay — handled by parent
-      window.open(meetingUrl, "_blank", "noopener,noreferrer");
+      window.open(normalizeAuthoredLink(meetingUrl), "_blank", "noopener,noreferrer");
     } else {
-      window.open(meetingUrl, "_blank", "noopener,noreferrer");
+      window.open(normalizeAuthoredLink(meetingUrl), "_blank", "noopener,noreferrer");
     }
   };
 
@@ -2441,7 +2443,7 @@ function LiveSessionBlockPreview({ d }: { d: Record<string, any> }) {
                   Join {platformLabel[platform]} Meeting
                 </button>
                 <button
-                  onClick={() => meetingUrl && window.open(meetingUrl, "_blank", "noopener,noreferrer")}
+                  onClick={() => meetingUrl && window.open(normalizeAuthoredLink(meetingUrl), "_blank", "noopener,noreferrer")}
                   disabled={!meetingUrl}
                   className="px-4 py-3 rounded-xl border text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40"
                   style={{ borderColor: `${accentColor}55` }}
@@ -2670,7 +2672,7 @@ function LessonAssignmentBlockPreview({ d }: { d: Record<string, any> }) {
         {d.instructions && (
           <div className="bg-gray-50 rounded-xl p-4 mb-5 border border-gray-100">
             <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Instructions</p>
-            <div className="text-sm text-gray-700 prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: d.instructions }} />
+            <div className="text-sm text-gray-700 prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.instructions) }} />
           </div>
         )}
         {/* Submission types */}
@@ -2819,8 +2821,8 @@ export function FormEmbedBlockPreview({ d }: { d: Record<string, any> }) {
   if (displayMode === "inline") {
     return (
       <div className="py-8 sm:py-10" style={{ backgroundColor: bgColor }}><CC>
-        {d.headline && <h2 className="text-2xl font-bold mb-2 text-center" style={{ color: d.textColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
-        {d.subtext && <p className="text-center text-gray-500 mb-6 text-sm" dangerouslySetInnerHTML={{ __html: d.subtext }} />}
+        {d.headline && <h2 className="text-2xl font-bold mb-2 text-center" style={{ color: d.textColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+        {d.subtext && <p className="text-center text-gray-500 mb-6 text-sm" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
         <div className="max-w-xl mx-auto bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
           <FormBody />
         </div>
@@ -2833,8 +2835,8 @@ export function FormEmbedBlockPreview({ d }: { d: Record<string, any> }) {
 
   return (
     <div className="py-8 sm:py-10" style={{ backgroundColor: bgColor }}><CC>
-      {d.headline && <h2 className="text-2xl font-bold mb-2 text-center" style={{ color: d.textColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: d.headline }} />}
-      {d.subtext && <p className="text-center text-gray-500 mb-6 text-sm" dangerouslySetInnerHTML={{ __html: d.subtext }} />}
+      {d.headline && <h2 className="text-2xl font-bold mb-2 text-center" style={{ color: d.textColor ?? "#111827" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
+      {d.subtext && <p className="text-center text-gray-500 mb-6 text-sm" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
 
       {/* Trigger button for click mode */}
       {displayMode === "popup_click" && (
@@ -3005,8 +3007,8 @@ function UpgradePromptBlockPreview({ d }: { d: Record<string, any> }) {
           <img src={imageUrl} alt="" className="w-20 h-20 rounded-xl object-cover flex-shrink-0 shadow-sm" />
         )}
         <div className="flex-1 min-w-0">
-          <h3 className="font-bold text-gray-900 text-lg leading-tight mb-1" dangerouslySetInnerHTML={{ __html: headline }} />
-          <p className="text-gray-500 text-sm leading-relaxed" dangerouslySetInnerHTML={{ __html: subheadline }} />
+          <h3 className="font-bold text-gray-900 text-lg leading-tight mb-1" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(headline) }} />
+          <p className="text-gray-500 text-sm leading-relaxed" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(subheadline) }} />
         </div>
       </div>
       {originalPrice > 0 && discountType !== "none" && (

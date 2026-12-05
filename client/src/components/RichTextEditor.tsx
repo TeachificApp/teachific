@@ -41,6 +41,13 @@ import TableRow from "@tiptap/extension-table-row";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
 import { mergeEmojiOnlyPlainTextLines, normalizePastedRichTextHtml, plainTextToPasteHtml, shouldFallbackToPlainTextEmojiPaste } from "../../../shared/richTextPasteTransform";
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
+import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
+
+// TipTap rejects plain relative paths such as lessons/intro. Allow only scheme-less
+// paths in addition to its URI check; explicit schemes retain TipTap's safety check.
+const isAllowedEditorLink = (url: string, { defaultValidate }: { defaultValidate: (url: string) => boolean }) =>
+  defaultValidate(url) || /^[a-z0-9_.~-]+(?:[/?#][^\\\s:]*)?$/i.test(url);
 
 // Extended Table with borderless attribute
 const CustomTable = Table.extend({
@@ -682,6 +689,8 @@ export function RichTextEditor({
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
+        // StarterKit v3 also registers Link; retain its existing serialization defaults.
+        link: { defaultProtocol: "https", isAllowedUri: isAllowedEditorLink },
         hardBreak: {
           // Shift+Enter inserts a <br> (hard break); Enter creates a new paragraph
           keepMarks: true,
@@ -697,6 +706,8 @@ export function RichTextEditor({
       Link.configure({
         openOnClick: false,
         autolink: true,
+        defaultProtocol: "https",
+        isAllowedUri: isAllowedEditorLink,
         HTMLAttributes: { class: "text-[#149096] underline cursor-pointer" },
       }),
       Youtube.configure({ controls: true, nocookie: true }),
@@ -900,7 +911,7 @@ export function RichTextEditor({
     if (!linkUrl.trim()) {
       editor.chain().focus().extendMarkRange("link").unsetLink().run();
     } else {
-      editor.chain().focus().extendMarkRange("link").setLink({ href: linkUrl.trim() }).run();
+      editor.chain().focus().extendMarkRange("link").setLink({ href: normalizeAuthoredLink(linkUrl.trim()) }).run();
     }
     setLinkUrl(""); setLinkDialogOpen(false);
   }, [editor, linkUrl]);
@@ -919,12 +930,12 @@ export function RichTextEditor({
         label: ctaText.trim(),
         buttonStyle,
         action: ctaAction,
-        link: ctaAction === "url" ? (ctaUrl.trim() || "#") : null,
+        link: ctaAction === "url" ? (normalizeAuthoredLink(ctaUrl.trim()) || "#") : null,
         email: ctaAction === "send_email" ? ctaEmail.trim() : null,
         phone: ctaAction === "phone" ? ctaPhone.trim() : null,
         anchor: ctaAction === "scroll_to_section" ? ctaAnchor.trim() : null,
-        popup: ctaAction === "open_popup" ? ctaPopup.trim() : null,
-        download: ctaAction === "download_file" ? ctaDownload.trim() : null,
+        popup: ctaAction === "open_popup" ? normalizeAuthoredLink(ctaPopup.trim()) : null,
+        download: ctaAction === "download_file" ? normalizeAuthoredLink(ctaDownload.trim()) : null,
         checkoutType: ctaAction === "direct_checkout" ? ctaCheckoutProductType : null,
         checkoutId: ctaAction === "direct_checkout" ? (ctaCheckoutProductId ?? null) : null,
         pricingOption: ctaAction === "pricing_option" ? (ctaPricingOptionId ?? null) : null,
@@ -1898,9 +1909,28 @@ export function RichTextDisplay({
   className?: string;
 }) {
   const resolvedHtml = html ?? content ?? "";
+  const displayRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = displayRef.current;
+    if (!root) return;
+    // Normalize only this rendered copy, never the saved HTML or editor value.
+    const normalizeAttribute = (element: Element, attribute: string) => {
+      const authored = element.getAttribute(attribute);
+      if (authored === null) return;
+      const destination = normalizeAuthoredLink(authored);
+      if (destination !== authored) element.setAttribute(attribute, destination);
+    };
+    root.querySelectorAll("[data-cta-btn]").forEach(button => {
+      const action = button.getAttribute("data-action") || "url";
+      if (action === "url") normalizeAttribute(button, "data-link");
+      if (action === "open_popup") normalizeAttribute(button, "data-popup");
+      if (action === "download_file") normalizeAttribute(button, "data-download");
+    });
+  }, [resolvedHtml]);
   if (!resolvedHtml) return null;
   return (
     <div
+      ref={displayRef}
       className={cn(
         "prose prose-sm max-w-none text-gray-700",
         "[&_h1]:text-lg [&_h1]:font-extrabold [&_h1]:text-[#0e1e2e] [&_h1]:mt-4 [&_h1]:mb-2",
@@ -1927,7 +1957,7 @@ export function RichTextDisplay({
         "[&_tr:nth-child(even)_td]:bg-gray-50",
         className,
       )}
-      dangerouslySetInnerHTML={{ __html: resolvedHtml }}
+      dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(resolvedHtml) }}
     />
   );
 }

@@ -1,3 +1,5 @@
+import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
+import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 import { useState } from "react";
 import { useParams, useLocation } from "wouter";
 import { getSubdomain } from "@/hooks/useSubdomain";
@@ -86,7 +88,7 @@ function RenderBlock({ block, primaryColor, curriculum, pricing, legalDocs, onEn
               {d.headline2 && <h1 className="text-4xl md:text-5xl font-bold leading-tight mt-1" style={{ color: h2c }}>{d.headline2}</h1>}
               {(d.subheadline || d.subtext) && <p className="text-xl opacity-90 mt-4">{d.subheadline || d.subtext}</p>}
               {d.ctaText && (
-                <a href={d.ctaUrl || "#pricing"} className="inline-block mt-4">
+                <a href={normalizeAuthoredLink(d.ctaUrl || "#pricing")} className="inline-block mt-4">
                   <button
                     className="px-8 py-3 rounded-full font-semibold text-base"
                     style={{ backgroundColor: d.ctaBgColor || "rgba(255,255,255,0.2)", color: d.ctaTextColor || "#fff", border: d.ctaBgColor ? "none" : "2px solid rgba(255,255,255,0.7)" }}
@@ -295,7 +297,7 @@ function RenderBlock({ block, primaryColor, curriculum, pricing, legalDocs, onEn
             <DialogContent className="max-w-2xl">
               <DialogHeader><DialogTitle>Terms of Service</DialogTitle></DialogHeader>
               <ScrollArea className="max-h-[60vh]">
-                <div className="prose prose-sm max-w-none p-1" dangerouslySetInnerHTML={{ __html: legalDocs?.termsOfService || "" }} />
+                <div className="prose prose-sm max-w-none p-1" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(legalDocs?.termsOfService || "") }} />
               </ScrollArea>
             </DialogContent>
           </Dialog>
@@ -304,7 +306,7 @@ function RenderBlock({ block, primaryColor, curriculum, pricing, legalDocs, onEn
             <DialogContent className="max-w-2xl">
               <DialogHeader><DialogTitle>Privacy Policy</DialogTitle></DialogHeader>
               <ScrollArea className="max-h-[60vh]">
-                <div className="prose prose-sm max-w-none p-1" dangerouslySetInnerHTML={{ __html: legalDocs?.privacyPolicy || "" }} />
+                <div className="prose prose-sm max-w-none p-1" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(legalDocs?.privacyPolicy || "") }} />
               </ScrollArea>
             </DialogContent>
           </Dialog>
@@ -340,7 +342,7 @@ function RenderBlock({ block, primaryColor, curriculum, pricing, legalDocs, onEn
         >
           <h2 className="text-3xl font-bold">{d.heading || "Ready to get started?"}</h2>
           {d.subheading && <p className="mt-3 text-lg opacity-90">{d.subheading}</p>}
-          <a href={d.ctaUrl || "#pricing"}>
+          <a href={normalizeAuthoredLink(d.ctaUrl || "#pricing")}>
             <button
               className="mt-6 px-10 py-3 bg-white rounded-full font-semibold text-base"
               style={{ color: d.bgColor || primaryColor }}
@@ -423,7 +425,7 @@ function RenderBlock({ block, primaryColor, curriculum, pricing, legalDocs, onEn
     case "embed_html":
       return d.embedCode ? (
         <div style={{ backgroundColor: d.backgroundColor || "#fff", padding: "40px 24px" }}>
-          <div style={{ maxWidth: `${d.maxWidth || 800}px`, margin: "0 auto" }} dangerouslySetInnerHTML={{ __html: d.embedCode }} />
+          <div style={{ maxWidth: `${d.maxWidth || 800}px`, margin: "0 auto" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.embedCode) }} />
         </div>
       ) : null;
 
@@ -467,7 +469,7 @@ export default function CourseSalesPage() {
       utils.lms.enrollments.myEnrollments.invalidate();
       toast.success("Enrolled successfully!");
       if (course?.afterPurchaseRedirectUrl) {
-        window.location.href = course.afterPurchaseRedirectUrl;
+        window.location.href = normalizeAuthoredLink(course.afterPurchaseRedirectUrl);
       } else if (course?.thankYouPageEnabled) {
         setLocation(`/courses/${courseId}/thank-you`);
       } else {
