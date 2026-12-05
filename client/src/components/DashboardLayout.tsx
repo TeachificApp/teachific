@@ -703,6 +703,8 @@ function DashboardLayoutContent({
                                 {item.subItems!.filter((sub) => {
                                   if (sub.adminOnly && !isAdmin) return false;
                                   if (sub.path === "/studio" && !hasStudio) return false;
+                                  // Temporary navigation-only hold: retain Social/TEACH tools and site-admin/owner editing.
+                                  if (!isAdmin && (sub.path === "/marketing/social" || sub.path === "/lms/teach-games")) return false;
                                   // Hide CME Management unless org has CME enabled (platform admins always see it)
                                   if (sub.path === "/lms/cme" && !isAdmin && !cmeEnabled) return false;
                                   return true;

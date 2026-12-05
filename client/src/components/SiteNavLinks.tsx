@@ -2,6 +2,8 @@
  * Renders CMS-managed navigation links (header, sidebar, or profile dropdown).
  */
 import { useState } from "react";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { filterCourse360TemporarilyHiddenToolLinks } from "@/lib/course360TemporaryToolNavigation";
 import { Link } from "wouter";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -122,6 +124,8 @@ export function SiteNavHeaderLinks({
   onNavigate?: () => void;
   className?: string;
 }) {
+  const { user } = useAuth();
+  items = filterCourse360TemporarilyHiddenToolLinks(items, user?.role, typeof window === "undefined" ? undefined : window.location.origin);
   return (
     <nav className={cn("flex items-center gap-1", className)}>
       {items.map((item) => {
@@ -154,6 +158,8 @@ export function SiteNavSidebarLinks({
   location: string;
   onNavigate?: () => void;
 }) {
+  const { user } = useAuth();
+  items = filterCourse360TemporarilyHiddenToolLinks(items, user?.role, typeof window === "undefined" ? undefined : window.location.origin);
   return (
     <>
       {items.map((item) => {
@@ -190,6 +196,8 @@ export function SiteNavProfileLinks({
   location: string;
   onNavigate?: () => void;
 }) {
+  const { user } = useAuth();
+  items = filterCourse360TemporarilyHiddenToolLinks(items, user?.role, typeof window === "undefined" ? undefined : window.location.origin);
   if (items.length === 0) return null;
   return (
     <>
