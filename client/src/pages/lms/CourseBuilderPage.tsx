@@ -24,6 +24,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Course360AiStructureControls } from "@/components/Course360AiStructureControls";
+import { Course360AiNewLessonDialog } from "@/components/Course360AiNewLessonDialog";
 import { Course360IntegratedSources, Course360IntegratedDraftReview, useCourse360IntegratedSources, course360IntegratedSourceInput, requireCourse360IntegratedReview } from "@/components/Course360AiIntegratedReview";
 import { requireLandingDraftBlocks, landingAiErrorMessage } from "@/lib/landingAiDraft";
 
@@ -4085,6 +4086,7 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated }: {
   onCreated: (lesson: any) => void;
 }) {
   type LessonType = "text" | "video" | "video_text" | "embed" | "quiz" | "download";
+  const [aiOpen, setAiOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [type, setType] = useState<LessonType>("text");
   const [standaloneQuizId, setStandaloneQuizId] = useState<string>("");
@@ -4142,6 +4144,7 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated }: {
     });
   };
 
+  if (aiOpen) return <Course360AiNewLessonDialog open courseId={courseId} sectionId={sectionId} initialTitle={title} onBack={() => setAiOpen(false)} onClose={onClose} onCreated={onCreated} />;
   return (
     <>
     <Dialog open={true} onOpenChange={onClose}>
@@ -4151,6 +4154,7 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated }: {
           {!sectionId && <p className="text-xs text-[var(--org-primary)] mt-1">This lesson will appear at the top level, not inside any section.</p>}
         </DialogHeader>
         <div className="space-y-4 py-2">
+          <Button type="button" variant="outline" className="min-h-11 w-full border-cyan-300 text-[var(--org-primary,#149096)] hover:bg-cyan-50" disabled={create.isPending} onClick={() => setAiOpen(true)}><Sparkles className="mr-2 h-4 w-4" />AI Generate</Button>
           <div>
             <Label className="text-sm">Title *</Label>
             <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="Lesson title" className="mt-1" />

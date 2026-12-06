@@ -33,6 +33,7 @@ import { extractJson, parseLandingBlocks } from "../lib/extractJson";
 import { canUseAiCourseGenerator } from "../lib/aiCourseGeneratorEntitlement";
 import { course360AiSourceInput } from "../lib/course360AiCoursePreview";
 import { buildCourseSourceContext } from "../lib/course360AiCourseSource";
+import { course360AiNewLessonTarget, requireCourse360AiNewLessonTarget, assertCourse360AiNewLessonUnchanged } from "../lib/course360AiNewLesson";
 import { buildCourse360SourceMessage } from "../lib/course360AiCourseSourceMessage";
 import { invokeCourse360SourceLLM } from "../lib/course360AiSourceProvider";
 import { resolveCourse360ChatConfiguration } from "../lib/course360AiProviderConfig";
@@ -1171,6 +1172,7 @@ export const lmsCourseBuilderRouter = router({
       title: z.string().min(1),
       type: z.enum(["video", "text", "quiz", "download", "embed", "video_text"]).default("text"),
       position: z.number().int().default(0),
+      aiDraft: z.object({ orgId: z.number().int().positive().safe(), html: z.string().min(1).max(200000) }).strict().optional(),
       content: z.string().optional(),
       videoContent: z.string().optional(),
       embedUrl: z.string().max(500).optional(),
@@ -1220,6 +1222,13 @@ export const lmsCourseBuilderRouter = router({
       }]);
       const orgId = (await requireCourse360BuilderSchool(ctx)).orgId;
       return db.transaction(async tx => {
+      let aiDraftBlocks: string | undefined;
+      if (input.aiDraft !== undefined) {
+        if (input.type !== "text" || countGeneratedContentWords(input.aiDraft.html) === 0) throw new TRPCError({ code: "BAD_REQUEST", message: "An AI-created lesson must contain reviewed text content." });
+        await requireCourse360AiNewLessonTarget(tx, ctx.user.id, { orgId: input.aiDraft.orgId, courseId: input.courseId, sectionId: input.sectionId }, true);
+        if (orgId !== input.aiDraft.orgId) throw new TRPCError({ code: "CONFLICT", message: "The selected organization changed. Reopen Add Lesson." });
+        aiDraftBlocks = JSON.stringify([...JSON.parse(defaultHeroBlock), { id: aiCourseBlockId("ai-lesson-text"), type: "text", data: { html: input.aiDraft.html } }]);
+      }
       const [result] = await tx.insert(lmsLessons).values({
         orgId,
         courseId: input.courseId,
@@ -1238,11 +1247,13 @@ export const lmsCourseBuilderRouter = router({
         requireVideoCompletion: input.requireVideoCompletion ? 1 : 0,
         requireManualComplete: input.requireManualComplete ? 1 : 0,
         contentBlocks: defaultHeroBlock,
+        ...(aiDraftBlocks !== undefined ? { content: input.aiDraft!.html, contentBlocks: aiDraftBlocks, lessonStatus: "draft" } : {}),
       }).$returningId();
       // Auto-create a legacy lesson quiz only when no standalone QuizMaker quiz was selected.
       if (input.type === "quiz" && !input.standaloneQuizId) {
         await tx.insert(lmsQuizzes).values({ orgId, courseId: input.courseId, lessonId: result.id, title: input.title });
       }
+      if (aiDraftBlocks !== undefined) return { id: result.id, content: input.aiDraft!.html, contentBlocks: aiDraftBlocks, lessonStatus: "draft" as const };
       return { id: result.id };
       });
     }),
@@ -2159,9 +2170,13 @@ Return JSON with this exact shape:
       prompt: z.string().min(5).max(2000),
       existingContent: z.string().optional(),
       contentType: z.enum(["lesson", "section", "outline", "summary", "explanation", "exercise"]).default("lesson"),
+      newLessonTarget: course360AiNewLessonTarget.optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
+      const targetDb = input.newLessonTarget ? await getDb() : null;
+      if (input.newLessonTarget && !targetDb) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      const targetBefore = input.newLessonTarget && targetDb ? await requireCourse360AiNewLessonTarget(targetDb, ctx.user.id, input.newLessonTarget) : null;
 
       const systemPrompt = `You are an expert instructional designer and content writer. You write clear, engaging educational content in United States English. Always return well-formatted HTML content using tags like <h2>, <h3>, <p>, <ul>, <ol>, <li>, <strong>, <em>, <blockquote>. Do not include <html>, <head>, or <body> tags — return only the inner content HTML.`;
 
@@ -2184,6 +2199,7 @@ Return JSON with this exact shape:
         const response = await invokeLLM({
           messages: [
             { role: "system", content: systemPrompt },
+            ...(targetBefore ? [{ role: "user" as const, content: targetBefore.context }] : []),
             { role: "user", content: userPrompt },
           ],
         });
@@ -2211,6 +2227,7 @@ Return JSON with this exact shape:
           });
         }
 
+        if (input.newLessonTarget && targetDb && targetBefore) assertCourse360AiNewLessonUnchanged(targetBefore, await requireCourse360AiNewLessonTarget(targetDb, ctx.user.id, input.newLessonTarget));
         return { success: true, content: cleaned, wordCount, minimumWordCount: isFullLesson ? 1500 : null };
       } catch (e: any) {
         if (e instanceof TRPCError) throw e;
