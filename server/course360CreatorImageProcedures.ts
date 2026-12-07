@@ -69,7 +69,7 @@ export const creatorImageProcedures = {
       await requireCreatorImageScope(ctx.user.id, input.expectedOrgId); await quota(input.expectedOrgId, image.bytes.length); signal.throwIfAborted();
       const fileKey = `org-${input.expectedOrgId}/media/creator-images/${randomUUID()}.png`;
       const stored = await saveCreatorOwnedImageBytes(input.expectedOrgId, fileKey, verified, signal); signal.throwIfAborted();
-      if (stored.key !== fileKey || stored.size !== image.bytes.length || stored.mimeType !== image.mimeType || !(stored.url === `/manus-storage/${fileKey}` || stored.url === `/manus-storage/${fileKey.split("/").map(encodeURIComponent).join("/")}` || (() => { try { const u = new URL(stored.url); return u.protocol === "https:" && !u.username && !u.password && !u.hash; } catch { return false; } })())) failure("Owned storage returned an inconsistent image receipt.");
+      if (stored.key !== fileKey || stored.size !== image.bytes.length || stored.mimeType !== image.mimeType || !(["/storage/", "/manus-storage/"].some(p => stored.url === `${p}${fileKey}` || stored.url === `${p}${fileKey.split("/").map(encodeURIComponent).join("/")}`) || (() => { try { const u = new URL(stored.url); return u.protocol === "https:" && !u.username && !u.password && !u.hash; } catch { return false; } })())) failure("Owned storage returned an inconsistent image receipt.");
       await requireCreatorImageScope(ctx.user.id, input.expectedOrgId); await quota(input.expectedOrgId, image.bytes.length); signal.throwIfAborted();
       const alt = input.prompt.slice(0, 500), filename = `creator-image-${fileKey.split("/").at(-1)}`;
       const result = await db.transaction(async tx => {

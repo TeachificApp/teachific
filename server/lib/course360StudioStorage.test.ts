@@ -6,17 +6,16 @@ const lookup = vi.hoisted(() => vi.fn());
 const request = vi.hoisted(() => vi.fn());
 vi.mock("node:dns/promises", () => ({ lookup }));
 vi.mock("node:https", () => ({ default: { request } }));
-vi.mock("../_core/env", () => ({ ENV: { forgeApiUrl: "https://storage-api.test/", forgeApiKey: "mock-not-a-credential" } }));
+const storageGet = vi.hoisted(() => vi.fn());
+vi.mock("../storage", async original => ({ ...(await original<any>()), isObjectStorageConfigured: () => true, storageGet }));
 afterEach(() => vi.unstubAllGlobals());
 beforeEach(() => vi.clearAllMocks());
 describe("Studio authoritative storage safety (mock transport only)", () => {
   it("resolves only the owned key through bounded storage lookup and rejects private provider-returned URL", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ url: "https://cdn.test/org-7/key?signature=mock" })));
-    vi.stubGlobal("fetch", fetchMock);
+    storageGet.mockResolvedValueOnce({ key: "org-7/key", url: "https://cdn.test/org-7/key?signature=mock" });
     expect(await resolveStudioStorage("org-7/key")).toMatchObject({ key: "org-7/key" });
-    expect(fetchMock.mock.calls[0][0].searchParams.get("path")).toBe("org-7/key");
-    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: "error", signal: expect.any(AbortSignal) });
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ url: "http://127.0.0.1/internal" })));
+    expect(storageGet).toHaveBeenCalledWith("org-7/key");
+    storageGet.mockResolvedValueOnce({ key: "org-7/key", url: "http://127.0.0.1/internal" });
     await expect(resolveStudioStorage("org-7/key")).rejects.toThrow();
   });
   it("rejects private or mixed public/private DNS before an HTTP request", async () => {

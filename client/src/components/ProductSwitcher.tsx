@@ -9,9 +9,9 @@ import { Badge } from "@/components/ui/badge";
 
 // Product icon CDN URLs (compressed webp)
 const PRODUCT_ICON_URLS: Record<string, string> = {
-  creator: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-creator-Q43rWNPW6eUUYkvwYEJxKM.webp",
-  studio: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-studio-7F38Gi9E9JiKgfVToa93B8.webp",
-  quizCreator: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-quizcreator-kzKXGqXXzBGSWcXxf64Xiw.webp",
+  creator: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-creator-Q43rWNPW6eUUYkvwYEJxKM.webp",
+  studio: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-studio-7F38Gi9E9JiKgfVToa93B8.webp",
+  quizCreator: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-quizcreator-kzKXGqXXzBGSWcXxf64Xiw.webp",
 };
 
 type ProductSwitcherProps = {

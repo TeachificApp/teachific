@@ -1,20 +1,21 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { ENV } from "../_core/env";
+import { resolveCourse360ChatConfiguration, course360OpenAiApiRoot } from "./course360AiProviderConfig";
 import { invokeStudioBoundedLlm } from "./course360StudioAi";
 import { segmentWords, studioSegmentSchema, studioWordSchema, validateStudioTranscript, validateStudioRange, type StudioTranscript } from "./course360StudioTimeline";
 
-/** Same configured speech API as the retained helper, but bytes/time/response are bounded before submission. */
+/** OpenAI speech-to-text (whisper-1 by default: it returns the word timestamps Studio needs); but bytes/time/response are bounded before submission. */
 export async function transcribeStudioSpeech(bytes: Buffer, duration: number, signal: AbortSignal): Promise<StudioTranscript> {
-  if (!ENV.forgeApiUrl || !ENV.forgeApiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Studio transcription service is not configured." });
+  const config = resolveCourse360ChatConfiguration();
+  if (!config) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Studio transcription service is not configured. Set OPENAI_API_KEY." });
   if (!bytes.length || bytes.length > 1_048_576) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Extracted speech must fit the bounded 1 MiB provider limit." });
   const form = new FormData();
   form.append("file", new Blob([new Uint8Array(bytes)], { type: "audio/mpeg" }), "speech.mp3");
-  form.append("model", "whisper-1"); form.append("response_format", "verbose_json");
+  form.append("model", process.env.OPENAI_TRANSCRIBE_MODEL?.trim() || "whisper-1"); form.append("response_format", "verbose_json");
   form.append("timestamp_granularities[]", "word"); form.append("timestamp_granularities[]", "segment");
   form.append("prompt", "Transcribe accurately with proper punctuation.");
-  const response = await fetch(new URL("v1/audio/transcriptions", ENV.forgeApiUrl.replace(/\/?$/, "/")), {
-    method: "POST", redirect: "error", signal, headers: { authorization: `Bearer ${ENV.forgeApiKey}`, "Accept-Encoding": "identity" }, body: form,
+  const response = await fetch(new URL("audio/transcriptions", course360OpenAiApiRoot()), {
+    method: "POST", redirect: "error", signal, headers: { authorization: `Bearer ${config.key}`, "Accept-Encoding": "identity" }, body: form,
   });
   if (!response.ok || !response.body) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Studio transcription provider failed; no transcript was saved." });
   const reader = response.body.getReader();

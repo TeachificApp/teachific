@@ -1,26 +1,27 @@
 import { TRPCError } from "@trpc/server";
-import { ENV } from "./_core/env";
+import { resolveCourse360ChatConfiguration } from "./lib/course360AiProviderConfig";
+import { course360ImageModel, openAiImageRequestBody, openAiImagesEndpoint, readOpenAiImageResult } from "./_core/openaiImages";
 import { CREATOR_IMAGE_MAX_RESPONSE, decodeCreatorImageBase64 } from "./course360CreatorImageBytes";
 
-export const CREATOR_IMAGE_DEADLINE_MS = 60_000;
+export const CREATOR_IMAGE_DEADLINE_MS = 120_000;
 function endpoint() {
-  if (!ENV.forgeApiUrl || !ENV.forgeApiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The existing configured Forge image provider is unavailable. No alternative provider/model is selected." });
-  const base = new URL(ENV.forgeApiUrl.endsWith("/") ? ENV.forgeApiUrl : `${ENV.forgeApiUrl}/`);
-  if (base.protocol !== "https:" || base.username || base.password || base.hash || base.search || base.port && base.port !== "443") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The configured image provider requires a credential-free HTTPS base URL without query/fragment/nonstandard port." });
-  return new URL("images.v1.ImageService/GenerateImage", base).toString();
+  const config = resolveCourse360ChatConfiguration();
+  if (!config) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The OpenAI image provider is unavailable. Set OPENAI_API_KEY on the server." });
+  const url = new URL(openAiImagesEndpoint());
+  if (url.protocol !== "https:" || url.username || url.password || url.hash || url.search) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The configured image provider requires a credential-free HTTPS base URL without query/fragment." });
+  return { url: url.toString(), key: config.key };
 }
 export function creatorImageProviderStatus() {
-  try { endpoint(); return { available: true as const, configured: true as const, reason: "Configured Forge ImageService; legacy service default selection (model/quality omitted). Verified static 8-bit non-interlaced PNG inline responses only; live availability is not tested." }; }
+  try { endpoint(); return { available: true as const, configured: true as const, reason: `Configured OpenAI Images API (${course360ImageModel()}). Verified static 8-bit non-interlaced PNG inline responses only; live availability is not tested.` }; }
   catch (e) { return { available: false as const, configured: false as const, reason: e instanceof Error ? e.message : "Image provider configuration unavailable." }; }
 }
-function plain(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
-/** Mirrors actual legacy request/defaults exactly; never calls its unscoped auto-upload. */
+/** Bounded OpenAI Images request; never calls the unscoped auto-upload helper. */
 export async function generateCreatorConfiguredImageBytes(prompt: string, callerSignal: AbortSignal) {
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 4000 || Buffer.byteLength(prompt) > 16000) throw new TRPCError({ code: "BAD_REQUEST", message: "Enter a nonempty image prompt up to 4,000 characters." });
-  const url = endpoint(), signal = AbortSignal.any([callerSignal, AbortSignal.timeout(CREATOR_IMAGE_DEADLINE_MS)]);
+  const { url, key } = endpoint(), signal = AbortSignal.any([callerSignal, AbortSignal.timeout(CREATOR_IMAGE_DEADLINE_MS)]);
   signal.throwIfAborted();
   let response: Response;
-  try { response = await fetch(url, { method: "POST", redirect: "error", signal, headers: { accept: "application/json", "content-type": "application/json", "connect-protocol-version": "1", authorization: `Bearer ${ENV.forgeApiKey}` }, body: JSON.stringify({ prompt, original_images: [] }) }); }
+  try { response = await fetch(url, { method: "POST", redirect: "error", signal, headers: { accept: "application/json", "content-type": "application/json", "Accept-Encoding": "identity", authorization: `Bearer ${key}` }, body: JSON.stringify(openAiImageRequestBody(prompt)) }); }
   catch { throw new TRPCError({ code: "TIMEOUT", message: "Configured image request failed or was cancelled; no fallback or fake image was saved." }); }
   if (!response.ok || response.redirected || response.url && response.url !== url) { await response.body?.cancel().catch(() => {}); throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Configured image provider failed or redirected. No substitute asset was saved." }); }
   const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
@@ -38,7 +39,9 @@ export async function generateCreatorConfiguredImageBytes(prompt: string, caller
     let result: unknown;
     try { result = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
     catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Image provider returned invalid JSON/UTF-8." }); }
-    if (!plain(result) || Object.keys(result).some(k => k !== "image") || !plain(result.image) || Object.keys(result.image).some(k => !["b64Json", "mimeType"].includes(k))) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Unsupported image provider response contract. Inline {image:{b64Json,mimeType}} is required; URLs are never fetching authority." });
-    signal.throwIfAborted(); return decodeCreatorImageBase64(result.image.b64Json, result.image.mimeType);
+    let image: { b64Json: string; mimeType: "image/png" };
+    try { image = readOpenAiImageResult(result); }
+    catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Unsupported image provider response. Inline base64 image data is required; URLs are never fetched." }); }
+    signal.throwIfAborted(); return decodeCreatorImageBase64(image.b64Json, image.mimeType);
   } finally { signal.removeEventListener("abort", cancelled); await reader.cancel().catch(() => {}); }
 }

@@ -96,8 +96,8 @@ describe("Course360 organization-scoped social generator", () => {
     expect(socialSource).toContain("getOrgIdForUserWithFallback");
     expect(socialSource).toContain("requireOrgAdmin");
     expect(socialSource).not.toMatch(/read[ -]?aloud|text[ -]?to[ -]?speech|speechSynthesis|All About Ultrasound|iHeartEcho|UltrasoundAssist/i);
-    expect(llmSource).toContain('model: "gemini-3-flash-preview"');
-    expect(llmSource).not.toContain('model: "gemini-2.5-flash"');
-    expect(llmSource).toContain("max_tokens: maxTokens ?? max_tokens ?? 32768");
+    expect(llmSource).toContain("model: course360ChatModel()");
+    expect(llmSource).not.toContain("gemini");
+    expect(llmSource).toContain("max_completion_tokens: maxTokens ?? max_tokens ?? 16384");
   });
 });

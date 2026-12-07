@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import type { InvokeParams, InvokeResult } from "../_core/llm";
-import { resolveCourse360ChatConfiguration } from "./course360AiProviderConfig";
+import { resolveCourse360ChatConfiguration, course360ChatModel } from "./course360AiProviderConfig";
 
 /** The existing shared invokeLLM has no cancellation contract. This isolated
  * adapter retains its configured provider/model, adds a hard deadline/response
@@ -11,10 +11,8 @@ export async function invokeStudioBoundedLlm(params: InvokeParams, signal: Abort
   const url = new URL(config.url);
   if (url.protocol !== "https:" || url.username || url.password) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Studio AI requires a configured HTTPS provider endpoint." });
   const providerSignal = AbortSignal.any([signal, AbortSignal.timeout(40_000)]);
-  const openai = config.backend === "openai";
-  const payload = { model: openai ? process.env.OPENAI_MODEL || "gpt-4o-mini" : "gemini-3-flash-preview",
-    messages: params.messages, max_tokens: params.maxTokens ?? 1800,
-    ...(!openai ? { thinking: { budget_tokens: 128 } } : {}), response_format: params.response_format };
+  const payload = { model: course360ChatModel(),
+    messages: params.messages, max_completion_tokens: params.maxTokens ?? 1800, response_format: params.response_format };
   let response: Response;
   try {
     response = await fetch(url, { method: "POST", redirect: "error", signal: providerSignal,

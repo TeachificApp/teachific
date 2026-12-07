@@ -1,4 +1,7 @@
-export type Course360ChatConfiguration = { backend: "openai" | "forge"; key: string; url: string };
+export type Course360ChatConfiguration = { backend: "openai"; key: string; url: string };
+
+/** Default OpenAI chat model. Override with OPENAI_MODEL in Railway. */
+export const COURSE360_DEFAULT_OPENAI_MODEL = "gpt-6-luna";
 
 export function course360ChatUrl(raw: string): string {
   const root = raw.trim().replace(/\/+$/, "");
@@ -6,15 +9,19 @@ export function course360ChatUrl(raw: string): string {
   return `${root}${root.endsWith("/v1") ? "" : "/v1"}/chat/completions`;
 }
 
-/** Complete same-family server pairs only; frontend aliases cannot become server credentials. */
+/** OpenAI is the only AI provider. OPENAI_BASE_URL is optional (e.g. an OpenAI-compatible gateway). */
 export function resolveCourse360ChatConfiguration(env: Record<string, string | undefined> = process.env): Course360ChatConfiguration | undefined {
-  // Retain this application's existing explicit OpenAI precedence.
-  if (env.OPENAI_API_KEY?.trim()) return { backend: "openai", key: env.OPENAI_API_KEY.trim(), url: course360ChatUrl(env.OPENAI_BASE_URL?.trim() || env.OPENAI_API_BASE?.trim() || "https://api.openai.com") };
-  for (const [keyName, urlName] of [["BUILT_IN_FORGE_API_KEY", "BUILT_IN_FORGE_API_URL"], ["FORGE_API_KEY", "FORGE_API_URL"]]) {
-    const key = env[keyName]?.trim(), url = env[urlName]?.trim();
-    if (key && url) return { backend: "forge", key, url: course360ChatUrl(url) };
-  }
-  // Existing built-in Forge key-only configuration retains the existing default endpoint.
-  if (env.BUILT_IN_FORGE_API_KEY?.trim() && !env.BUILT_IN_FORGE_API_URL?.trim() && !env.FORGE_API_URL?.trim()) return { backend: "forge", key: env.BUILT_IN_FORGE_API_KEY.trim(), url: "https://forge.manus.im/v1/chat/completions" };
-  return undefined;
+  const key = env.OPENAI_API_KEY?.trim();
+  if (!key) return undefined;
+  return { backend: "openai", key, url: course360ChatUrl(env.OPENAI_BASE_URL?.trim() || env.OPENAI_API_BASE?.trim() || "https://api.openai.com") };
+}
+
+export function course360ChatModel(env: Record<string, string | undefined> = process.env): string {
+  return env.OPENAI_MODEL?.trim() || COURSE360_DEFAULT_OPENAI_MODEL;
+}
+
+/** Root of the OpenAI REST API (…/v1/), for non-chat endpoints such as images and audio. */
+export function course360OpenAiApiRoot(env: Record<string, string | undefined> = process.env): string {
+  const chat = resolveCourse360ChatConfiguration(env)?.url ?? course360ChatUrl("https://api.openai.com");
+  return chat.replace(/chat\/completions$/, "");
 }

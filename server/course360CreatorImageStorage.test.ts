@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { Readable } from "node:stream";
 import { readFile, access } from "node:fs/promises";
 const m = vi.hoisted(() => ({ store: vi.fn(), resolve: vi.fn(), request: vi.fn() }));
-vi.mock("./_core/env", () => ({ ENV: { forgeApiUrl: "https://forge.invalid/", forgeApiKey: "synthetic-key" } }));
+vi.mock("./storage", async original => ({ ...(await original<any>()), isObjectStorageConfigured: () => true }));
 vi.mock("./lib/course360StudioStorage", async original => { const actual = await original<any>(); return { ...actual, storeStudioFile: m.store, resolveStudioStorage: m.resolve, requestStudioStorage: m.request }; });
 import { saveCreatorOwnedImageBytes } from "./course360CreatorImageStorage";
 import { verifyCreatorImageBytes } from "./course360CreatorImageBytes";

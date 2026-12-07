@@ -1,22 +1,23 @@
 # Teachific™ — Railway Deployment Guide
 
-This guide walks you through deploying **this** Teachific app to [Railway](https://railway.app) as a self-hosted alternative to the Manus platform. The app runs as a single Node.js process (Express + Vite SSR) backed by a MySQL database and S3-compatible file storage.
-
-Moving **every** Manus GitHub repo (Teachific, Ultrasound, Echo Assist, and the older snapshots) follows the same loop. Use [docs/MANUS_TO_RAILWAY.md](docs/MANUS_TO_RAILWAY.md) as the org-wide process; this file is the Teachific-specific checklist.
+This guide walks you through deploying **this** Teachific app to [Railway](https://railway.app). The app no longer depends on Manus in any way; see [docs/LEAVING_MANUS.md](docs/LEAVING_MANUS.md) for the one-time cutover steps. The app runs as a single Node.js process (Express + Vite SSR) backed by a MySQL database and S3-compatible file storage.
 
 ---
 
 ## Overview
 
-| Component | Manus (current) | Railway (self-hosted) |
-|---|---|---|
-| Hosting | Manus platform | Railway (Node.js service) |
-| Database | Manus MySQL | Railway MySQL plugin |
-| File storage | Manus built-in S3 | AWS S3 bucket |
-| AI / LLM | Manus built-in (Gemini) | OpenAI API |
-| Auth | Manus OAuth | Email/password (built-in) |
-| Payments | Stripe (same) | Stripe (same) |
-| Email | SendGrid (same) | SendGrid (same) |
+| Component | Service |
+|---|---|
+| Hosting | Railway (Node.js service) |
+| Database | Railway MySQL plugin |
+| File storage | Any S3-compatible bucket (Cloudflare R2 recommended, or AWS S3) |
+| AI: text, images, transcription | OpenAI API |
+| Scheduled emails | Built-in scheduler (runs inside the app every minute) |
+| Owner alerts | Email via SendGrid |
+| Maps | Google Maps JavaScript API |
+| Auth | Email/password (built-in) |
+| Payments | Stripe |
+| Email | SendGrid |
 
 ---
 
@@ -79,20 +80,38 @@ In your Railway service, go to **Variables** and add the following:
 | `JWT_SECRET` | A long random string (e.g., `openssl rand -hex 64`) |
 | `NODE_ENV` | `production` |
 
-### Required — AWS S3 Storage
+### Required — Session signing
 | Variable | Value |
 |---|---|
-| `AWS_ACCESS_KEY_ID` | Your IAM user access key |
-| `AWS_SECRET_ACCESS_KEY` | Your IAM user secret key |
-| `AWS_REGION` | Your bucket region (e.g., `us-east-1`) |
-| `AWS_S3_BUCKET` | Your bucket name (e.g., `teachific-files`) |
-| `AWS_S3_PUBLIC_URL` | Optional: CloudFront CDN URL if you set one up |
+| `VITE_APP_ID` | Keep the value you already have. It is stamped into every login session; changing or removing it signs everyone out. |
 
-### Required — AI Features (Course Generator, Transcription, etc.)
+### Required — File storage (S3-compatible)
+| Variable | Value |
+|---|---|
+| `AWS_ACCESS_KEY_ID` | Bucket access key (for R2: an R2 API token's access key) |
+| `AWS_SECRET_ACCESS_KEY` | Bucket secret key |
+| `AWS_REGION` | Bucket region, or `auto` for Cloudflare R2 |
+| `AWS_S3_BUCKET` | Bucket name |
+| `AWS_S3_ENDPOINT` | Only for non-AWS stores, e.g. `https://<account-id>.r2.cloudflarestorage.com` |
+| `AWS_S3_PUBLIC_URL` | Optional public domain for the bucket (e.g. an R2 custom domain). Without it, files are served through the app at `/storage/<key>` with short-lived signed links. |
+
+If the `AWS_*` variables are not set, the app falls back to the existing `CF_R2_ACCOUNT_ID`, `CF_R2_ACCESS_KEY_ID`, `CF_R2_SECRET_ACCESS_KEY`, `CF_R2_BUCKET_NAME` (and optional `CF_R2_PUBLIC_URL`). Browser uploads PUT straight to the bucket, so add a CORS rule on the bucket allowing `PUT` and `GET` from your app domains.
+
+### Required — AI features (course generator, images, Studio transcription)
 | Variable | Value |
 |---|---|
 | `OPENAI_API_KEY` | Your OpenAI API key from [platform.openai.com](https://platform.openai.com) |
-| `OPENAI_MODEL` | Optional: model to use (default: `gpt-4o-mini`) |
+| `OPENAI_MODEL` | Optional chat model (default: `gpt-6-luna`) |
+| `OPENAI_IMAGE_MODEL` | Optional image model (default: `gpt-image-2.5-flare`) |
+| `OPENAI_TRANSCRIBE_MODEL` | Optional speech-to-text model (default: `whisper-1`, which returns the word timings Studio needs) |
+
+### Optional — Owner alerts, maps and cron
+| Variable | Value |
+|---|---|
+| `OWNER_NOTIFICATION_EMAIL` | Where platform alerts (new purchases, disputes, etc.) are emailed. Defaults to the site owner account's email. |
+| `VITE_GOOGLE_MAPS_API_KEY` | Google Maps JavaScript API key (build-time variable) for map blocks |
+| `COURSE360_CRON_SECRET` | 24+ character secret. Lets an external cron call `/api/scheduled/*` with `Authorization: Bearer <secret>` (SCORM extract/health jobs). Scheduled emails do not need it. |
+| `COURSE360_SCHEDULER_DISABLED` | Set to `true` only if you run more than one replica and want the scheduler on just one. |
 
 ### Required — Stripe Payments
 | Variable | Value |
@@ -107,14 +126,6 @@ In your Railway service, go to **Variables** and add the following:
 | `SENDGRID_API_KEY` | Your SendGrid API key |
 | `SENDGRID_FROM_EMAIL` | Verified sender email (e.g., `hello@teachific.app`) |
 | `SENDGRID_FROM_NAME` | Sender name (e.g., `Teachific`) |
-
-### Optional — Manus OAuth (if keeping Manus login)
-If you want to keep Manus OAuth login working alongside email/password:
-| Variable | Value |
-|---|---|
-| `VITE_APP_ID` | Your Manus app ID |
-| `OAUTH_SERVER_URL` | `https://api.manus.im` |
-| `VITE_OAUTH_PORTAL_URL` | `https://manus.im` |
 
 ### Optional — Cloudflare (if using Cloudflare for DNS/CDN)
 | Variable | Value |
@@ -215,7 +226,7 @@ Before going live, verify these flows on your Railway staging URL:
 |---|---|---|
 | Railway (Hobby) | $5/month flat | Includes 8GB RAM, 100GB bandwidth |
 | AWS S3 | 5GB free | ~$0.023/GB after that |
-| OpenAI | Pay per use | ~$0.15/1M tokens (gpt-4o-mini) |
+| OpenAI | Pay per use | See openai.com/api/pricing |
 | SendGrid | 100 emails/day free | $19.95/month for 50k emails |
 | Stripe | No monthly fee | 2.9% + $0.30 per transaction |
 

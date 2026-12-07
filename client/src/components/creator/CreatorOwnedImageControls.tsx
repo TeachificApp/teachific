@@ -8,7 +8,7 @@ export type { CreatorOwnedImageResult } from "@shared/course360CreatorOwnedImage
 export type CreatorOwnedImageControlsProps = { orgId?: number | null; projectId?: number; scopeKey?: string | number; onGenerated?: (image: CreatorOwnedImageResult) => void | Promise<void> };
 function validReceipt(value: CreatorOwnedImageResult, school: number) {
   if (value.orgId !== school || !Number.isSafeInteger(value.mediaId) || value.mediaId < 1 || value.mimeType !== "image/png" || !Number.isSafeInteger(value.fileSize) || value.fileSize < 1 || value.fileSize > 8 * 1024 * 1024 || !Number.isSafeInteger(value.width) || !Number.isSafeInteger(value.height) || value.width < 1 || value.height < 1 || value.width > 4096 || value.height > 4096 || value.width * value.height > 8_000_000 || !new RegExp(`^org-${school}/media/creator-images/[a-f0-9-]{36}\\.png$`).test(value.key)) return false;
-  if (value.url === `/manus-storage/${value.key}` || value.url === `/manus-storage/${value.key.split("/").map(encodeURIComponent).join("/")}`) return true;
+  if (["/storage/", "/manus-storage/"].some(p => value.url === `${p}${value.key}` || value.url === `${p}${value.key.split("/").map(encodeURIComponent).join("/")}`)) return true;
   try { const u = new URL(value.url); return u.protocol === "https:" && !u.username && !u.password && !u.hash; } catch { return false; }
 }
 /** No automatic generation/status/save on mount. Parent appends a fresh block only on explicit Insert. */

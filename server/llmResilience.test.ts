@@ -1,17 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const envKeys = ["OPENAI_API_KEY", "BUILT_IN_FORGE_API_URL", "BUILT_IN_FORGE_API_KEY"] as const;
+const envKeys = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"] as const;
 const originalEnv: Record<string, string | undefined> = {};
 const originalFetch = global.fetch;
 
-describe("Course360 Forge LLM resilience", () => {
+describe("Course360 OpenAI LLM resilience", () => {
   beforeEach(() => {
     for (const key of envKeys) {
       originalEnv[key] = process.env[key];
       delete process.env[key];
     }
-    process.env.BUILT_IN_FORGE_API_URL = "https://forge.test";
-    process.env.BUILT_IN_FORGE_API_KEY = "test-forge-key";
+    process.env.OPENAI_API_KEY = "test-openai-key";
     vi.resetModules();
   });
 
@@ -32,7 +31,7 @@ describe("Course360 Forge LLM resilience", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({
         id: "chatcmpl-after-retry",
         created: 1,
-        model: "gemini-3-flash-preview",
+        model: "test-model",
         choices: [{ index: 0, message: { role: "assistant", content: "Generated" }, finish_reason: "stop" }],
       }), { status: 200 }));
     global.fetch = fetchMock as typeof fetch;

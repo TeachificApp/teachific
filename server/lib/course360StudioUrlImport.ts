@@ -201,7 +201,7 @@ export async function storeStudioImportFile(key: string, path: string, mimeType:
   head.response.destroy();
   if (!/^\d+$/.test(length) || Number(length) !== (await stat(path)).size || contentType !== mimeType) fail("Storage returned inconsistent import byte/MIME metadata.", "PRECONDITION_FAILED");
   let url = stored.url;
-  if (!url.startsWith("/manus-storage/")) {
+  if (!url.startsWith("/manus-storage/") && !url.startsWith("/storage/")) {
     const canonical = new URL(url);
     if (decodeURIComponent(canonical.pathname).endsWith(`/${key}`)) canonical.search = "";
     url = canonical.toString();

@@ -2,14 +2,11 @@ import { TRPCError } from "@trpc/server";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ENV } from "./_core/env";
+import { isObjectStorageConfigured } from "./storage";
 import { storeStudioFile, resolveStudioStorage, assertStudioRegistrationUrl, requestStudioStorage } from "./lib/course360StudioStorage";
 import { verifyCreatorImageBytes, type CreatorVerifiedImage } from "./course360CreatorImageBytes";
 export function creatorImageStorageStatus() {
-  const aws = !!(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY && process.env.AWS_REGION && process.env.AWS_S3_BUCKET);
-  if (aws) return true;
-  if (!ENV.forgeApiUrl || !ENV.forgeApiKey) return false;
-  try { const u = new URL(ENV.forgeApiUrl); return u.protocol === "https:" && !u.username && !u.password && !u.search && !u.hash && (!u.port || u.port === "443"); } catch { return false; }
+  return isObjectStorageConfigured();
 }
 function fail(message: string): never { throw new TRPCError({ code: "PRECONDITION_FAILED", message }); }
 /** Never takes a caller/provider URL. New random key, own temporary file, and exact stored-byte verification. */
@@ -36,7 +33,7 @@ export async function saveCreatorOwnedImageBytes(orgId: number, key: string, ima
       if (count !== image.bytes.length || !Buffer.concat(parts).equals(image.bytes)) fail("Stored image bytes do not match the actual generated image.");
     } finally { signal.removeEventListener("abort", abort); response.destroy(); }
     let url = stored.url;
-    if (!url.startsWith("/manus-storage/")) { const u = new URL(url); if (decodeURIComponent(u.pathname).endsWith(`/${key}`)) u.search = ""; url = u.toString(); }
+    if (!url.startsWith("/manus-storage/") && !url.startsWith("/storage/")) { const u = new URL(url); if (decodeURIComponent(u.pathname).endsWith(`/${key}`)) u.search = ""; url = u.toString(); }
     return { key, url, size: count, mimeType: image.mimeType };
   } finally { await rm(directory, { recursive: true, force: true }); }
 }

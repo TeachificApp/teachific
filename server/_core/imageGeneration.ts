@@ -1,22 +1,17 @@
 /**
- * Image generation helper using internal ImageService
+ * Image generation via the OpenAI Images API.
  *
  * Example usage:
  *   const { url: imageUrl } = await generateImage({
  *     prompt: "A serene landscape with mountains"
  *   });
  *
- * For editing:
- *   const { url: imageUrl } = await generateImage({
- *     prompt: "Add a rainbow to this landscape",
- *     originalImages: [{
- *       url: "https://example.com/original.jpg",
- *       mimeType: "image/jpeg"
- *     }]
- *   });
+ * Required: OPENAI_API_KEY. Optional: OPENAI_IMAGE_MODEL, OPENAI_IMAGE_SIZE.
+ * `originalImages` (image editing) is accepted for compatibility but ignored.
  */
 import { storagePut } from "server/storage";
-import { ENV } from "./env";
+import { resolveCourse360ChatConfiguration } from "../lib/course360AiProviderConfig";
+import { openAiImageRequestBody, openAiImagesEndpoint, readOpenAiImageResult } from "./openaiImages";
 
 export type GenerateImageOptions = {
   prompt: string;
@@ -34,57 +29,36 @@ export type GenerateImageResponse = {
 export async function generateImage(
   options: GenerateImageOptions
 ): Promise<GenerateImageResponse> {
-  if (!ENV.forgeApiUrl) {
-    throw new Error("BUILT_IN_FORGE_API_URL is not configured");
-  }
-  if (!ENV.forgeApiKey) {
-    throw new Error("BUILT_IN_FORGE_API_KEY is not configured");
+  const configuration = resolveCourse360ChatConfiguration();
+  if (!configuration) {
+    throw new Error("OPENAI_API_KEY is not configured");
   }
 
-  // Build the full URL by appending the service path to the base URL
-  const baseUrl = ENV.forgeApiUrl.endsWith("/")
-    ? ENV.forgeApiUrl
-    : `${ENV.forgeApiUrl}/`;
-  const fullUrl = new URL(
-    "images.v1.ImageService/GenerateImage",
-    baseUrl
-  ).toString();
-
-  const response = await fetch(fullUrl, {
+  const response = await fetch(openAiImagesEndpoint(), {
     method: "POST",
+    signal: AbortSignal.timeout(120_000),
     headers: {
       accept: "application/json",
       "content-type": "application/json",
-      "connect-protocol-version": "1",
-      authorization: `Bearer ${ENV.forgeApiKey}`,
+      authorization: `Bearer ${configuration.key}`,
     },
-    body: JSON.stringify({
-      prompt: options.prompt,
-      original_images: options.originalImages || [],
-    }),
+    body: JSON.stringify(openAiImageRequestBody(options.prompt)),
   });
 
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
+    const detail = await response.json().catch(() => null) as { error?: { code?: unknown; message?: unknown } } | null;
     throw new Error(
-      `Image generation request failed (${response.status} ${response.statusText})${detail ? `: ${detail}` : ""}`
+      `Image generation request failed (${response.status} ${response.statusText})${detail?.error?.code ? `: ${String(detail.error.code)}` : ""}`
     );
   }
 
-  const result = (await response.json()) as {
-    image: {
-      b64Json: string;
-      mimeType: string;
-    };
-  };
-  const base64Data = result.image.b64Json;
-  const buffer = Buffer.from(base64Data, "base64");
+  const image = readOpenAiImageResult(await response.json());
+  const buffer = Buffer.from(image.b64Json, "base64");
 
-  // Save to S3
   const { url } = await storagePut(
     `generated/${Date.now()}.png`,
     buffer,
-    result.image.mimeType
+    image.mimeType
   );
   return {
     url,

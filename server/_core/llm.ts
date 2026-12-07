@@ -1,18 +1,13 @@
 /**
- * LLM abstraction layer
+ * LLM abstraction layer — OpenAI.
  *
- * Supports two backends, selected automatically by environment variables:
- *
- * 1. OpenAI (for Railway / self-hosted deployments)
- *    Required: OPENAI_API_KEY
- *    Optional: OPENAI_MODEL (default: gpt-4o-mini)
- *
- * 2. Manus built-in LLM (default when running on the Manus platform)
- *    Required: BUILT_IN_FORGE_API_URL, BUILT_IN_FORGE_API_KEY
+ * Required: OPENAI_API_KEY
+ * Optional: OPENAI_MODEL (default: see COURSE360_DEFAULT_OPENAI_MODEL), OPENAI_BASE_URL
  */
 
-import { resolveCourse360ChatConfiguration } from "../lib/course360AiProviderConfig";
+import { resolveCourse360ChatConfiguration, course360ChatModel } from "../lib/course360AiProviderConfig";
 import { getSafeAiProviderErrorCode, getAiProviderNotFoundHelp, readAiProviderChatResponse } from "../lib/course360AiProviderError";
+import { resolveCourse360FileUrlParts } from "../lib/course360AiFileParts";
 
 export type Role = "system" | "user" | "assistant" | "tool" | "function";
 
@@ -35,6 +30,11 @@ export type FileContent = {
     url: string;
     mime_type?: "audio/mpeg" | "audio/wav" | "application/pdf" | "audio/mp4" | "video/mp4";
   };
+};
+
+export type OpenAiFileContent = {
+  type: "file";
+  file: { filename: string; file_data: string };
 };
 
 export type MessageContent = string | TextContent | ImageContent | FileContent;
@@ -124,12 +124,6 @@ export type ResponseFormat =
   | { type: "json_object" }
   | { type: "json_schema"; json_schema: JsonSchema };
 
-// ─── Backend detection ────────────────────────────────────────────────────────
-
-function isOpenAIConfigured(): boolean {
-  return !!process.env.OPENAI_API_KEY;
-}
-
 // ─── Shared normalizers ───────────────────────────────────────────────────────
 
 const ensureArray = (
@@ -138,11 +132,12 @@ const ensureArray = (
 
 const normalizeContentPart = (
   part: MessageContent
-): TextContent | ImageContent => {
+): TextContent | ImageContent | OpenAiFileContent => {
   if (typeof part === "string") return { type: "text", text: part };
   if (part.type === "text") return part;
   if (part.type === "image_url") return part;
-  // file_url is Manus-specific; convert to text note for OpenAI
+  if ((part as any).type === "file") return part as unknown as OpenAiFileContent;
+  // Unresolved file_url parts (non-PDF) become a text note.
   if (part.type === "file_url") return { type: "text", text: `[File: ${part.file_url.url}]` };
   throw new Error("Unsupported message content part");
 };
@@ -214,70 +209,34 @@ const normalizeResponseFormat = ({
 
 // ─── OpenAI Backend ───────────────────────────────────────────────────────────
 
-async function invokeOpenAI(params: InvokeParams): Promise<InvokeResult> {
-  const { default: OpenAI } = await import("openai");
-  const configuration = resolveCourse360ChatConfiguration();
-  const client = new OpenAI({ apiKey: configuration?.key, baseURL: configuration?.url.replace(/\/chat\/completions$/, "") });
-  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
-  const {
-    messages, tools, toolChoice, tool_choice,
-    outputSchema, output_schema, responseFormat, response_format, maxTokens, max_tokens,
-  } = params;
+const MAX_RETRY_AFTER_MS = 5_000;
 
-  const normalizedToolChoice = normalizeToolChoice(toolChoice || tool_choice, tools);
-  const normalizedResponseFormat = normalizeResponseFormat({ responseFormat, response_format, outputSchema, output_schema });
-
-  const requestParams: any = {
-    model,
-    messages: messages.map(normalizeMessage) as any,
-    max_tokens: maxTokens ?? max_tokens ?? 4096,
-  };
-  if (tools && tools.length > 0) requestParams.tools = tools;
-  if (normalizedToolChoice) requestParams.tool_choice = normalizedToolChoice;
-  if (normalizedResponseFormat) requestParams.response_format = normalizedResponseFormat;
-
-  const response = await client.chat.completions.create(requestParams);
-  return response as unknown as InvokeResult;
-}
-
-// ─── Manus Built-in LLM Backend ──────────────────────────────────────────────
-
-const resolveManusApiUrl = () =>
-  resolveCourse360ChatConfiguration()?.url ?? "https://forge.manus.im/v1/chat/completions";
-
-const MAX_FORGE_RETRY_AFTER_MS = 5_000;
-
-function getForgeRetryDelayMs(response: Response) {
-  const retryAfterSeconds = Number(response.headers.get("retry-after"));
-  if (!Number.isFinite(retryAfterSeconds) || retryAfterSeconds < 0) return 500;
-  return Math.min(Math.round(retryAfterSeconds * 1_000), MAX_FORGE_RETRY_AFTER_MS);
+function retryDelayMs(response: Response) {
+  const seconds = Number(response.headers.get("retry-after"));
+  if (!Number.isFinite(seconds) || seconds < 0) return 500;
+  return Math.min(Math.round(seconds * 1_000), MAX_RETRY_AFTER_MS);
 }
 
 function temporarilyUnavailableError() {
   return new Error("AI generation is temporarily unavailable. Please try again.");
 }
 
-async function invokeManusLLM(params: InvokeParams): Promise<InvokeResult> {
+async function invokeOpenAI(params: InvokeParams): Promise<InvokeResult> {
   const configuration = resolveCourse360ChatConfiguration();
-  if (!configuration || configuration.backend !== "forge") {
-    throw new Error(
-      "No LLM backend configured. Set OPENAI_API_KEY for OpenAI, or BUILT_IN_FORGE_API_KEY for Manus."
-    );
+  if (!configuration) {
+    throw new Error("No LLM backend configured. Set OPENAI_API_KEY.");
   }
   const {
     messages, tools, toolChoice, tool_choice,
     outputSchema, output_schema, responseFormat, response_format, maxTokens, max_tokens,
   } = params;
 
+  const resolvedMessages = await resolveCourse360FileUrlParts(messages);
   const payload: Record<string, unknown> = {
-    // Kept aligned with the live Manus model catalog. This remains a fast,
-    // cost-conscious default for structured authoring and marketing drafts.
-    model: "gemini-3-flash-preview",
-    messages: messages.map(normalizeMessage),
-    max_tokens: maxTokens ?? max_tokens ?? 32768,
-    thinking: { budget_tokens: 128 },
+    model: course360ChatModel(),
+    messages: resolvedMessages.map(normalizeMessage),
+    max_completion_tokens: maxTokens ?? max_tokens ?? 16384,
   };
-
   if (tools && tools.length > 0) payload.tools = tools;
   const normalizedToolChoice = normalizeToolChoice(toolChoice || tool_choice, tools);
   if (normalizedToolChoice) payload.tool_choice = normalizedToolChoice;
@@ -287,7 +246,7 @@ async function invokeManusLLM(params: InvokeParams): Promise<InvokeResult> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response: Response;
     try {
-      response = await fetch(resolveManusApiUrl(), {
+      response = await fetch(configuration.url, {
         method: "POST",
         redirect: "manual",
         headers: {
@@ -297,7 +256,7 @@ async function invokeManusLLM(params: InvokeParams): Promise<InvokeResult> {
         body: JSON.stringify(payload),
       });
     } catch (error) {
-      console.warn(`[LLM] Forge request failed (${error instanceof Error ? error.name : "unknown error"}).`);
+      console.warn(`[LLM] OpenAI request failed (${error instanceof Error ? error.name : "unknown error"}).`);
       throw temporarilyUnavailableError();
     }
 
@@ -311,17 +270,19 @@ async function invokeManusLLM(params: InvokeParams): Promise<InvokeResult> {
     }
 
     if (response.status === 429 && attempt === 0) {
-      const retryDelayMs = getForgeRetryDelayMs(response);
-      console.warn("[LLM] Forge rate limit received; retrying once.");
-      if (retryDelayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, retryDelayMs));
+      const delay = retryDelayMs(response);
+      await response.body?.cancel().catch(() => undefined);
+      console.warn("[LLM] OpenAI rate limit received; retrying once.");
+      if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay));
       continue;
     }
 
+    // Log only OpenAI's machine-readable error fields, never the body (it can echo prompt content).
+    const detail = await response.json().catch(() => null) as { error?: { code?: unknown; param?: unknown; type?: unknown } } | null;
+    console.warn(`[LLM] OpenAI request failed with status ${response.status} (code=${String(detail?.error?.code ?? "")}, param=${String(detail?.error?.param ?? "")}).`);
     if (response.status === 429) {
       throw new Error("AI generation is temporarily busy. Please try again shortly.");
     }
-
-    console.warn(`[LLM] Forge request failed with status ${response.status}.`);
     throw temporarilyUnavailableError();
   }
 
@@ -331,7 +292,5 @@ async function invokeManusLLM(params: InvokeParams): Promise<InvokeResult> {
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
-  return isOpenAIConfigured()
-    ? invokeOpenAI(params)
-    : invokeManusLLM(params);
+  return invokeOpenAI(params);
 }

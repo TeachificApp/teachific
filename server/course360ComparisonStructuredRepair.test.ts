@@ -129,13 +129,14 @@ describe("catalog request structure and positional complete-copy contract", () =
 });
 
 describe("normal helper forwards structured requests without shared changes", () => {
-  it.each([2, 4, 12])("forwards %i-item page exact schema to the configured Forge transport", async count => {
-    vi.stubEnv("BUILT_IN_FORGE_API_KEY", "synthetic-not-a-credential");
-    vi.stubEnv("BUILT_IN_FORGE_API_URL", "https://synthetic-provider.invalid");
+  it.each([2, 4, 12])("forwards %i-item page exact schema to the configured OpenAI transport", async count => {
+    vi.stubEnv("OPENAI_API_KEY", "synthetic-not-a-credential");
+    vi.stubEnv("OPENAI_MODEL", "owner-configured-model");
+    vi.stubEnv("OPENAI_BASE_URL", "https://synthetic-provider.invalid/v1");
     const syntheticFetch = vi.fn(async (_url: any, init: any) => {
       const wire = JSON.parse(init.body);
-      expect(wire.model).toBe("gemini-3-flash-preview"); expect(wire.max_tokens).toBe(3500);
-      expect(wire.thinking).toEqual({ budget_tokens: 128 });
+      expect(wire.model).toBe("owner-configured-model"); expect(wire.max_completion_tokens).toBe(3500);
+      expect(wire).not.toHaveProperty("thinking");
       expect(wire.response_format.json_schema.strict).toBe(true);
       expect(wire.response_format.json_schema.schema.properties.items).toMatchObject({ minItems: count, maxItems: count });
       assertSchema(pageCopy(count), wire.response_format.json_schema.schema);
@@ -148,8 +149,8 @@ describe("normal helper forwards structured requests without shared changes", ()
     expect(syntheticFetch.mock.calls[0][0]).toBe("https://synthetic-provider.invalid/v1/chat/completions");
     expect(net.connect).not.toHaveBeenCalled();
   });
-  it("forwards structured module schema through Forge without page properties", async () => {
-    vi.stubEnv("BUILT_IN_FORGE_API_KEY", "synthetic-not-a-credential"); vi.stubEnv("BUILT_IN_FORGE_API_URL", "https://synthetic-provider.invalid");
+  it("forwards structured module schema through OpenAI without page properties", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "synthetic-not-a-credential"); vi.stubEnv("OPENAI_BASE_URL", "https://synthetic-provider.invalid");
     const selected = sources(4); const copy = moduleCopy(4);
     vi.stubGlobal("fetch", vi.fn(async (_url: any, init: any) => {
       const wire = JSON.parse(init.body); expect(wire.response_format.json_schema.name).toBe("course360_catalog_module");
@@ -157,18 +158,6 @@ describe("normal helper forwards structured requests without shared changes", ()
       return new Response(JSON.stringify(result(copy)), { headers: { "content-type": "application/json" } });
     }));
     await expect(generateCourse360CatalogComparison(++actor, { items: refs(selected) }, selected)).resolves.toEqual(copy.items.map(item => item.featureBullets));
-  });
-  it("retains explicit OpenAI model and precedence while forwarding strict schema", async () => {
-    vi.stubEnv("OPENAI_API_KEY", "synthetic-openai-not-a-credential"); vi.stubEnv("OPENAI_MODEL", "owner-configured-model"); vi.stubEnv("OPENAI_BASE_URL", "https://synthetic-openai.invalid/v1");
-    vi.stubEnv("BUILT_IN_FORGE_API_KEY", "synthetic-forge-not-a-credential");
-    transport.openaiCreate.mockResolvedValue(result(pageCopy(2)));
-    const selected = sources(2);
-    await generateCourse360CatalogPage(++actor, { title: "Gardening", items: refs(selected) }, selected);
-    expect(transport.openaiConfig).toHaveBeenCalledWith({ apiKey: "synthetic-openai-not-a-credential", baseURL: "https://synthetic-openai.invalid/v1" });
-    const wire = transport.openaiCreate.mock.calls[0][0];
-    expect(wire.model).toBe("owner-configured-model"); expect(wire.max_tokens).toBe(3500);
-    expect(wire.response_format.json_schema.strict).toBe(true); assertSchema(pageCopy(2), wire.response_format.json_schema.schema);
-    expect(fetch).not.toHaveBeenCalled();
   });
   it("denies real transports and starts without inherited provider credentials", async () => {
     expect(process.env.OPENAI_API_KEY).toBeUndefined(); expect(process.env.BUILT_IN_FORGE_API_KEY).toBeUndefined(); expect(process.env.DATABASE_URL).toBeUndefined();

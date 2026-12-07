@@ -1,5 +1,5 @@
 import { invokeLLM, type InvokeParams, type InvokeResult } from "../_core/llm";
-import { resolveCourse360ChatConfiguration } from "./course360AiProviderConfig";
+import { resolveCourse360ChatConfiguration, course360ChatModel } from "./course360AiProviderConfig";
 import { readAiProviderChatResponse, getSafeAiProviderErrorCode, getAiProviderNotFoundHelp } from "./course360AiProviderError";
 import type { Course360SourcePart } from "./course360AiCourseSourceMessage";
 
@@ -7,13 +7,11 @@ import type { Course360SourcePart } from "./course360AiCourseSourceMessage";
 export async function invokeCourse360SourceLLM(params: Omit<InvokeParams, "messages"> & { messages: Array<{ role: "system" | "user"; content: string | Course360SourcePart[] }> }): Promise<InvokeResult> {
   if (params.messages.every(message => typeof message.content === "string")) return invokeLLM(params as InvokeParams);
   const configuration = resolveCourse360ChatConfiguration();
-  if (!configuration) throw new Error("No LLM backend configured. Configure a complete server AI provider URL/key pair.");
-  const openai = configuration.backend === "openai";
+  if (!configuration) throw new Error("No LLM backend configured. Set OPENAI_API_KEY.");
   const payload = {
-    model: openai ? process.env.OPENAI_MODEL || "gpt-4o-mini" : "gemini-3-flash-preview",
+    model: course360ChatModel(),
     messages: params.messages,
-    max_tokens: params.maxTokens ?? params.max_tokens ?? (openai ? 4096 : 32768),
-    ...(!openai ? { thinking: { budget_tokens: 128 } } : {}),
+    max_completion_tokens: params.maxTokens ?? params.max_tokens ?? 16384,
     ...(params.response_format ? { response_format: params.response_format } : {}),
   };
   for (let attempt = 0; attempt < 2; attempt++) {

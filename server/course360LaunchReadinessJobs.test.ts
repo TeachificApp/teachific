@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("./_core/sdk", () => ({ sdk: { authenticateRequest: vi.fn() } }));
 vi.mock("./routes/scormExtractor", () => ({ scormExtractHeartbeatHandler: vi.fn(), scormHealthCheckHandler: vi.fn() }));
 import { course360LaunchReadinessJobHandler, course360LaunchReadinessScormExtract, course360LaunchReadinessScormHealth } from "./lib/course360LaunchReadinessJobs";
-import { sdk } from "./_core/sdk";
 import { scormExtractHeartbeatHandler, scormHealthCheckHandler } from "./routes/scormExtractor";
 function response() { const res: any = { code: 200, body: null, setHeader: vi.fn(), status: vi.fn(code => { res.code = code; return res; }), json: vi.fn(body => { res.body = body; return res; }) }; return res; }
 describe("managed SCORM exact task auth", () => {
@@ -12,10 +10,12 @@ describe("managed SCORM exact task auth", () => {
   it("preserves 202 acceptance but never claims detached extraction completion or returns slugs", async () => { const run = vi.fn(async (_req, res) => { res.status(202).json({ ok: true, accepted: { slug: "private-school", versionId: 42 } }); }), res = response(); await course360LaunchReadinessJobHandler("scorm-extract", { authenticate: async () => ({ isCron: true, taskUid: "expected" }), taskUid: () => "expected", run })({} as any, res); expect(res.code).toBe(202); expect(res.body).toMatchObject({ ok: true, accepted: true, completionVerified: false }); expect(JSON.stringify(res.body)).not.toContain("private-school"); });
   it("sanitizes old raw error/stack and reports missing DB as unavailable", async () => { for (const missingDb of [true, false]) { const res = response(); const run = vi.fn(async (_req, safe) => { if (missingDb) safe.json({ ok: true, skipped: "no-db" }); else safe.status(500).json({ error: "private SQL", stack: "private stack" }); }); await course360LaunchReadinessJobHandler("scorm-health-check", { authenticate: async () => ({ isCron: true, taskUid: "expected" }), taskUid: () => "expected", run })({} as any, res); expect(res.code).toBe(missingDb ? 503 : 500); expect(res.body.error).toBe("managed_job_dependency_failed"); expect(JSON.stringify(res.body)).not.toContain("private"); } });
   it("reports counts not version identities", async () => { const res = response(); await course360LaunchReadinessJobHandler("scorm-health-check", { authenticate: async () => ({ isCron: true, taskUid: "expected" }), taskUid: () => "expected", run: async (_req, safe) => { safe.json({ ok: true, checked: 4, healed: [123], requeued: [456, 789] }); } })({} as any, res); expect(res.body).toMatchObject({ checked: 4, healedCount: 1, requeuedCount: 2 }); expect(res.body).not.toHaveProperty("healed"); });
-  it("actual configured wrappers call retained callbacks with supported SDK identity and matching configuration", async () => {
-    vi.stubEnv("COURSE360_SCORM_EXTRACT_TASK_UID", "extract"); vi.stubEnv("COURSE360_SCORM_HEALTH_CHECK_TASK_UID", "health");
-    vi.mocked(sdk.authenticateRequest).mockResolvedValueOnce({ isCron: true, taskUid: "extract" } as any).mockResolvedValueOnce({ isCron: true, taskUid: "health" } as any);
+  it("actual configured wrappers require the cron secret and then call the retained callbacks", async () => {
+    const secret = "x".repeat(32); vi.stubEnv("COURSE360_CRON_SECRET", secret);
     vi.mocked(scormExtractHeartbeatHandler).mockImplementation(async (_req, res) => { res.json({ ok: true, skipped: "no-pending" }); }); vi.mocked(scormHealthCheckHandler).mockImplementation(async (_req, res) => { res.json({ ok: true, checked: 0 }); });
-    await course360LaunchReadinessScormExtract({} as any, response()); await course360LaunchReadinessScormHealth({} as any, response()); expect(scormExtractHeartbeatHandler).toHaveBeenCalledOnce(); expect(scormHealthCheckHandler).toHaveBeenCalledOnce(); vi.unstubAllEnvs();
+    const denied = response(); await course360LaunchReadinessScormExtract({ headers: { authorization: "Bearer wrong" } } as any, denied); expect(denied.code).toBe(403); expect(scormExtractHeartbeatHandler).not.toHaveBeenCalled();
+    const req = { headers: { authorization: `Bearer ${secret}` } } as any;
+    await course360LaunchReadinessScormExtract(req, response()); await course360LaunchReadinessScormHealth(req, response()); expect(scormExtractHeartbeatHandler).toHaveBeenCalledOnce(); expect(scormHealthCheckHandler).toHaveBeenCalledOnce(); vi.unstubAllEnvs();
   });
+  it("stays closed when no cron secret is configured", async () => { vi.stubEnv("COURSE360_CRON_SECRET", ""); const res = response(); await course360LaunchReadinessScormExtract({ headers: { authorization: "Bearer " } } as any, res); expect(res.code).toBe(403); vi.unstubAllEnvs(); });
 });

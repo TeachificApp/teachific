@@ -1,5 +1,9 @@
 import { TRPCError } from "@trpc/server";
+import { eq } from "drizzle-orm";
+import { users } from "../../drizzle/schema";
+import { getDb } from "../db";
 import { ENV } from "./env";
+import { emailWrapper, sendEmail } from "./email";
 
 export type NotificationPayload = {
   title: string;
@@ -12,16 +16,6 @@ const CONTENT_MAX_LENGTH = 20000;
 const trimValue = (value: string): string => value.trim();
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
-
-const buildEndpointUrl = (baseUrl: string): string => {
-  const normalizedBase = baseUrl.endsWith("/")
-    ? baseUrl
-    : `${baseUrl}/`;
-  return new URL(
-    "webdevtoken.v1.WebDevService/SendNotification",
-    normalizedBase
-  ).toString();
-};
 
 const validatePayload = (input: NotificationPayload): NotificationPayload => {
   if (!isNonEmptyString(input.title)) {
@@ -57,58 +51,49 @@ const validatePayload = (input: NotificationPayload): NotificationPayload => {
   return { title, content };
 };
 
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] ?? c));
+
+/** OWNER_NOTIFICATION_EMAIL, else the platform owner's account email. */
+async function resolveOwnerEmail(): Promise<string | null> {
+  const configured = process.env.OWNER_NOTIFICATION_EMAIL?.trim();
+  if (configured) return configured;
+  try {
+    const db = await getDb();
+    if (!db) return null;
+    const byOpenId = ENV.ownerOpenId
+      ? await db.select({ email: users.email }).from(users).where(eq(users.openId, ENV.ownerOpenId)).limit(1)
+      : [];
+    if (byOpenId[0]?.email) return byOpenId[0].email;
+    const [owner] = await db.select({ email: users.email }).from(users).where(eq(users.role, "site_owner")).limit(1);
+    return owner?.email ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Dispatches a project-owner notification through the Manus Notification Service.
- * Returns `true` if the request was accepted, `false` when the upstream service
- * cannot be reached (callers can fall back to email/slack). Validation errors
- * bubble up as TRPC errors so callers can fix the payload.
+ * Sends a platform-owner notification by email (SendGrid), replacing the old
+ * Manus notification service. Returns `true` if the email was accepted,
+ * `false` otherwise. Validation errors bubble up as TRPC errors.
  */
 export async function notifyOwner(
   payload: NotificationPayload
 ): Promise<boolean> {
   const { title, content } = validatePayload(payload);
-
-  if (!ENV.forgeApiUrl) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Notification service URL is not configured.",
-    });
+  const to = await resolveOwnerEmail();
+  if (!to) {
+    console.warn("[Notification] No owner email configured (set OWNER_NOTIFICATION_EMAIL); skipping.");
+    return false;
   }
-
-  if (!ENV.forgeApiKey) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Notification service API key is not configured.",
-    });
-  }
-
-  const endpoint = buildEndpointUrl(ENV.forgeApiUrl);
-
   try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${ENV.forgeApiKey}`,
-        "content-type": "application/json",
-        "connect-protocol-version": "1",
-      },
-      body: JSON.stringify({ title, content }),
+    return await sendEmail({
+      to: { name: "Course360 owner", email: to },
+      subject: title.slice(0, 200),
+      htmlBody: emailWrapper(`<h2 style="margin:0 0 12px">${escapeHtml(title)}</h2><div style="white-space:pre-wrap">${escapeHtml(content)}</div>`),
     });
-
-    if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      console.warn(
-        `[Notification] Failed to notify owner (${response.status} ${response.statusText})${
-          detail ? `: ${detail}` : ""
-        }`
-      );
-      return false;
-    }
-
-    return true;
   } catch (error) {
-    console.warn("[Notification] Error calling notification service:", error);
+    console.warn("[Notification] Owner email failed:", error instanceof Error ? error.message : error);
     return false;
   }
 }

@@ -76,7 +76,7 @@ export const catalogLandingImageUrlSchema = z
       if (url.username || url.password) return false;
       if (/^https:\/\//.test(value))
         return url.protocol === "https:" && safePublicHost(url.hostname);
-      if (!/^\/(?:manus-storage|media|api\/media)\//.test(value)) return false;
+      if (!/^\/(?:storage|manus-storage|media|api\/media)\//.test(value)) return false;
       return true;
     } catch {
       return false;

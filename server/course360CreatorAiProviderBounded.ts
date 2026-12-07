@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { resolveCourse360ChatConfiguration } from "./lib/course360AiProviderConfig";
+import { resolveCourse360ChatConfiguration, course360ChatModel } from "./lib/course360AiProviderConfig";
 export type CreatorAiProviderRequest = { messages: { role: "system" | "user"; content: string }[]; schema: Record<string, unknown>; maxTokens: number };
 /** Isolated cancellation contract; no shared provider behavior or model changes. */
 export async function invokeCreatorAiConfigured(request: CreatorAiProviderRequest, signal: AbortSignal) {
@@ -8,11 +8,9 @@ export async function invokeCreatorAiConfigured(request: CreatorAiProviderReques
   const url = new URL(config.url);
   if (url.protocol !== "https:" || url.username || url.password) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Creator AI requires a configured HTTPS provider endpoint." });
   if (JSON.stringify(request.messages).length > 24000 || request.maxTokens < 1 || request.maxTokens > 4096) throw new TRPCError({ code: "BAD_REQUEST", message: "AI request exceeds safe limits." });
-  // Match _core/llm exactly: OpenAI's explicit model and Forge's retained configured default.
-  const model = config.backend === "openai" ? process.env.OPENAI_MODEL || "gpt-4o-mini" : "gemini-3-flash-preview";
-  const body = { model, messages: request.messages,
-    ...(config.backend === "openai" && /^gpt-5/.test(model) ? { max_completion_tokens: request.maxTokens } : { max_tokens: request.maxTokens }),
-    ...(config.backend === "forge" ? { thinking: { budget_tokens: 128 } } : {}),
+  // Same model as _core/llm.
+  const body = { model: course360ChatModel(), messages: request.messages,
+    max_completion_tokens: request.maxTokens,
     response_format: { type: "json_schema", json_schema: { name: "creator_draft", strict: true, schema: request.schema } },
   };
   let response: Response;
