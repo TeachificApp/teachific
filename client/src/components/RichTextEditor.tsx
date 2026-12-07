@@ -23,7 +23,7 @@
 
 import { useEditor, EditorContent, Node, mergeAttributes } from "@tiptap/react";
 import { DOMParser as PmDOMParser } from "@tiptap/pm/model";
-import { Mathematics } from "@tiptap/extension-mathematics";
+import { BlockMath, InlineMath } from "@tiptap/extension-mathematics";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import StarterKit from "@tiptap/starter-kit";
@@ -40,7 +40,8 @@ import { Table } from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
-import { mergeEmojiOnlyPlainTextLines, normalizePastedRichTextHtml, plainTextToPasteHtml, shouldFallbackToPlainTextEmojiPaste } from "../../../shared/richTextPasteTransform";
+import { mergeEmojiOnlyPlainTextLines, normalizePastedRichTextHtml, plainTextToPasteHtml, shouldFallbackToPlainTextEmojiPaste, shouldUsePlainTextMathPaste } from "../../../shared/richTextPasteTransform";
+import { normalizeLatex, pastedMathTextToHtml } from "../../../shared/richTextMath";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 
@@ -685,6 +686,22 @@ export function RichTextEditor({
   const [cellBorderColor, setCellBorderColor] = useState("#d1d5db");
   const [mediaStyleOpen, setMediaStyleOpen] = useState(false);
 
+  // Click an equation in the editor to edit its LaTeX (empty input removes it).
+  const editMathNode = (kind: "block" | "inline", current: string, pos: number) => {
+    const ed = editorRef.current;
+    if (!ed || !ed.isEditable) return;
+    const next = window.prompt("Edit equation (LaTeX). Leave empty to remove it.", current ?? "");
+    if (next === null) return;
+    if (!next.trim()) {
+      if (kind === "block") ed.commands.deleteBlockMath({ pos });
+      else ed.commands.deleteInlineMath({ pos });
+      return;
+    }
+    const latex = normalizeLatex(next);
+    if (kind === "block") ed.commands.updateBlockMath({ latex, pos });
+    else ed.commands.updateInlineMath({ latex, pos });
+  };
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -716,7 +733,14 @@ export function RichTextEditor({
       TableRow,
       CustomTableHeader,
       CustomTableCell,
-      Mathematics,
+      BlockMath.configure({
+        katexOptions: { displayMode: true, throwOnError: false },
+        onClick: (node, pos) => editMathNode("block", node.attrs.latex, pos),
+      }),
+      InlineMath.configure({
+        katexOptions: { throwOnError: false },
+        onClick: (node, pos) => editMathNode("inline", node.attrs.latex, pos),
+      }),
     ],
     content: value,
     editable: !disabled,
@@ -735,6 +759,16 @@ export function RichTextEditor({
         const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
         const pastedText = event.clipboardData?.getData("text/plain") ?? "";
         const hasImage = pastedHtml.includes("data:image") || pastedHtml.includes("<img");
+        // AI chat answers (ChatGPT etc.): rebuild LaTeX equations from the plain-text copy when the
+        // HTML copy lost them. HTML that still carries KaTeX/MathML source goes through transformPastedHTML.
+        if (shouldUsePlainTextMathPaste({ pastedHtml, pastedText, hasImage })) {
+          event.preventDefault();
+          const container = document.createElement("div");
+          container.innerHTML = pastedMathTextToHtml(pastedText);
+          const slice = PmDOMParser.fromSchema(view.state.schema).parseSlice(container);
+          view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+          return true;
+        }
         if (shouldFallbackToPlainTextEmojiPaste({ pastedHtml, pastedText, hasImage })) {
           event.preventDefault();
           const container = document.createElement("div");
@@ -1404,11 +1438,11 @@ export function RichTextEditor({
 
           {/* Math / Formula */}
           <ToolbarBtn
-            title="Insert math formula (LaTeX). Wrap inline: $formula$  Block: $$formula$$"
+            title="Insert math equation (LaTeX). Click an equation to edit it."
             active={editor.isActive("math")}
             onClick={() => {
-              // Insert a block math placeholder the user can edit
-              editor.chain().focus().insertContent("$$\\frac{a}{b}$$").run();
+              const latex = window.prompt("Enter a LaTeX equation (e.g. \\frac{a}{b})", "\\frac{a}{b}");
+              if (latex?.trim()) editor.chain().focus().insertBlockMath({ latex: normalizeLatex(latex) }).run();
             }}
           >
             <span className="font-serif font-bold text-xs leading-none select-none" style={{ fontFamily: 'Georgia, serif', letterSpacing: '-0.5px' }}>∑</span>
@@ -1538,6 +1572,11 @@ export function RichTextEditor({
         .rte-content .tiptap .math-node:hover { background: rgba(20,144,150,0.08); }
         .rte-content .tiptap .math-node.ProseMirror-selectednode { background: rgba(20,144,150,0.18); outline: 2px solid #149096; }
         .rte-content .tiptap .math-node.math-block { display: block; text-align: center; margin: 0.75em 0; padding: 0.5em 0; }
+        .rte-content .tiptap .tiptap-mathematics-render { border-radius: 3px; }
+        .rte-content .tiptap .tiptap-mathematics-render--editable { cursor: pointer; }
+        .rte-content .tiptap .tiptap-mathematics-render--editable:hover { background: rgba(20,144,150,0.08); }
+        .rte-content .tiptap .ProseMirror-selectednode.tiptap-mathematics-render { background: rgba(20,144,150,0.18); outline: 2px solid #149096; }
+        .rte-content .tiptap div[data-type="block-math"] { margin: 0.75em 0; overflow-x: auto; }
       `}</style>
 
       {/* ── Dialogs ── */}

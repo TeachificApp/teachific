@@ -4,13 +4,15 @@
  * Usage: dangerouslySetInnerHTML={{ __html: sanitize(html) }}
  */
 import DOMPurify from "dompurify";
-import { normalizeAuthoredHtmlLinks } from "./course360AuthoredHtmlLinks";
+import { normalizeAuthoredHtmlLinksOnly } from "./course360AuthoredHtmlLinks";
+import { renderAuthoredMath } from "./renderAuthoredMath";
 
 /** Sanitize an HTML string for safe rendering with dangerouslySetInnerHTML. */
 export const sanitize = (html: string | null | undefined): string => {
   if (!html) return "";
   if (typeof window === "undefined") return html; // SSR fallback
-  return DOMPurify.sanitize(normalizeAuthoredHtmlLinks(html), { USE_PROFILES: { html: true } });
+  // Math is rendered after sanitizing: KaTeX output is generated locally from escaped LaTeX.
+  return renderAuthoredMath(DOMPurify.sanitize(normalizeAuthoredHtmlLinksOnly(html), { USE_PROFILES: { html: true } }));
 };
 
 /** Sanitize CSS for use in <style> tags — strips everything except valid CSS. */

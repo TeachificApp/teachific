@@ -1,3 +1,5 @@
+import { hasExplicitMathDelimiters, normalizeLatex, splitTextWithMath, textHasPastedMath } from "./richTextMath";
+
 const NON_STANDARD_ATTRS = ["containerstyle", "wrapperstyle", "containerStyle", "wrapperStyle"];
 const BANNED_ATTR_PREFIXES = ["data-mce", "data-stringify", "data-sheets"];
 const CHATGPT_ATTRS = ["data-start", "data-end", "data-is-only-node", "data-is-last-node"];
@@ -76,16 +78,57 @@ function mergeEmojiOnlyBlocks(doc: Document) {
   }
 }
 
+function createMathNode(doc: Document, latex: string, isBlock: boolean) {
+  const node = doc.createElement(isBlock ? "div" : "span");
+  node.setAttribute("data-type", isBlock ? "block-math" : "inline-math");
+  node.setAttribute("data-latex", normalizeLatex(latex));
+  return node;
+}
+
+/**
+ * ChatGPT/KaTeX HTML carries each equation twice: hidden MathML (with the LaTeX source in an
+ * <annotation>) and a visual `.katex-html` copy. Replace the whole KaTeX wrapper with one
+ * TipTap math node so the visual copy never leaks in as fragmented text.
+ */
 function convertMathMlToTipTap(doc: Document) {
   doc.body.querySelectorAll<HTMLElement>("math").forEach((math) => {
+    if (!math.isConnected) return;
     const latex = math.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim() ?? "";
     if (!latex) return;
-    const isBlock = math.getAttribute("display") === "block" || math.closest(".math-display, .katex-display, [data-display='block']") !== null;
-    const replacement = doc.createElement(isBlock ? "div" : "span");
-    replacement.setAttribute("data-type", isBlock ? "block-math" : "inline-math");
-    replacement.setAttribute("data-latex", latex);
-    (math.closest(".math, .math-inline, .math-display") ?? math).replaceWith(replacement);
+    const display = math.closest(".katex-display, .math-display, [data-display='block']");
+    const isBlock = math.getAttribute("display") === "block" || display !== null;
+    const wrapper = display ?? math.closest(".katex, .math, .math-inline") ?? math;
+    wrapper.replaceWith(createMathNode(doc, latex, isBlock));
   });
+  // Visual-only KaTeX output with no MathML source left: drop the duplicate glyph soup.
+  doc.body.querySelectorAll(".katex-html[aria-hidden='true']").forEach((element) => element.remove());
+}
+
+/** Turn \[…\], \(…\) and $$…$$ typed out as text inside HTML into math nodes. */
+function convertDelimitedMathText(doc: Document) {
+  const walker = doc.createTreeWalker(doc.body, 4 /* NodeFilter.SHOW_TEXT */);
+  const textNodes: Text[] = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+  for (const textNode of textNodes) {
+    const value = textNode.nodeValue ?? "";
+    if (!hasExplicitMathDelimiters(value) || textNode.parentElement?.closest("code, pre, [data-latex]")) continue;
+    const fragment = doc.createDocumentFragment();
+    for (const part of splitTextWithMath(value)) {
+      if (part.type === "text") fragment.appendChild(doc.createTextNode(part.value));
+      else fragment.appendChild(createMathNode(doc, part.latex, part.type === "block"));
+    }
+    textNode.replaceWith(fragment);
+  }
+}
+
+/**
+ * Prefer rebuilding from plain text when the clipboard HTML lost the LaTeX source (e.g. ChatGPT's
+ * markdown escaping turned \[ … \] into [ … ]) but the plain text still has recognizable math.
+ */
+export function shouldUsePlainTextMathPaste({ pastedHtml, pastedText, hasImage }: { pastedHtml: string; pastedText: string; hasImage: boolean }) {
+  if (hasImage || !pastedText.trim()) return false;
+  if (/application\/x-tex/.test(pastedHtml)) return false;
+  return textHasPastedMath(pastedText);
 }
 
 /** Normalize paste-only external markup before TipTap parses it. */
@@ -94,6 +137,7 @@ export function normalizePastedRichTextHtml(html: string): string {
   try {
     const doc = new DOMParser().parseFromString(html, "text/html");
     convertMathMlToTipTap(doc);
+    convertDelimitedMathText(doc);
     doc.body.querySelectorAll("*").forEach((element) => {
       NON_STANDARD_ATTRS.forEach((attr) => element.removeAttribute(attr));
       CHATGPT_ATTRS.forEach((attr) => element.removeAttribute(attr));

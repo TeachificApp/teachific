@@ -6,6 +6,7 @@
  *         progress bar, and a Mark Complete button (bottom-right).
  * Admin extras: WYSIWYG lesson content block editor + student preview toggle.
  */
+import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import { CustomVideoPlayer } from "@/components/CustomVideoPlayer";
 import { useParams, useLocation, useSearch } from "wouter";
@@ -2268,14 +2269,14 @@ export default function CoursePlayer() {
                   {/* ── Text below video (video_text) — only show if no content blocks override ── */}
                   {lessonData.type === "video_text" && lessonData.videoContent && contentBlocks.length === 0 && (
                     <div className="bg-gray-50 rounded-xl border border-gray-200 p-5 mb-5">
-                      <div className="prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: lessonData.videoContent }} />
+                      <div className="prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(lessonData.videoContent) }} />
                     </div>
                   )}
 
                   {/* ── Text lesson — only show if no content blocks override ── */}
                   {lessonData.type === "text" && lessonData.content && contentBlocks.length === 0 && (
                     <div className="bg-gray-50 rounded-xl border border-gray-200 p-5 mb-5">
-                      <div className="prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: lessonData.content }} />
+                      <div className="prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(lessonData.content) }} />
                     </div>
                   )}
 
