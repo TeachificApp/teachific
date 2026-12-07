@@ -23,6 +23,7 @@ import blueprintPurchaseWebhookRouter from "../blueprintPurchaseWebhook";
 import { registerEmailTrackingRoutes } from "../routes/emailTrackingRoutes";
 import processRichTextHtmlRouter from "../processRichTextHtmlRoute";
 import reconstructMathRouter from "../reconstructMathRoute";
+import rehostPastedImagesRouter from "../rehostPastedImagesRoute";
 import uploadCourseImageRouter from "../uploadCourseImageRoute";
 import uploadAiGenerationSourceRouter from "../routes/uploadAiGenerationSource";
 import { handleScheduledEmailCampaignSend } from "../routers/emailCampaignRouter";
@@ -248,6 +249,9 @@ async function startServer() {
 
   // Rich-text HTML processing — uploads embedded base64 images to S3
   app.use("/api/process-rich-text-html", processRichTextHtmlRouter);
+
+  // Pasted images (ChatGPT etc.) — copies remote and base64 images into our own storage
+  app.use("/api/rehost-pasted-images", rehostPastedImagesRouter);
 
   // Math equation reconstruction — uses LLM to convert ChatGPT plain-text equations to LaTeX
   app.use("/api/reconstruct-math", reconstructMathRouter);
