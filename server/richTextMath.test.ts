@@ -81,3 +81,21 @@ describe("stored and styled math", () => {
     expect(out).toContain('<span data-type="inline-math" data-latex="\\varepsilon"></span> = Strain, see (Figure 2)');
   });
 });
+
+describe("equation pictures vs real pictures", () => {
+  it("turns equation images into editable math but keeps real pictures", async () => {
+    const { pastedHtmlHasRealImages, pastedHtmlHasContent } = await import("../shared/richTextPasteTransform");
+    const out = normalizePastedRichTextHtml(
+      '<p>Strain <img class="mwe-math-fallback-image-inline" alt="{\\displaystyle \\varepsilon }" src="https://wikimedia.org/api/rest_v1/media/math/render/svg/abc"> is</p>' +
+      '<p><img src="https://latex.codecogs.com/png.latex?\\frac{L-L_0}{L_0}"></p>' +
+      '<p><img src="https://files.oaiusercontent.com/heart.png" alt="Echo view of the heart"></p>',
+    );
+    expect(out).toContain('Strain <span data-type="inline-math" data-latex="\\varepsilon"></span> is');
+    expect(out).toContain('<div data-type="block-math" data-latex="\\frac{L-L_0}{L_0}"></div>');
+    expect(out).toContain('<img src="https://files.oaiusercontent.com/heart.png" alt="Echo view of the heart">');
+    expect(pastedHtmlHasRealImages(out)).toBe(true);
+    expect(pastedHtmlHasRealImages(normalizePastedRichTextHtml('<p><img alt="x^2" class="math" src="https://x.test/m.png"></p>'))).toBe(false);
+    expect(pastedHtmlHasContent('<div data-type="block-math" data-latex="x"></div>')).toBe(true);
+    expect(pastedHtmlHasContent('<img src="https://x.test/photo.png">')).toBe(false);
+  });
+});

@@ -40,7 +40,7 @@ import { Table } from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
-import { mergeEmojiOnlyPlainTextLines, normalizePastedRichTextHtml, plainTextToPasteHtml, shouldFallbackToPlainTextEmojiPaste, shouldUsePlainTextMathPaste, upgradeMathTextInHtml } from "../../../shared/richTextPasteTransform";
+import { mergeEmojiOnlyPlainTextLines, normalizePastedRichTextHtml, plainTextToPasteHtml, shouldFallbackToPlainTextEmojiPaste, shouldUsePlainTextMathPaste, upgradeMathTextInHtml, pastedHtmlHasRealImages, pastedHtmlHasContent } from "../../../shared/richTextPasteTransform";
 import { normalizeLatex, pastedMathTextToHtml } from "../../../shared/richTextMath";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
@@ -778,7 +778,14 @@ export function RichTextEditor({
       handlePaste: (view, event) => {
         const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
         const pastedText = event.clipboardData?.getData("text/plain") ?? "";
-        const hasImage = pastedHtml.includes("data:image") || pastedHtml.includes("<img");
+        // Equation pictures (Wikipedia, CodeCogs, Docs…) are turned into editable math by the
+        // normalizer, so only real pictures count as images from here on.
+        const normalizedPastedHtml = pastedHtml ? normalizePastedRichTextHtml(pastedHtml) : "";
+        const hasImage = pastedHtmlHasRealImages(normalizedPastedHtml);
+        const clipboardHasImageFile = Array.from(event.clipboardData?.items ?? []).some(item => item.type.startsWith("image/"));
+        // Some apps also put a screenshot of the whole selection on the clipboard: when there is real
+        // text or an equation, never let that picture replace the editable content.
+        const htmlHasContent = pastedHtmlHasContent(normalizedPastedHtml) || Boolean(pastedText.trim() && !hasImage && pastedHtml);
         // AI chat answers (ChatGPT etc.): rebuild LaTeX equations from the plain-text copy when the
         // HTML copy lost them. HTML that still carries KaTeX/MathML source goes through transformPastedHTML.
         if (shouldUsePlainTextMathPaste({ pastedHtml, pastedText, hasImage })) {
@@ -799,12 +806,11 @@ export function RichTextEditor({
         }
         // Pasted images (ChatGPT, web pages, base64): copy them into our own storage so they never
         // break when the source link expires. A lone copied image with file bytes uses the upload below.
-        const clipboardHasImageFile = Array.from(event.clipboardData?.items ?? []).some(item => item.type.startsWith("image/"));
-        const pastedHtmlHasText = Boolean(new DOMParser().parseFromString(pastedHtml, "text/html").body.textContent?.trim());
-        const hasRemoteImage = /<img\b[^>]*\bsrc=["']https?:\/\//i.test(pastedHtml);
-        if (pastedHtml.includes("data:image") || (hasRemoteImage && (!clipboardHasImageFile || pastedHtmlHasText))) {
+        const hasRemoteImage = /<img\b[^>]*\bsrc=["']https?:\/\//i.test(normalizedPastedHtml);
+        const hasDataImage = /<img\b[^>]*\bsrc=["']data:image/i.test(normalizedPastedHtml);
+        if (hasDataImage || (hasRemoteImage && (!clipboardHasImageFile || htmlHasContent))) {
           event.preventDefault();
-          const normalizedHtml = normalizePastedRichTextHtml(pastedHtml);
+          const normalizedHtml = normalizedPastedHtml;
           const toastId = toast.loading("Copying pasted images to your storage...");
           fetch("/api/rehost-pasted-images", {
             method: "POST",
@@ -825,7 +831,7 @@ export function RichTextEditor({
           return true;
         }
         const items = event.clipboardData?.items;
-        if (!items) return false;
+        if (!items || htmlHasContent) return false;
         for (const item of Array.from(items)) {
           if (item.type.startsWith("image/")) {
             event.preventDefault();

@@ -93,6 +93,43 @@ function createMathNode(doc: Document, latex: string, isBlock: boolean, source?:
   return node;
 }
 
+const MATH_IMAGE_SRC = /(?:latex\.codecogs\.com|codecogs\.com\/(?:png|svg|gif)\.latex|chart\.googleapis\.com\/chart\?.*cht=tx|wikimedia\.org\/api\/rest_v1\/media\/math|\/math\/render\/|mathurl|quicklatex|latex2png|i\.upmath\.me)/i;
+
+function looksLikeLatexSource(text: string): boolean {
+  return /\\[a-zA-Z]+/.test(text) || /[_^]\{/.test(text) || /^[A-Za-z0-9\s+\-*/=().,_^{}]+$/.test(text) && /[_^=]/.test(text);
+}
+
+/** LaTeX behind an equation picture (Wikipedia, CodeCogs, Google Docs, MathJax fallbacks), if any. */
+export function latexFromMathImage(img: HTMLImageElement): string | null {
+  const explicit = img.getAttribute("data-latex") ?? img.getAttribute("data-tex") ?? img.getAttribute("data-equation") ?? img.getAttribute("data-math");
+  if (explicit?.trim()) return explicit.trim();
+  const className = img.getAttribute("class") ?? "";
+  const src = img.getAttribute("src") ?? "";
+  const alt = (img.getAttribute("alt") ?? "").trim().replace(/^\{\\displaystyle\s*([\s\S]*)\}$/, "$1").replace(/^\$+|\$+$/g, "").trim();
+  const isMathImage = /\b(?:mwe-math|math|latex|katex|mathjax|tex|equation|formula)\b/i.test(className) || MATH_IMAGE_SRC.test(src);
+  if (isMathImage && alt) return alt;
+  if (isMathImage && /\?/.test(src)) {
+    try {
+      const query = decodeURIComponent(src.slice(src.indexOf("?") + 1)).replace(/^chl=|.*[?&]chl=/, "").replace(/&.*$/, "");
+      if (query.trim()) return query.trim();
+    } catch { /* fall through */ }
+  }
+  if (alt && looksLikeLatexSource(alt) && /\\[a-zA-Z]+/.test(alt)) return alt;
+  return null;
+}
+
+/** Equations that arrive as pictures become editable math, so only real pictures stay images. */
+function convertMathImagesToTipTap(doc: Document) {
+  doc.body.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
+    const latex = latexFromMathImage(img);
+    if (!latex) return;
+    const parent = img.parentElement;
+    const alone = parent !== null && /^(P|DIV|CENTER|FIGURE|DD)$/.test(parent.tagName) && !parent.textContent?.trim() && parent.querySelectorAll("img").length === 1;
+    const isBlock = alone || /display|block/i.test(img.getAttribute("class") ?? "");
+    img.replaceWith(createMathNode(doc, latex, isBlock));
+  });
+}
+
 /**
  * ChatGPT/KaTeX HTML carries each equation twice: hidden MathML (with the LaTeX source in an
  * <annotation>) and a visual `.katex-html` copy. Replace the whole KaTeX wrapper with one
@@ -166,12 +203,25 @@ export function shouldUsePlainTextMathPaste({ pastedHtml, pastedText, hasImage }
   return textHasPastedMath(pastedText);
 }
 
+/** True when pasted HTML holds real pictures (not equation images, which become editable math). */
+export function pastedHtmlHasRealImages(normalizedHtml: string): boolean {
+  return /<img\b/i.test(normalizedHtml);
+}
+
+/** True when the clipboard HTML carries real content (text or equations), not just a copied picture. */
+export function pastedHtmlHasContent(normalizedHtml: string): boolean {
+  if (!normalizedHtml.trim()) return false;
+  if (/data-type="(?:block|inline)-math"/.test(normalizedHtml)) return true;
+  return Boolean(new DOMParser().parseFromString(normalizedHtml, "text/html").body.textContent?.trim());
+}
+
 /** Normalize paste-only external markup before TipTap parses it. */
 export function normalizePastedRichTextHtml(html: string): string {
   if (!html.trim()) return html;
   try {
     const doc = new DOMParser().parseFromString(html, "text/html");
     convertMathMlToTipTap(doc);
+    convertMathImagesToTipTap(doc);
     convertDelimitedMathText(doc);
     doc.body.querySelectorAll("*").forEach((element) => {
       NON_STANDARD_ATTRS.forEach((attr) => element.removeAttribute(attr));
