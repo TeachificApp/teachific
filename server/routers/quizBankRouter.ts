@@ -713,7 +713,6 @@ export const quizBankRouter = router({
       };
 
       const response = await invokeLLM({
-        model: sourceFiles.length ? "gemini-3-flash-preview" : "gpt-5-mini",
         messages: [
           {
             role: "system",

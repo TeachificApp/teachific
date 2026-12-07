@@ -5,7 +5,6 @@ import { course360LaunchAuthTestDb } from "./course360LaunchAuthTestDb";
 import { course360AuthSessions as sessions } from "./course360LaunchAuthTables";
 import { sdk } from "../_core/sdk";
 import { ENV } from "../_core/env";
-import { registerOAuthRoutes } from "../_core/oauth";
 import { revokeCourse360UserSessions } from "./course360LaunchAuth";
 const dependencies = vi.hoisted(() => ({ db: null as any, provider: vi.fn(), upsert: vi.fn(), createOrg: vi.fn(), member: vi.fn() }));
 vi.mock("axios", () => ({ default: { create: () => ({ post: dependencies.provider }) } }));
@@ -35,14 +34,9 @@ describe("Course360 launch isolated residual scaffold sessions", () => {
     await expect(sdk.authenticateRequest(req(await legacy("unknown-customer")))).rejects.toThrow("User not found");
     expect(dependencies.provider).not.toHaveBeenCalled(); expect(dependencies.upsert).not.toHaveBeenCalled();
   });
-  it("approved cron JWT still goes through dedicated provider JWT/task verification without DB provisioning", async () => {
-    dependencies.provider.mockResolvedValue({ data: { openId: "cron_fixture", taskUid: "approved-task", name: "Scheduled fixture" } });
-    const user = await sdk.authenticateRequest(req(await legacy("cron_fixture")));
-    expect(user).toMatchObject({ id: -1, isCron: true, taskUid: "approved-task" }); expect(dependencies.provider).toHaveBeenCalledTimes(1); expect(dependencies.upsert).not.toHaveBeenCalled();
-  });
-  it("cron JWT without task authority fails", async () => {
-    dependencies.provider.mockResolvedValue({ data: { openId: "cron_fixture" } });
-    await expect(sdk.authenticateRequest(req(await legacy("cron_fixture")))).rejects.toThrow("task_uid");
+  it("retired Manus cron JWTs are no longer special: a cron_ session is just an unknown user", async () => {
+    await expect(sdk.authenticateRequest(req(await legacy("cron_fixture")))).rejects.toThrow("User not found");
+    expect(dependencies.provider).not.toHaveBeenCalled(); expect(dependencies.upsert).not.toHaveBeenCalled();
   });
   it("impersonation is retained only with current platform authority", async () => {
     const token = await sdk.createImpersonationToken("fixture_8", "Fixture", "fixture_7");
@@ -65,28 +59,12 @@ describe("Course360 launch isolated residual scaffold sessions", () => {
   });
 });
 
-describe("Course360 launch OAuth callback isolation", () => {
-  function callback() { let handler: any; registerOAuthRoutes({ get: (_path: string, value: any) => { handler = value; } } as any); return handler; }
-  function response() { const res: any = { status: vi.fn(() => res), json: vi.fn(), redirect: vi.fn(), cookie: vi.fn() }; return res; }
-  const request = () => ({ hostname: "course360.app", protocol: "https", headers: {}, query: { code: "synthetic-code", state: Buffer.from("https://course360.app/api/oauth/callback").toString("base64") } } as any);
-  it("alternate customer callback cannot upsert or create a free personal workspace", async () => {
-    dependencies.provider.mockResolvedValueOnce({ data: { accessToken: "synthetic-only" } }).mockResolvedValueOnce({ data: { openId: "new-customer", name: "Synthetic", email: "new@example.test" } });
-    const res = response(); await callback()(request(), res);
-    expect(res.redirect).toHaveBeenCalledWith(302, "/login?error=use_course360_signin"); expect(res.cookie).not.toHaveBeenCalled(); expect(dependencies.upsert).not.toHaveBeenCalled(); expect(dependencies.createOrg).not.toHaveBeenCalled(); expect(dependencies.member).not.toHaveBeenCalled();
-  });
-  it("existing configured platform owner retains operational callback without identity mutation", async () => {
-    dependencies.provider.mockResolvedValueOnce({ data: { accessToken: "synthetic-only" } }).mockResolvedValueOnce({ data: { openId: "fixture_7", name: "Changed provider name", email: "changed@example.test" } });
-    const res = response(); await callback()(request(), res);
-    expect(res.cookie).toHaveBeenCalledWith("app_session_id", expect.any(String), expect.objectContaining({ httpOnly: true, secure: true })); expect(res.redirect).toHaveBeenCalledWith(302, "/");
-    expect(db.rows(users)[0].email).toBe("user7@example.test"); expect(dependencies.upsert).not.toHaveBeenCalled();
-  });
-  it("configured owner identifier without an existing platform owner cannot bootstrap privilege", async () => {
-    db.rows(users)[0].role = "user";
-    dependencies.provider.mockResolvedValueOnce({ data: { accessToken: "synthetic-only" } }).mockResolvedValueOnce({ data: { openId: "fixture_7" } });
-    const res = response(); await callback()(request(), res); expect(res.status).toHaveBeenCalledWith(403); expect(res.cookie).not.toHaveBeenCalled();
-  });
-  it("foreign callback state fails before provider exchange", async () => {
-    const requestValue = request(); requestValue.query.state = Buffer.from("https://evil.example/api/oauth/callback").toString("base64");
-    const res = response(); await callback()(requestValue, res); expect(res.status).toHaveBeenCalledWith(400); expect(dependencies.provider).not.toHaveBeenCalled();
+describe("Course360 retired Manus OAuth callback", () => {
+  it("only redirects to Course360 sign-in and never issues a session", async () => {
+    const { readFileSync } = await import("node:fs");
+    const index = readFileSync(new URL("../_core/index.ts", import.meta.url), "utf8");
+    expect(index).toContain('app.get("/api/oauth/callback", (_req, res) => { res.redirect(302, "/login"); });');
+    expect(index).not.toContain("registerOAuthRoutes");
   });
 });
+

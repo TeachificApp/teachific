@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { sdk } from "../_core/sdk";
+import { isAuthorizedCronRequest } from "../_core/cronAuth";
 import { scormExtractHeartbeatHandler, scormHealthCheckHandler } from "../routes/scormExtractor";
 
 type Job = "scorm-extract" | "scorm-health-check";
@@ -36,11 +36,17 @@ export function course360LaunchReadinessJobHandler(job: Job, deps: {
     catch { if (!res.headersSent) res.status(500).json({ error: "managed_job_failed", job }); }
   };
 }
+/** Shared-secret cron identity (replaces the Manus managed-job JWT). */
+async function authenticateCron(req: Request): Promise<JobIdentity> {
+  if (!isAuthorizedCronRequest(req)) throw new Error("cron secret required");
+  return { isCron: true, taskUid: "course360-cron" };
+}
+const cronTaskUid = () => (process.env.COURSE360_CRON_SECRET?.trim() ? "course360-cron" : undefined);
 export const course360LaunchReadinessScormExtract = course360LaunchReadinessJobHandler("scorm-extract", {
-  authenticate: req => sdk.authenticateRequest(req), taskUid: () => process.env.COURSE360_SCORM_EXTRACT_TASK_UID,
+  authenticate: authenticateCron, taskUid: cronTaskUid,
   run: scormExtractHeartbeatHandler,
 });
 export const course360LaunchReadinessScormHealth = course360LaunchReadinessJobHandler("scorm-health-check", {
-  authenticate: req => sdk.authenticateRequest(req), taskUid: () => process.env.COURSE360_SCORM_HEALTH_CHECK_TASK_UID,
+  authenticate: authenticateCron, taskUid: cronTaskUid,
   run: scormHealthCheckHandler,
 });

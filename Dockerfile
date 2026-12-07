@@ -18,16 +18,12 @@ COPY . .
 ARG VITE_APP_ID
 ARG VITE_APP_TITLE
 ARG VITE_APP_LOGO
-ARG VITE_OAUTH_PORTAL_URL
-ARG VITE_FRONTEND_FORGE_API_KEY
-ARG VITE_FRONTEND_FORGE_API_URL
+ARG VITE_GOOGLE_MAPS_API_KEY
 ARG VITE_STRIPE_PUBLISHABLE_KEY
 ENV VITE_APP_ID=$VITE_APP_ID \
     VITE_APP_TITLE=$VITE_APP_TITLE \
     VITE_APP_LOGO=$VITE_APP_LOGO \
-    VITE_OAUTH_PORTAL_URL=$VITE_OAUTH_PORTAL_URL \
-    VITE_FRONTEND_FORGE_API_KEY=$VITE_FRONTEND_FORGE_API_KEY \
-    VITE_FRONTEND_FORGE_API_URL=$VITE_FRONTEND_FORGE_API_URL \
+    VITE_GOOGLE_MAPS_API_KEY=$VITE_GOOGLE_MAPS_API_KEY \
     VITE_STRIPE_PUBLISHABLE_KEY=$VITE_STRIPE_PUBLISHABLE_KEY
 RUN NODE_ENV=production corepack pnpm build
 
@@ -45,5 +41,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches/ ./patches/
 RUN corepack pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/dist ./dist
+# One-time Manus storage copy (run by setting MANUS_STORAGE_MIGRATION; see docs/LEAVING_MANUS.md)
+COPY scripts/migrate-manus-storage.mjs ./scripts/migrate-manus-storage.mjs
 EXPOSE 3000
 CMD ["node", "dist/index.js"]

@@ -27,9 +27,9 @@ import { uploadISpringImagesFromZip, rewriteStorageRefs } from "./lib/iSpringIma
 
 // CDN URLs for the pre-built Teachific templates
 const TEMPLATE_ZIP_URL =
-  "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/TeachificQuizImportTemplate_a611ae1e.zip";
+  "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/TeachificQuizImportTemplate_a611ae1e.zip";
 const TEMPLATE_XLSX_URL =
-  "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/QuizImportTemplate_ad09d65c.xlsx";
+  "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/QuizImportTemplate_ad09d65c.xlsx";
 
 const router = express.Router();
 // Accept up to 3 GB for ZIP files with media

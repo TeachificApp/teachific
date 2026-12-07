@@ -76,7 +76,7 @@ export function course360CatalogPublicImageUrl(value: unknown): string | undefin
   if (typeof value !== "string" || !catalogLandingImageUrlSchema.safeParse(value).success) return undefined;
   const url = value.trim();
   if (/[?&](?:token|signature|x-amz-|x-goog-|key|expires|credential)/i.test(url)) return undefined;
-  if (url.startsWith("/") && (!/^\/(?:manus-storage|media|api\/media)\/[A-Za-z0-9][A-Za-z0-9/_%.-]*$/.test(url) || url.includes(".."))) return undefined;
+  if (url.startsWith("/") && (!/^\/(?:storage|manus-storage|media|api\/media)\/[A-Za-z0-9][A-Za-z0-9/_%.-]*$/.test(url) || url.includes(".."))) return undefined;
   return url;
 }
 /** All local base and option amounts are stored in DOLLARS; never divide by 100. */

@@ -1276,7 +1276,7 @@ describe("latest Ultrasound-App learning feature port", () => {
     const questionBankPage = readFileSync(new URL("../client/src/pages/lms/QuestionBankPage.tsx", import.meta.url), "utf8");
     expect(routerSource).toContain("generateQuestions: protectedProcedure");
     expect(routerSource).toContain("const bank = await requireBankAccess(ctx, input.bankId)");
-    expect(routerSource).toContain('model: sourceFiles.length ? "gemini-3-flash-preview" : "gpt-5-mini"');
+    expect(routerSource).toContain("invokeLLM({");
     expect(routerSource).toContain("buildAiSourceMessage(");
     expect(routerSource).toContain("orgId: bank.orgId");
     expect(questionBankPage).toContain("AI Question Generator");
@@ -1958,7 +1958,6 @@ describe("latest Ultrasound-App learning feature port", () => {
       "./lib/fulfillmentEngine.ts",
       "./routers/adminUserRouter.ts",
       "./routers/embeddedCheckoutRouter.ts",
-      "./seedPackage.mjs",
     ];
 
     const forbiddenVisibleBranding = /All About Ultrasound|iHeartEcho|iHeart Echo|allaboutultrasound\.com|app\.iheartecho\.net|learn\.teachific\.app|AdvancedCardiacSonographer|Brand Membership|brand selector/i;
@@ -3745,17 +3744,17 @@ describe("latest Ultrasound-App learning feature port", () => {
     expect(aiSource).not.toContain('for ${input.orgName ?? "an organization"}');
   });
 
-  it("uses deploy-safe scheduled email campaign tasks instead of in-process polling", () => {
+  it("sends scheduled email campaigns from the single in-app scheduler, with a secret-protected external trigger", () => {
     const emailCampaignRouterSource = readFileSync(new URL("./routers/emailCampaignRouter.ts", import.meta.url), "utf8");
     const coreIndexSource = readFileSync(new URL("./_core/index.ts", import.meta.url), "utf8");
+    const schedulerSource = readFileSync(new URL("./_core/scheduler.ts", import.meta.url), "utf8");
     expect(emailCampaignRouterSource).toContain('createHeartbeatJob({');
-    expect(emailCampaignRouterSource).toContain('path: "/api/scheduled/send-email-campaign"');
     expect(emailCampaignRouterSource).toContain('scheduleCronTaskUid: job.taskUid');
-    expect(emailCampaignRouterSource).toContain('deleteHeartbeatJob(campaign.scheduleCronTaskUid, sessionToken)');
     expect(emailCampaignRouterSource).toContain('export async function handleScheduledEmailCampaignSend');
-    expect(emailCampaignRouterSource).toContain('eq(emailCampaigns.scheduleCronTaskUid, cronUser.taskUid)');
-    expect(emailCampaignRouterSource).toContain('In-process campaign polling is disabled');
+    expect(emailCampaignRouterSource).toContain('if (!isAuthorizedCronRequest(req)) return res.status(403)');
     expect(emailCampaignRouterSource).not.toContain('setInterval(');
+    expect(schedulerSource).toContain('eq(emailCampaigns.status, "scheduled"), lte(emailCampaigns.scheduledAt, now)');
+    expect(coreIndexSource).toContain('startScheduler();');
     expect(coreIndexSource).toContain('app.post("/api/scheduled/send-email-campaign", handleScheduledEmailCampaignSend);');
   });
 

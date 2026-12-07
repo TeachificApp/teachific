@@ -4,7 +4,6 @@ import { createServer } from "http";
 import net from "net";
 import helmet from "helmet";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
-import { registerOAuthRoutes } from "./oauth";
 import { registerStorageProxy } from "./storageProxy";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
@@ -112,7 +111,7 @@ async function startServer() {
         fontSrc:      ["'self'", "https://fonts.gstatic.com", "https://cdn.jsdelivr.net", "data:"],
         imgSrc:       ["'self'", "data:", "blob:", "https:"],
         mediaSrc:     ["'self'", "blob:", "https:"],
-        connectSrc:   ["'self'", "https://api.manus.im", "https://api.stripe.com", "wss:", "https:"],
+        connectSrc:   ["'self'", "https://api.stripe.com", "wss:", "https:"],
         frameSrc:     ["'self'", "https://js.stripe.com", "https:"],
         // Allow embedding from any HTTPS origin (required for LMS integration)
         frameAncestors: ["'self'", "https:"],
@@ -206,8 +205,8 @@ async function startServer() {
   // Project-managed static assets use signed storage URLs.
   registerStorageProxy(app);
 
-  // OAuth callback under /api/oauth/callback
-  registerOAuthRoutes(app);
+  // The old Manus OAuth callback is retired; everyone signs in with Course360 login.
+  app.get("/api/oauth/callback", (_req, res) => { res.redirect(302, "/login"); });
 
   // Quiz Excel import/export
   app.use("/api/quiz", quizImportRouter);
@@ -237,11 +236,12 @@ async function startServer() {
   // Email open/click tracking + one-click unsubscribe (GET /api/email/open, /api/email/click, /api/unsubscribe)
   registerEmailTrackingRoutes(app);
 
-  // Scheduled email campaign delivery. The platform scheduler posts here; do not use in-process timers.
+  // Scheduled email delivery runs in-process (./scheduler.ts). These routes are an optional
+  // external trigger for a cron service, protected by COURSE360_CRON_SECRET.
   app.post("/api/scheduled/send-email-campaign", handleScheduledEmailCampaignSend);
   app.post("/api/scheduled/send-email-workflow", handleScheduledEmailWorkflowSend);
 
-  // Existing handlers behind supported managed-job authentication and exact reviewed task binding.
+  // SCORM maintenance jobs, callable by an external cron with COURSE360_CRON_SECRET.
   // Mounting is not scheduling or proof of durable extraction completion.
   app.post("/api/scheduled/scorm-extract", course360LaunchReadinessScormExtract);
   app.post("/api/scheduled/scorm-health-check", course360LaunchReadinessScormHealth);
@@ -288,6 +288,29 @@ async function startServer() {
   server.listen(port, host, () => {
     console.log(`Server running on http://${host}:${port}/`);
   });
+
+  // Scheduled email campaigns and workflow steps (replaces the Manus heartbeat service).
+  const { startScheduler } = await import("./scheduler");
+  startScheduler();
+
+  // One-time copy of files out of Manus storage, triggered from Railway with
+  // MANUS_STORAGE_MIGRATION=dry-run | copy | copy-and-rewrite (see docs/LEAVING_MANUS.md).
+  const migrationMode = process.env.MANUS_STORAGE_MIGRATION?.trim();
+  if (migrationMode) {
+    const modeArgs: Record<string, string[]> = { "dry-run": [], copy: ["--copy"], "copy-and-rewrite": ["--copy", "--rewrite-db"] };
+    const migrationArgs = modeArgs[migrationMode];
+    if (!migrationArgs) {
+      console.warn(`[ManusStorageMigration] Unknown MANUS_STORAGE_MIGRATION="${migrationMode}". Use dry-run, copy or copy-and-rewrite.`);
+    } else {
+      const { spawn } = await import("node:child_process");
+      console.log(`[ManusStorageMigration] Starting (${migrationMode}). Progress follows in these logs.`);
+      const child = spawn(process.execPath, ["scripts/migrate-manus-storage.mjs", ...migrationArgs], { cwd: process.cwd(), env: process.env });
+      const relay = (chunk: Buffer) => { for (const line of chunk.toString().split("\n")) if (line.trim()) console.log(`[ManusStorageMigration] ${line}`); };
+      child.stdout.on("data", relay);
+      child.stderr.on("data", relay);
+      child.on("exit", code => console.log(`[ManusStorageMigration] Finished with exit code ${code}. ${code === 0 ? "Remove the MANUS_STORAGE_MIGRATION variable now." : "Check the lines above for the error."}`));
+    }
+  }
 
   // Initialize Stripe products/prices (idempotent, non-blocking)
   setTimeout(async () => {

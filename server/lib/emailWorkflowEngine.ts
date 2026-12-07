@@ -14,7 +14,7 @@ import {
   orgThemes,
 } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { sdk } from "../_core/sdk";
+import { isAuthorizedCronRequest } from "../_core/cronAuth";
 import { createHeartbeatJob } from "../_core/heartbeat";
 import { sendEmail, sendCampaignEmailViaOrg } from "../_core/email";
 import { getEffectiveSubscriptionPlan, type Course360SchoolSubscription } from "../../shared/subscriptionEntitlement";
@@ -187,15 +187,11 @@ export async function executeEmailWorkflowExecution(executionId: number) {
   }
 }
 
+/** Optional external trigger (shared-secret cron); runs the same due-work sweep as the in-process scheduler. */
 export async function handleScheduledEmailWorkflowSend(req: Request, res: any) {
+  if (!isAuthorizedCronRequest(req as any)) return res.status(403).json({ error: "cron-only" });
   try {
-    const cronUser = await sdk.authenticateRequest(req as any);
-    if (!cronUser.isCron || !cronUser.taskUid) return res.status(403).json({ error: "cron-only" });
-    const db = await getDb();
-    if (!db) return res.status(500).json({ error: "DB unavailable" });
-    const [execution] = await db.select({ id: emailWorkflowExecutions.id }).from(emailWorkflowExecutions).where(eq(emailWorkflowExecutions.scheduleCronTaskUid, cronUser.taskUid)).limit(1);
-    if (!execution) return res.json({ ok: true, skipped: "orphaned" });
-    const result = await executeEmailWorkflowExecution(execution.id);
-    return res.json({ ...result, executionId: execution.id });
-  } catch (error) { return res.status(500).json({ error: "Workflow delivery failed. Contact the owning school administrator." }); }
+    const { runSchedulerTick } = await import("../_core/scheduler");
+    return res.json({ ok: true, ...(await runSchedulerTick()) });
+  } catch { return res.status(500).json({ error: "Workflow delivery failed. Contact the owning school administrator." }); }
 }

@@ -12,9 +12,9 @@ type Product = "creator" | "studio" | "quizcreator";
 
 // CDN icon URLs generated for each app
 const PRODUCT_ICONS: Record<Product, string> = {
-  creator: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-creator-fh5hJUsjdbmWvBAkxZwdUW.png",
-  studio: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-studio-QfLuZUAyea2tjKNUuBfvDh.png",
-  quizcreator: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-quizcreator-ewg2xD9EHi2w37hRrSU4Nt.png",
+  creator: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-creator-fh5hJUsjdbmWvBAkxZwdUW.png",
+  studio: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-studio-QfLuZUAyea2tjKNUuBfvDh.png",
+  quizcreator: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-quizcreator-ewg2xD9EHi2w37hRrSU4Nt.png",
 };
 
 const PRODUCT_INFO: Record<Product, {

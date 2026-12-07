@@ -3780,9 +3780,9 @@ function AppVersionsTab() {
     quizcreator: "Teachific QuizMaker™",
   };
   const PRODUCT_ICONS: Record<string, string> = {
-    creator: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-creator-Q43rWNPW6eUUYkvwYEJxKM.webp",
-    studio: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-studio-7F38Gi9E9JiKgfVToa93B8.webp",
-    quizcreator: "https://d2xsxph8kpxj0f.cloudfront.net/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-quizcreator-kzKXGqXXzBGSWcXxf64Xiw.webp",
+    creator: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-creator-Q43rWNPW6eUUYkvwYEJxKM.webp",
+    studio: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-studio-7F38Gi9E9JiKgfVToa93B8.webp",
+    quizcreator: "/storage/legacy-cdn/310519663401463434/fJXMsdmk8vcb8V4GDt37f6/icon-quizcreator-kzKXGqXXzBGSWcXxf64Xiw.webp",
   };
 
   const grouped = ["creator", "studio", "quizcreator"].map(p => ({

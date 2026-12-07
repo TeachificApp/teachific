@@ -27,6 +27,8 @@ import { getCurrentMarketingAccess, requireCurrentMarketingSchool } from "../lib
 import { invokeLLM } from "../_core/llm";
 import { COOKIE_NAME } from "../../shared/const";
 import { createHeartbeatJob, deleteHeartbeatJob } from "../_core/heartbeat";
+import { isAuthorizedCronRequest } from "../_core/cronAuth";
+import { runSchedulerTick } from "../_core/scheduler";
 import { sdk } from "../_core/sdk";
 import {
   users,
@@ -886,35 +888,17 @@ export async function executeCampaignSend(campaignId: number): Promise<void> {
 // ─── Scheduled campaign cron ──────────────────────────────────────────────────
 
 export function startEmailCampaignScheduler() {
-  console.warn("[EmailScheduler] In-process campaign polling is disabled. Scheduled campaigns run through /api/scheduled/send-email-campaign.");
+  // Scheduled campaigns are sent by the in-process scheduler (server/_core/scheduler.ts).
 }
 
+/** Optional external trigger (shared-secret cron); runs the same due-work sweep as the in-process scheduler. */
 export async function handleScheduledEmailCampaignSend(req: Request, res: Response) {
+  if (!isAuthorizedCronRequest(req)) return res.status(403).json({ error: "cron-only" });
   try {
-    const cronUser = await sdk.authenticateRequest(req);
-    if (!cronUser.isCron || !cronUser.taskUid) {
-      return res.status(403).json({ error: "cron-only" });
-    }
-
-    const db = await getDb();
-    if (!db) return res.status(500).json({ error: "DB unavailable" });
-
-    const [campaign] = await db
-      .select({ id: emailCampaigns.id, status: emailCampaigns.status })
-      .from(emailCampaigns)
-      .where(eq(emailCampaigns.scheduleCronTaskUid, cronUser.taskUid))
-      .limit(1);
-
-    if (!campaign) return res.json({ ok: true, skipped: "orphaned scheduled campaign task" });
-    if (campaign.status !== "scheduled") {
-      return res.json({ ok: true, campaignId: campaign.id, skipped: `campaign status is ${campaign.status}` });
-    }
-
-    await executeCampaignSend(campaign.id);
-    return res.json({ ok: true, campaignId: campaign.id });
+    const result = await runSchedulerTick();
+    return res.json({ ok: true, ...result });
   } catch (error) {
-    const context = { url: req.originalUrl };
-    return res.status(500).json({ error: errorMessageForLog(error), context, timestamp: new Date().toISOString() });
+    return res.status(500).json({ error: errorMessageForLog(error), timestamp: new Date().toISOString() });
   }
 }
 

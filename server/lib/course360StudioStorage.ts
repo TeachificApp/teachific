@@ -5,8 +5,7 @@ import { createWriteStream, createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
-import { storageGet } from "../storage";
-import { ENV } from "../_core/env";
+import { storageGet, isObjectStorageConfigured, resolveObjectStorageConfig, createObjectStorageClient, buildStoragePublicUrl, storageKeyFromAppPath, STORAGE_APP_PATH_PREFIX, LEGACY_STORAGE_APP_PATH_PREFIX } from "../storage";
 import { isPublicIpAddress, validatePublicSourceUrl } from "./publicSourceUrl";
 
 export const STUDIO_INPUT_BYTES = 8 * 1024 * 1024;
@@ -22,25 +21,10 @@ export function isStudioKeyForOrg(key: string, orgId: number) {
 }
 export async function resolveStudioStorage(key: string, signal = AbortSignal.timeout(15_000)) {
   validateStudioStorageKey(key);
-  // AWS storageGet only signs a request locally with the configured credentials.
-  // Manus storageGet currently has no timeout/signal; retain its key-first API
-  // contract through a bounded downloadUrl lookup rather than a detached fetch.
-  let result: { key: string; url: string };
-  if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY && process.env.AWS_REGION && process.env.AWS_S3_BUCKET) {
-    result = await storageGet(key);
-  } else {
-    if (!ENV.forgeApiUrl || !ENV.forgeApiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Studio storage is not configured." });
-    const endpoint = new URL("v1/storage/downloadUrl", ENV.forgeApiUrl.replace(/\/?$/, "/"));
-    endpoint.searchParams.set("path", key);
-    const response = await fetch(endpoint, { redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), headers: { Authorization: `Bearer ${ENV.forgeApiKey}` } });
-    if (!response.ok || !response.body) throw new TRPCError({ code: "BAD_REQUEST", message: "The owned storage key could not be resolved." });
-    const reader = response.body.getReader(); let size = 0; const chunks: Uint8Array[] = [];
-    try {
-      while (true) { const part = await reader.read(); if (part.done) break; size += part.value.length;
-        if (size > 16_000) fail("Storage returned an oversized object reference."); chunks.push(part.value); }
-      result = { key, url: JSON.parse(Buffer.concat(chunks).toString("utf8")).url };
-    } finally { await reader.cancel().catch(() => {}); }
-  }
+  if (!isObjectStorageConfigured()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Studio storage is not configured." });
+  signal.throwIfAborted();
+  // storageGet only signs a request locally with the configured credentials.
+  const result: { key: string; url: string } = await storageGet(key);
   if (result.key !== key) fail("Storage returned a different object identity.");
   const url = validatePublicSourceUrl(result.url);
   if (url.protocol !== "https:") fail("Studio storage retrieval requires HTTPS.");
@@ -86,7 +70,9 @@ export async function downloadStudioSource(key: string, destination: string, sig
 export function assertStudioRegistrationUrl(input: string, key: string, authoritative: string) {
   validateStudioStorageKey(key);
   const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-  if (input === `/manus-storage/${encodedKey}` || input === `/manus-storage/${key}`) return;
+  for (const prefix of [STORAGE_APP_PATH_PREFIX, LEGACY_STORAGE_APP_PATH_PREFIX]) {
+    if (input === `${prefix}${encodedKey}` || input === `${prefix}${key}`) return;
+  }
   let candidate: URL, canonical: URL;
   try { candidate = new URL(input); canonical = new URL(authoritative); } catch { return fail("The media URL does not identify the uploaded storage object."); }
   if (candidate.username || candidate.password || candidate.protocol !== "https:" || candidate.hash) fail("The media URL does not identify the uploaded storage object.");
@@ -95,8 +81,9 @@ export function assertStudioRegistrationUrl(input: string, key: string, authorit
   const pathCarriesKey = decodeURIComponent(canonical.pathname).endsWith(`/${key}`);
   let matches = candidate.origin === canonical.origin && candidate.pathname === canonical.pathname
     && (pathCarriesKey || candidate.search === canonical.search);
-  if (process.env.AWS_S3_PUBLIC_URL) {
-    const publicUrl = new URL(`${process.env.AWS_S3_PUBLIC_URL.replace(/\/$/, "")}/${encodedKey}`);
+  const publicPrefix = resolveObjectStorageConfig()?.publicUrl;
+  if (publicPrefix) {
+    const publicUrl = new URL(`${publicPrefix}/${encodedKey}`);
     matches ||= candidate.origin === publicUrl.origin && candidate.pathname === publicUrl.pathname;
   }
   if (!matches) fail("The media URL and key do not identify the same authoritative storage object.");
@@ -113,7 +100,7 @@ export async function inspectStudioRegistration(key: string, inputUrl: string, s
   if (!Number.isSafeInteger(size) || size < 1 || size > 2_147_483_647) fail("Storage must report a positive size representable by the current media schema; larger media requires a migration.");
   if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mimeType) || mimeType.length > 100) fail("Storage returned an unsupported MIME type.");
   // Stable application reference; retrieval always resolves the key, never this public string.
-  const url = inputUrl.startsWith("/manus-storage/") ? inputUrl : (() => {
+  const url = storageKeyFromAppPath(inputUrl) !== undefined ? inputUrl : (() => {
     const u = new URL(inputUrl);
     if (decodeURIComponent(u.pathname).endsWith(`/${key}`)) u.search = "";
     return u.toString();
@@ -126,41 +113,13 @@ export async function storeStudioFile(key: string, path: string, mimeType: strin
   validateStudioStorageKey(key);
   const size = (await stat(path)).size;
   if (size <= 0 || size > STUDIO_OUTPUT_BYTES) fail("Studio output exceeds the bounded 16 MiB storage limit.");
-  if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY && process.env.AWS_REGION && process.env.AWS_S3_BUCKET) {
-    const { S3Client, PutObjectCommand } = await import("@aws-sdk/client-s3");
-    const client = new S3Client({ region: process.env.AWS_REGION });
-    const body = createReadStream(path);
-    try {
-      await client.send(new PutObjectCommand({ Bucket: process.env.AWS_S3_BUCKET, Key: key, Body: body, ContentLength: size, ContentType: mimeType }), { abortSignal: signal });
-    } finally { body.destroy(); client.destroy(); }
-    return { key, url: process.env.AWS_S3_PUBLIC_URL ? `${process.env.AWS_S3_PUBLIC_URL.replace(/\/$/, "")}/${key}` : `https://${process.env.AWS_S3_BUCKET}.s3.${process.env.AWS_REGION}.amazonaws.com/${key}` };
-  }
-  if (!ENV.forgeApiUrl || !ENV.forgeApiKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Studio storage is not configured." });
-  const endpoint = new URL("v1/storage/upload", ENV.forgeApiUrl.replace(/\/?$/, "/"));
-  endpoint.searchParams.set("path", key);
-  const FormDataNode = (await import("form-data")).default;
-  const form = new FormDataNode();
+  const config = resolveObjectStorageConfig();
+  if (!config) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Studio storage is not configured." });
+  const { PutObjectCommand } = await import("@aws-sdk/client-s3");
+  const client = await createObjectStorageClient(config);
   const body = createReadStream(path);
-  form.append("file", body, { filename: key.split("/").at(-1), contentType: mimeType, knownLength: size });
-  const http = await import("node:http");
-  return await new Promise<{ key: string; url: string }>((resolve, reject) => {
-    const transport = endpoint.protocol === "https:" ? https : http;
-    const req = transport.request(endpoint, { method: "POST", signal, headers: { ...form.getHeaders(), Authorization: `Bearer ${ENV.forgeApiKey}` } }, res => {
-      let value = "";
-      res.on("data", chunk => { value += chunk; if (Buffer.byteLength(value) > 32_000) req.destroy(new Error("Invalid storage response.")); });
-      res.on("end", () => {
-        try {
-          if ((res.statusCode ?? 0) < 200 || (res.statusCode ?? 0) >= 300) throw new Error();
-          const url = JSON.parse(value).url;
-          assertStudioRegistrationUrl(url, key, url);
-          resolve({ key, url });
-        } catch { reject(new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Studio output storage failed." })); }
-      });
-      res.on("error", reject);
-    });
-    req.setTimeout(15_000, () => req.destroy(new Error("Studio output storage timed out.")));
-    req.once("error", () => reject(new TRPCError({ code: "TIMEOUT", message: "Studio output storage failed or timed out." })));
-    req.once("close", () => body.destroy());
-    form.pipe(req);
-  });
+  try {
+    await client.send(new PutObjectCommand({ Bucket: config.bucket, Key: key, Body: body, ContentLength: size, ContentType: mimeType }), { abortSignal: signal });
+  } finally { body.destroy(); client.destroy(); }
+  return { key, url: buildStoragePublicUrl(key, config) };
 }
