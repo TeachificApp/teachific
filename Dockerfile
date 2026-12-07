@@ -41,5 +41,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches/ ./patches/
 RUN corepack pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/dist ./dist
+# One-time Manus storage copy (run by setting MANUS_STORAGE_MIGRATION; see docs/LEAVING_MANUS.md)
+COPY scripts/migrate-manus-storage.mjs ./scripts/migrate-manus-storage.mjs
 EXPOSE 3000
 CMD ["node", "dist/index.js"]

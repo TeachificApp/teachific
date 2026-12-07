@@ -24,6 +24,10 @@
  *   Target bucket: the same variables the app uses (AWS_* with optional AWS_S3_ENDPOINT, or CF_R2_*).
  *   APP_URL                            optional, default https://course360.app (used by --rewrite-db)
  *
+ * No terminal? Set the Railway variable MANUS_STORAGE_MIGRATION to dry-run, copy or
+ * copy-and-rewrite and redeploy: the app runs this script in the background on start
+ * and prints its progress in the Railway deploy logs. Remove the variable afterwards.
+ *
  * Take a database backup before using --rewrite-db.
  */
 import "dotenv/config";
@@ -101,12 +105,12 @@ async function scanDatabase(conn) {
 }
 
 function scanRepo() {
-  const dirs = ["client/src", "client/index.html", "client/public", "server", "shared"].map(d => path.join(REPO_ROOT, d));
+  const dirs = ["client/src", "client/index.html", "client/public", "server", "shared", "dist"].map(d => path.join(REPO_ROOT, d));
   const walk = p => {
     if (!fs.existsSync(p)) return;
     const st = fs.statSync(p);
     if (st.isDirectory()) { for (const f of fs.readdirSync(p)) if (f !== "node_modules") walk(path.join(p, f)); return; }
-    if (!/\.(tsx?|mjs|js|html|css|json)$/.test(p) || /\.test\.|Preservation/.test(p) || st.size > 2_000_000) return;
+    if (!/\.(tsx?|mjs|js|html|css|json)$/.test(p) || /\.test\.|Preservation/.test(p) || st.size > 30_000_000) return;
     const text = fs.readFileSync(p, "utf8");
     scanText(text, path.relative(REPO_ROOT, p));
     // Code already pointing at /storage/legacy-cdn/<path> still needs the CDN file copied.

@@ -22,15 +22,9 @@ After this change the app has no runtime dependency on Manus. Each Manus service
 2. **Stop Manus writing to this repo and the database.** Turn off Manus's GitHub sync for this project, and make sure no old sync job (the removed `teachific-sync.service`, or a cron running `scripts/migrate-to-railway.mjs`) is still copying the Manus database into Railway. That script drops and recreates tables.
 3. **Create the bucket** (Cloudflare R2 recommended, since the SCORM files already live there). Add a CORS rule allowing `GET` and `PUT` from your app domains.
 4. **Set Railway variables** (see DEPLOYMENT.md, Step 4): `OPENAI_API_KEY`, the storage variables, `OWNER_NOTIFICATION_EMAIL`, and optionally `VITE_GOOGLE_MAPS_API_KEY`. Keep `VITE_APP_ID` and `JWT_SECRET` exactly as they are, or everyone is signed out.
-5. **Copy the files out of Manus** while you still have the Manus storage key. From a machine with the production env vars:
-   ```bash
-   export MANUS_FORGE_API_URL=…   # old BUILT_IN_FORGE_API_URL
-   export MANUS_FORGE_API_KEY=…   # old BUILT_IN_FORGE_API_KEY
-   node scripts/migrate-manus-storage.mjs            # dry run: lists what would be copied
-   node scripts/migrate-manus-storage.mjs --copy     # copies into the new bucket
-   # after a database backup:
-   node scripts/migrate-manus-storage.mjs --copy --rewrite-db
-   ```
+5. **Copy the files out of Manus** while you still have the Manus storage key (`BUILT_IN_FORGE_API_URL` / `BUILT_IN_FORGE_API_KEY` stay in Railway until this is done).
+   - **No terminal:** after this PR is deployed, add the Railway variable `MANUS_STORAGE_MIGRATION=dry-run` and redeploy; the deploy logs show what will be copied. Change it to `copy` and redeploy to copy the files (lines start with `[ManusStorageMigration]`). Optionally, after a database backup, use `copy-and-rewrite` to also rewrite old Manus CDN links. Delete the variable when the log says it finished.
+   - **From a terminal:** `node scripts/migrate-manus-storage.mjs` (dry run), then `--copy`, then optionally `--copy --rewrite-db`, with the production variables loaded (for example via `railway run`).
    Re-running is safe: files already in the bucket are skipped.
 6. **Deploy**, then spot-check: the logo and banner load, an old course image loads, an upload works, AI course generation works, and a campaign scheduled two minutes ahead sends.
 7. **Remove the old variables** from Railway: `BUILT_IN_FORGE_API_URL`, `BUILT_IN_FORGE_API_KEY`, `FORGE_API_URL`, `FORGE_API_KEY`, `OAUTH_SERVER_URL`, `VITE_OAUTH_PORTAL_URL`, `VITE_FRONTEND_FORGE_API_KEY`, `VITE_FRONTEND_FORGE_API_URL`, `COURSE360_SCORM_EXTRACT_TASK_UID`, `COURSE360_SCORM_HEALTH_CHECK_TASK_UID`.

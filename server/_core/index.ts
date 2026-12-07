@@ -293,6 +293,25 @@ async function startServer() {
   const { startScheduler } = await import("./scheduler");
   startScheduler();
 
+  // One-time copy of files out of Manus storage, triggered from Railway with
+  // MANUS_STORAGE_MIGRATION=dry-run | copy | copy-and-rewrite (see docs/LEAVING_MANUS.md).
+  const migrationMode = process.env.MANUS_STORAGE_MIGRATION?.trim();
+  if (migrationMode) {
+    const modeArgs: Record<string, string[]> = { "dry-run": [], copy: ["--copy"], "copy-and-rewrite": ["--copy", "--rewrite-db"] };
+    const migrationArgs = modeArgs[migrationMode];
+    if (!migrationArgs) {
+      console.warn(`[ManusStorageMigration] Unknown MANUS_STORAGE_MIGRATION="${migrationMode}". Use dry-run, copy or copy-and-rewrite.`);
+    } else {
+      const { spawn } = await import("node:child_process");
+      console.log(`[ManusStorageMigration] Starting (${migrationMode}). Progress follows in these logs.`);
+      const child = spawn(process.execPath, ["scripts/migrate-manus-storage.mjs", ...migrationArgs], { cwd: process.cwd(), env: process.env });
+      const relay = (chunk: Buffer) => { for (const line of chunk.toString().split("\n")) if (line.trim()) console.log(`[ManusStorageMigration] ${line}`); };
+      child.stdout.on("data", relay);
+      child.stderr.on("data", relay);
+      child.on("exit", code => console.log(`[ManusStorageMigration] Finished with exit code ${code}. ${code === 0 ? "Remove the MANUS_STORAGE_MIGRATION variable now." : "Check the lines above for the error."}`));
+    }
+  }
+
   // Initialize Stripe products/prices (idempotent, non-blocking)
   setTimeout(async () => {
     try {
