@@ -28,6 +28,6 @@ function normalizeAuthoredHtml(html: string, { renderMath }: { renderMath: boole
       changed = true;
     }
   });
-  if (renderMath && html.includes("data-latex") && renderMathInFragment(template.content)) changed = true;
+  if (renderMath && renderMathInFragment(template.content)) changed = true;
   return changed ? template.innerHTML : html;
 }

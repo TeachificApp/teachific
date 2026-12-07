@@ -23,7 +23,7 @@
 
 import { useEditor, EditorContent, Node, mergeAttributes } from "@tiptap/react";
 import { DOMParser as PmDOMParser } from "@tiptap/pm/model";
-import { BlockMath, InlineMath } from "@tiptap/extension-mathematics";
+import { createStyledMathExtensions } from "./richTextMathNodes";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import StarterKit from "@tiptap/starter-kit";
@@ -40,7 +40,7 @@ import { Table } from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
-import { mergeEmojiOnlyPlainTextLines, normalizePastedRichTextHtml, plainTextToPasteHtml, shouldFallbackToPlainTextEmojiPaste, shouldUsePlainTextMathPaste } from "../../../shared/richTextPasteTransform";
+import { mergeEmojiOnlyPlainTextLines, normalizePastedRichTextHtml, plainTextToPasteHtml, shouldFallbackToPlainTextEmojiPaste, shouldUsePlainTextMathPaste, upgradeMathTextInHtml } from "../../../shared/richTextPasteTransform";
 import { normalizeLatex, pastedMathTextToHtml } from "../../../shared/richTextMath";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
@@ -686,6 +686,32 @@ export function RichTextEditor({
   const [cellBorderColor, setCellBorderColor] = useState("#d1d5db");
   const [mediaStyleOpen, setMediaStyleOpen] = useState(false);
 
+  // Display equations are blocks, so bold/color live on the node instead of text marks.
+  const styleSelectedMathBlocks = (update: (attrs: Record<string, any>, all: Record<string, any>[]) => Record<string, any>) => {
+    const ed = editorRef.current;
+    if (!ed) return;
+    const { state } = ed;
+    const { from, to } = state.selection;
+    const found: { pos: number; attrs: Record<string, any> }[] = [];
+    state.doc.nodesBetween(from, to, (node, pos) => {
+      if (node.type.name === "blockMath") found.push({ pos, attrs: node.attrs });
+    });
+    if (!found.length) return;
+    const all = found.map((item) => item.attrs);
+    const tr = state.tr;
+    found.forEach(({ pos, attrs }) => tr.setNodeMarkup(pos, undefined, { ...attrs, ...update(attrs, all) }));
+    ed.view.dispatch(tr);
+  };
+  const toggleBoldWithMath = () => {
+    editorRef.current?.chain().focus().toggleBold().run();
+    styleSelectedMathBlocks((_attrs, all) => ({ bold: !all.every((attrs) => attrs.bold) }));
+  };
+  const setColorWithMath = (color: string | null) => {
+    const chain = editorRef.current?.chain().focus();
+    if (color) chain?.setColor(color).run(); else chain?.unsetColor().run();
+    styleSelectedMathBlocks(() => ({ color }));
+  };
+
   // Click an equation in the editor to edit its LaTeX (empty input removes it).
   const editMathNode = (kind: "block" | "inline", current: string, pos: number) => {
     const ed = editorRef.current;
@@ -716,7 +742,7 @@ export function RichTextEditor({
       Underline,
       TextStyle,
       Color,
-      TextAlign.configure({ types: ["heading", "paragraph"] }),
+      TextAlign.configure({ types: ["heading", "paragraph", "blockMath"] }),
       ImageResize.configure({ inline: false, allowBase64: true }),
       VideoNode,
       CtaButtonNode,
@@ -733,16 +759,10 @@ export function RichTextEditor({
       TableRow,
       CustomTableHeader,
       CustomTableCell,
-      BlockMath.configure({
-        katexOptions: { displayMode: true, throwOnError: false },
-        onClick: (node, pos) => editMathNode("block", node.attrs.latex, pos),
-      }),
-      InlineMath.configure({
-        katexOptions: { throwOnError: false },
-        onClick: (node, pos) => editMathNode("inline", node.attrs.latex, pos),
-      }),
+      ...createStyledMathExtensions((kind, latex, pos) => editMathNode(kind, latex, pos)),
     ],
-    content: value,
+    // Older lessons stored equations as raw \[ … \] text: show them as equations (saved on next edit).
+    content: upgradeMathTextInHtml(value),
     editable: !disabled,
     onUpdate: ({ editor }) => {
       const html = editor.getHTML();
@@ -777,21 +797,31 @@ export function RichTextEditor({
           view.dispatch(view.state.tr.replaceSelection(slice));
           return true;
         }
-        if (pastedHtml?.includes("data:image")) {
+        // Pasted images (ChatGPT, web pages, base64): copy them into our own storage so they never
+        // break when the source link expires. A lone copied image with file bytes uses the upload below.
+        const clipboardHasImageFile = Array.from(event.clipboardData?.items ?? []).some(item => item.type.startsWith("image/"));
+        const pastedHtmlHasText = Boolean(new DOMParser().parseFromString(pastedHtml, "text/html").body.textContent?.trim());
+        const hasRemoteImage = /<img\b[^>]*\bsrc=["']https?:\/\//i.test(pastedHtml);
+        if (pastedHtml.includes("data:image") || (hasRemoteImage && (!clipboardHasImageFile || pastedHtmlHasText))) {
           event.preventDefault();
-          toast.info("Uploading pasted images...");
-          fetch("/api/process-rich-text-html", {
+          const normalizedHtml = normalizePastedRichTextHtml(pastedHtml);
+          const toastId = toast.loading("Copying pasted images to your storage...");
+          fetch("/api/rehost-pasted-images", {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ html: pastedHtml, context: "rich-text" }),
+            body: JSON.stringify({ html: normalizedHtml, context: "rich-text" }),
           })
             .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(new Error(e.error || "Upload failed"))))
-            .then(({ html }) => {
+            .then(({ html, failed }: { html: string; failed?: number }) => {
               editorRef.current?.chain().focus().insertContent(html).run();
-              toast.success("Images uploaded");
+              if (failed) toast.warning(`${failed} image(s) couldn't be copied and still link to the original site. In ChatGPT, right-click the image, choose Copy image, and paste it here.`, { id: toastId, duration: 10000 });
+              else toast.success("Images saved to your storage", { id: toastId });
             })
-            .catch((err: any) => toast.error(`Image upload failed: ${err.message}`));
+            .catch((err: any) => {
+              editorRef.current?.chain().focus().insertContent(normalizedHtml).run();
+              toast.error(`Images couldn't be copied (${err.message}). They still link to the original site.`, { id: toastId });
+            });
           return true;
         }
         const items = event.clipboardData?.items;
@@ -859,7 +889,7 @@ export function RichTextEditor({
       if (normalised === value || (normalised === "" && !value)) return;
     }
     if (normalised !== value) {
-      editor.commands.setContent(value || "", { emitUpdate: false });
+      editor.commands.setContent(upgradeMathTextInHtml(value || ""), { emitUpdate: false });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, editor]);
@@ -1070,7 +1100,7 @@ export function RichTextEditor({
           <Sep />
 
           {/* Text style */}
-          <ToolbarBtn title="Bold (Ctrl+B)" active={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>
+          <ToolbarBtn title="Bold (Ctrl+B)" active={editor.isActive("bold")} onClick={toggleBoldWithMath}>
             <Bold className="w-3.5 h-3.5" />
           </ToolbarBtn>
           <ToolbarBtn title="Italic (Ctrl+I)" active={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>
@@ -1103,7 +1133,7 @@ export function RichTextEditor({
                       style={{ background: color }}
                       onMouseDown={(e) => {
                         e.preventDefault();
-                        editor.chain().focus().setColor(color).run();
+                        setColorWithMath(color);
                         setColorPickerOpen(false);
                       }}
                     />
@@ -1132,7 +1162,7 @@ export function RichTextEditor({
                     style={{ backgroundColor: customColor }}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      editor.chain().focus().setColor(customColor).run();
+                      setColorWithMath(customColor);
                       setColorPickerOpen(false);
                     }}
                   >
@@ -1140,7 +1170,7 @@ export function RichTextEditor({
                   </button>
                 </div>
                 <button type="button" className="w-full text-xs text-gray-400 hover:text-gray-600 mt-2"
-                  onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().unsetColor().run(); setColorPickerOpen(false); }}>
+                  onMouseDown={(e) => { e.preventDefault(); setColorWithMath(null); setColorPickerOpen(false); }}>
                   Reset color
                 </button>
               </div>
@@ -1438,7 +1468,7 @@ export function RichTextEditor({
 
           {/* Math / Formula */}
           <ToolbarBtn
-            title="Insert math equation (LaTeX). Click an equation to edit it."
+            title="Insert math equation (LaTeX). Click an equation to format it, double-click to edit it."
             active={editor.isActive("math")}
             onClick={() => {
               const latex = window.prompt("Enter a LaTeX equation (e.g. \\frac{a}{b})", "\\frac{a}{b}");

@@ -63,3 +63,21 @@ describe("ChatGPT math paste", () => {
     expect(normalizeLatex("50\\% and 20%")).toBe("50\\% and 20\\%");
   });
 });
+
+describe("stored and styled math", () => {
+  it("upgrades raw \\[ \\] text saved by older pastes, keeping its color and bold", async () => {
+    const { upgradeMathTextInHtml } = await import("../shared/richTextPasteTransform");
+    const html = upgradeMathTextInHtml('<p><strong><span style="color: rgb(20, 144, 150)">\\[ \\varepsilon=\\frac{L-L_0}{L_0} \\]</span></strong></p><ul><li><p>\\(\\varepsilon\\) = Strain</p></li></ul><p>Price (USD) [draft]</p>');
+    expect(html).toContain('data-type="block-math"');
+    expect(html).toContain('style="color: rgb(20, 144, 150);"');
+    expect(html).toContain('data-bold="true"');
+    expect(html).toContain('<span data-type="inline-math" data-latex="\\varepsilon"></span> = Strain');
+    expect(html).toContain("<p>Price (USD) [draft]</p>");
+  });
+
+  it("converts backslash-less ChatGPT math inside pasted HTML", () => {
+    const out = normalizePastedRichTextHtml("<p>[ \\varepsilon=\\frac{L-L_0}{L_0} ]</p><p>(\\varepsilon) = Strain, see (Figure 2)</p>");
+    expect(out).toContain('<div data-type="block-math" data-latex="\\varepsilon=\\frac{L-L_0}{L_0}"></div>');
+    expect(out).toContain('<span data-type="inline-math" data-latex="\\varepsilon"></span> = Strain, see (Figure 2)');
+  });
+});

@@ -1,4 +1,4 @@
-import { hasExplicitMathDelimiters, normalizeLatex, splitTextWithMath, textHasPastedMath } from "./richTextMath";
+import { mayContainMathText, normalizeLatex, splitTextWithMath, textHasPastedMath } from "./richTextMath";
 
 const NON_STANDARD_ATTRS = ["containerstyle", "wrapperstyle", "containerStyle", "wrapperStyle"];
 const BANNED_ATTR_PREFIXES = ["data-mce", "data-stringify", "data-sheets"];
@@ -78,10 +78,18 @@ function mergeEmojiOnlyBlocks(doc: Document) {
   }
 }
 
-function createMathNode(doc: Document, latex: string, isBlock: boolean) {
+function createMathNode(doc: Document, latex: string, isBlock: boolean, source?: Element | null) {
   const node = doc.createElement(isBlock ? "div" : "span");
   node.setAttribute("data-type", isBlock ? "block-math" : "inline-math");
   node.setAttribute("data-latex", normalizeLatex(latex));
+  // A display equation is lifted out of its paragraph, so carry over the color/bold/alignment it had.
+  if (isBlock && source) {
+    const color = (source.closest("[style*='color']") as HTMLElement | null)?.style?.color;
+    if (color) node.style.color = color;
+    if (source.closest("strong, b")) node.setAttribute("data-bold", "true");
+    const align = (source.closest("[style*='text-align']") as HTMLElement | null)?.style?.textAlign;
+    if (align) node.style.textAlign = align;
+  }
   return node;
 }
 
@@ -104,20 +112,47 @@ function convertMathMlToTipTap(doc: Document) {
   doc.body.querySelectorAll(".katex-html[aria-hidden='true']").forEach((element) => element.remove());
 }
 
-/** Turn \[…\], \(…\) and $$…$$ typed out as text inside HTML into math nodes. */
-function convertDelimitedMathText(doc: Document) {
-  const walker = doc.createTreeWalker(doc.body, 4 /* NodeFilter.SHOW_TEXT */);
+/**
+ * Turn equations typed out as text inside HTML into math nodes: \[…\], \(…\), $$…$$ and,
+ * with `bare`, ChatGPT's backslash-less `[ \latex ]` / `(\latex)` forms.
+ */
+export function convertDelimitedMathText(doc: Document, { bare = true, root }: { bare?: boolean; root?: Node } = {}): boolean {
+  const walker = doc.createTreeWalker(root ?? doc.body, 4 /* NodeFilter.SHOW_TEXT */);
   const textNodes: Text[] = [];
   while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+  let changed = false;
   for (const textNode of textNodes) {
     const value = textNode.nodeValue ?? "";
-    if (!hasExplicitMathDelimiters(value) || textNode.parentElement?.closest("code, pre, [data-latex]")) continue;
+    if (!mayContainMathText(value) || textNode.parentElement?.closest("code, pre, [data-latex], .katex")) continue;
+    const parts = splitTextWithMath(value, { bare });
+    if (!parts.some((part) => part.type !== "text")) continue;
     const fragment = doc.createDocumentFragment();
-    for (const part of splitTextWithMath(value)) {
+    for (const part of parts) {
       if (part.type === "text") fragment.appendChild(doc.createTextNode(part.value));
-      else fragment.appendChild(createMathNode(doc, part.latex, part.type === "block"));
+      else fragment.appendChild(createMathNode(doc, part.latex, part.type === "block", textNode.parentElement));
     }
     textNode.replaceWith(fragment);
+    changed = true;
+  }
+  if (changed) {
+    // A paragraph that only held a display equation becomes just the equation (no empty lines around it).
+    const scope = (root ?? doc.body) as ParentNode;
+    scope.querySelectorAll("p").forEach((paragraph) => {
+      const blocks = Array.from(paragraph.querySelectorAll('div[data-type="block-math"]'));
+      if (blocks.length && !paragraph.textContent?.trim() && !paragraph.querySelector('img, [data-type="inline-math"]')) paragraph.replaceWith(...blocks);
+    });
+  }
+  return changed;
+}
+
+/** Upgrade stored HTML whose equations were saved as raw LaTeX text (older pastes) to math nodes. */
+export function upgradeMathTextInHtml(html: string): string {
+  if (!html || !mayContainMathText(html) || typeof DOMParser === "undefined") return html;
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    return convertDelimitedMathText(doc) ? doc.body.innerHTML : html;
+  } catch {
+    return html;
   }
 }
 

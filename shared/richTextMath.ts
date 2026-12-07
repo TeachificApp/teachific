@@ -207,18 +207,42 @@ export function pastedMathTextToHtml(text: string): string {
   return html.join("");
 }
 
-/** Convert explicit delimiters (\[…\], \(…\), $$…$$) found inside one HTML text node's string. */
-export function splitTextWithMath(text: string): Array<{ type: "text"; value: string } | { type: "inline" | "block"; latex: string }> {
-  const parts: Array<{ type: "text"; value: string } | { type: "inline" | "block"; latex: string }> = [];
-  const pattern = /\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$|\\\(([\s\S]+?)\\\)/g;
+export type MathTextPart = { type: "text"; value: string } | { type: "inline" | "block"; latex: string };
+
+/**
+ * Split one text string into text and math parts. Explicit delimiters (\[…\], \(…\), $$…$$) always
+ * count. With `bare`, also a whole `[ \latex ]` string (ChatGPT display math that lost its
+ * backslashes) and `( … )` groups that contain a LaTeX command such as \varepsilon.
+ */
+export function splitTextWithMath(text: string, { bare = false }: { bare?: boolean } = {}): MathTextPart[] {
+  if (bare) {
+    const whole = text.match(BARE_BLOCK_LINE);
+    if (whole && LATEX_COMMAND.test(whole[1])) return [{ type: "block", latex: whole[1] }];
+  }
+  const parts: MathTextPart[] = [];
+  const pattern = bare
+    ? /\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$|\\\(([\s\S]+?)\\\)|\(((?:[^()\n]|\([^()\n]*\))*\\[a-zA-Z]+(?:[^()\n]|\([^()\n]*\))*)\)/g
+    : /\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$|\\\(([\s\S]+?)\\\)/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
+    if (match[4] !== undefined && !isBareInlineMath(match[4], false)) continue;
     const index = match.index ?? 0;
     if (index > last) parts.push({ type: "text", value: text.slice(last, index) });
-    if (match[3] !== undefined) parts.push({ type: "inline", latex: match[3] });
+    if (match[3] !== undefined || match[4] !== undefined) parts.push({ type: "inline", latex: (match[3] ?? match[4]) as string });
     else parts.push({ type: "block", latex: (match[1] ?? match[2]) as string });
     last = index + match[0].length;
   }
   if (last < text.length) parts.push({ type: "text", value: text.slice(last) });
   return parts;
+}
+
+/** Quick check for text that `splitTextWithMath(text, { bare: true })` could turn into math. */
+export function mayContainMathText(text: string): boolean {
+  return hasExplicitMathDelimiters(text) || (LATEX_COMMAND.test(text) && /[[(]/.test(text));
+}
+
+/** LaTeX as KaTeX should render it, with styling a reader applied in the editor. */
+export function styledLatex(latex: string, { bold = false }: { bold?: boolean } = {}): string {
+  // \boldsymbol leaves \text{} words regular, so make those \textbf too.
+  return bold ? `\\boldsymbol{${latex.replace(/\\text\{/g, "\\textbf{")}}` : latex;
 }
