@@ -989,12 +989,24 @@ function MobileSidebarContent({
 export default function CoursePlayer() {
   const { slug } = useParams<{ slug: string }>();
   const searchString = useSearch();
-  const isPreviewMode = searchString.includes("preview=student") || searchString.includes("preview=admin");
+  // ?preview=student → admin sees the course exactly as a learner (drip, prerequisites and
+  // sequential rules apply). ?preview=admin → admin sees every lesson regardless of those rules.
+  const previewParam = new URLSearchParams(searchString).get("preview");
+  const isPreviewMode = previewParam === "student" || previewParam === "admin";
   const [, navigate] = useLocation();
   const { user, loading: authLoading } = useAuth();
   const isAdmin = user?.role === "site_owner" || user?.role === "site_admin" || user?.role === "org_super_admin" || user?.role === "org_admin";
   // adminPreviewStudent must be declared BEFORE adminBypass (useMemo depends on it)
-  const [adminPreviewStudent, setAdminPreviewStudent] = useState(isPreviewMode);
+  const [adminPreviewStudent, setAdminPreviewStudent] = useState(previewParam === "student");
+  const switchPreviewView = useCallback((asStudent: boolean) => {
+    setAdminPreviewStudent(asStudent);
+    // Keep the URL in sync so a refresh or shared link opens the same view.
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("preview", asStudent ? "student" : "admin");
+      window.history.replaceState(window.history.state, "", url.toString());
+    } catch { /* URL sync is best-effort */ }
+  }, []);
   // adminBypass must be defined BEFORE hooks (useEffect references it in a closure)
   // useMemo ensures it's a hook called in the same order every render
   const adminBypass = useMemo(() => isAdmin && !adminPreviewStudent, [isAdmin, adminPreviewStudent]);
@@ -1436,6 +1448,21 @@ export default function CoursePlayer() {
       }
     }
   }
+  // Why a lesson is closed to the current viewer (null = open). Mirrors the sidebar lock
+  // rules so "Next"/"Prev", ?lesson= deep links and auto-advance can't skip past them.
+  // Admins in admin view (dripBypassed) are never locked out.
+  const getLessonLock = (lessonId: number | null): { kind: "drip" | "prerequisite"; unlockDate?: string } | null => {
+    if (dripBypassed || lessonId == null) return null;
+    const lesson: any = allLessons.find((l: any) => l.id === lessonId);
+    if (!lesson) return null;
+    const section: any = sections.find((s: any) => s.lessons.some((l: any) => l.id === lessonId));
+    const fmt = (days: number) => new Date(enrolledAt.getTime() + days * 86400000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    if (section && (section.dripDays ?? 0) > 0 && daysSinceEnroll < section.dripDays) return { kind: "drip", unlockDate: fmt(section.dripDays) };
+    if ((lesson.dripDays ?? 0) > 0 && daysSinceEnroll < lesson.dripDays) return { kind: "drip", unlockDate: fmt(lesson.dripDays) };
+    if (prereqLockedIds.has(lessonId)) return { kind: "prerequisite" };
+    return null;
+  };
+  const currentLessonLock = getLessonLock(selectedLessonId);
   // ────────────────────────────────────────────────────────────────────────────
 
   const isEnrolled = !!data.enrollment;
@@ -1705,18 +1732,37 @@ export default function CoursePlayer() {
         </div>
       )}
 
-      {/* Admin Preview Banner */}
-      {(isPreviewMode || adminPreviewStudent) && (
-        <div className="text-white text-center py-2 px-4 text-sm font-medium flex items-center justify-center gap-2 shrink-0 z-50" style={{ backgroundColor: "var(--org-primary)" }}>
+      {/* Admin Preview Banner — lets admins switch between learner rules and full access */}
+      {(isAdmin || (isPreviewMode && adminPreviewStudent)) && (
+        <div className="text-white text-center py-2 px-4 text-sm font-medium flex flex-wrap items-center justify-center gap-2 shrink-0 z-50" style={{ backgroundColor: "var(--org-primary)" }} data-testid="course-player-preview-banner">
           <Eye className="w-4 h-4" />
-          <span>Student Preview — viewing as a student</span>
-          {isAdmin && !isPreviewMode && (
-            <button onClick={() => setAdminPreviewStudent(false)} className="ml-4 px-2 py-0.5 bg-teal-800 hover:bg-teal-900 rounded text-xs">
-              Exit Preview
-            </button>
+          <span>
+            {adminPreviewStudent
+              ? "Previewing as a student — drip schedules and prerequisites apply"
+              : "Viewing as admin — all lessons unlocked, drip and prerequisites ignored"}
+          </span>
+          {isAdmin && (
+            <div className="ml-2 inline-flex rounded-md bg-black/20 p-0.5 text-xs" role="group" aria-label="Preview mode">
+              <button
+                type="button"
+                onClick={() => switchPreviewView(true)}
+                aria-pressed={adminPreviewStudent}
+                className={cn("px-2 py-0.5 rounded", adminPreviewStudent ? "bg-white text-gray-900" : "text-white/90 hover:bg-white/10")}
+              >
+                Student
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPreviewView(false)}
+                aria-pressed={!adminPreviewStudent}
+                className={cn("px-2 py-0.5 rounded", !adminPreviewStudent ? "bg-white text-gray-900" : "text-white/90 hover:bg-white/10")}
+              >
+                Admin
+              </button>
+            </div>
           )}
           {isPreviewMode && (
-            <button onClick={() => window.close()} className="ml-4 px-2 py-0.5 bg-teal-800 hover:bg-teal-900 rounded text-xs">
+            <button onClick={() => window.close()} className="ml-2 px-2 py-0.5 bg-black/20 hover:bg-black/30 rounded text-xs">
               Close
             </button>
           )}
@@ -2239,6 +2285,19 @@ export default function CoursePlayer() {
                 <p className="mb-2 text-base font-semibold text-gray-800">This lesson is unavailable</p>
                 <p className="mb-4 text-sm text-gray-500">{lessonQueryError?.message ?? "You may not have access to this lesson yet."}</p>
                 <Button variant="outline" onClick={() => refetchLesson()}>Try Again</Button>
+              </div>
+            ) : currentLessonLock ? (
+              <div className="mx-auto max-w-lg px-6 py-16 text-center" data-testid="course-player-locked-lesson">
+                <Lock className="mx-auto mb-3 h-10 w-10 text-gray-400" />
+                <p className="mb-2 text-base font-semibold text-gray-800">This lesson is locked</p>
+                <p className="mb-4 text-sm text-gray-500">
+                  {currentLessonLock.kind === "drip"
+                    ? `This lesson unlocks ${currentLessonLock.unlockDate ?? "later"}.`
+                    : "Complete the prerequisite lesson first to unlock this one."}
+                </p>
+                {isAdmin && adminPreviewStudent && (
+                  <Button variant="outline" onClick={() => switchPreviewView(false)}>View as admin</Button>
+                )}
               </div>
             ) : lessonData ? (
               <div className="flex flex-col lg:flex-row min-h-full">

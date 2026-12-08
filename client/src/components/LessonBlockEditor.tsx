@@ -739,6 +739,21 @@ const LessonBlockEditor = React.forwardRef<LessonBlockEditorHandle, LessonBlockE
                 <ExternalLink className="w-3 h-3 mr-1" /> Preview as Student
               </Button>
             )}
+            {/* View as Admin — same lesson, but drip/prerequisite rules are ignored */}
+            {courseSlug && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const url = `${window.location.origin}/courses/${courseSlug}/player?lesson=${lessonId}&preview=admin`;
+                  window.open(url, "_blank", "noopener,noreferrer");
+                }}
+                className="text-xs h-7 org-border org-text org-hover-bg-light"
+                title="Open this lesson with every lesson unlocked, ignoring drip and prerequisites (new window)"
+              >
+                <ExternalLink className="w-3 h-3 mr-1" /> View as Admin
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"

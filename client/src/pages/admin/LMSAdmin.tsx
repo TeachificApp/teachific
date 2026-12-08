@@ -4616,6 +4616,18 @@ function LessonEditorPage({ lesson: lessonShallow, onClose, onSaved, onSavedAndC
             <Eye className="w-3 h-3 mr-1" /> Preview as Student
           </Button>
         )}
+        {/* View as Admin — opens lesson in new tab with drip/prerequisites ignored */}
+        {courseData?.slug && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs text-[var(--org-primary)] border-[color:color-mix(in_srgb,var(--org-primary)_45%,transparent)] hover:bg-[color:color-mix(in_srgb,var(--org-primary)_8%,transparent)] shrink-0"
+            title="Open this lesson with every lesson unlocked, ignoring drip and prerequisites"
+            onClick={() => openLearnLink(`/courses/${courseData.slug}/player?lesson=${lesson.id}&preview=admin`)}
+          >
+            <Eye className="w-3 h-3 mr-1" /> View as Admin
+          </Button>
+        )}
         {/* Tab switcher — always rendered with fixed width so prev/next never shift */}
         <div className="flex gap-1 shrink-0">
           <button
