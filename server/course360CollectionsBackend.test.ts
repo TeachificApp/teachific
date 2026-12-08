@@ -283,12 +283,33 @@ describe("image upload current authority and no access widening", () => {
 
 describe("additive integration preservation", () => {
   it("preserves exact original router bytes outside owned collection regions, excluding permitted import additions", () => {
-    for (const [file, oldBegin, newBegin, end, addition] of [
-      ["server/routers/lmsEnrollmentAdminRouter.ts", "  // ─── Collections Admin", "  // ─── Collections Admin", "\n  // ─── Duplicate Course", 'import * as course360Collections from "../lib/course360Collections";\n\n'],
-      ["server/routers/lmsRouter.ts", "  /** List all published collections", "  /** Directory discovery", "\n  /** Fetch course title + sections", 'import { listPublicCollections, getPublicCollection } from "../lib/course360Collections";\n'],
-    ]) {
+    // Later owner-requested edits outside the collection regions, reverted before comparing:
+    // course duplication keeps the source org and points copied checkout CTAs at the new course.
+    const duplicateCourseEdits: Array<[string, string]> = [
+      ["        orgId: src.orgId,\n        slug: newSlug,", "        slug: newSlug,"],
+      [
+        "        // Enrollment CTAs that checked out the original course now check out the copy.\n" +
+        "        const { remapCopiedCourseCheckoutCtas } = await import(\"../lib/course360CopiedCourseCheckoutCtas\");\n" +
+        "        const ctaRemap = { oldCourseId: src.id, newCourseId, oldSlug: src.slug, newSlug, courseType: src.type };\n" +
+        "        await db.insert(lmsLandingPages).values({\n" +
+        "          ...lpRest,\n" +
+        "          courseId: newCourseId,\n" +
+        "          blocks: remapCopiedCourseCheckoutCtas(lpRest.blocks, ctaRemap),\n" +
+        "          bodyContent: remapCopiedCourseCheckoutCtas(lpRest.bodyContent, ctaRemap),\n" +
+        "        });",
+        "        await db.insert(lmsLandingPages).values({ ...lpRest, courseId: newCourseId });",
+      ],
+    ];
+    for (const [file, oldBegin, newBegin, end, addition, edits] of [
+      ["server/routers/lmsEnrollmentAdminRouter.ts", "  // ─── Collections Admin", "  // ─── Collections Admin", "\n  // ─── Duplicate Course", 'import * as course360Collections from "../lib/course360Collections";\n\n', duplicateCourseEdits],
+      ["server/routers/lmsRouter.ts", "  /** List all published collections", "  /** Directory discovery", "\n  /** Fetch course title + sections", 'import { listPublicCollections, getPublicCollection } from "../lib/course360Collections";\n', []],
+    ] as Array<[string, string, string, string, string, Array<[string, string]>]>) {
       const old = execFileSync("git", ["show", `c6353088:${file}`], { cwd: process.cwd(), encoding: "utf8" });
-      const now = readFileSync(file, "utf8").replace(addition, "");
+      let now = readFileSync(file, "utf8").replace(addition, "");
+      for (const [edited, original] of edits) {
+        expect(now).toContain(edited);
+        now = now.replace(edited, original);
+      }
       expect(now.slice(0, now.indexOf(newBegin))).toBe(old.slice(0, old.indexOf(oldBegin)));
       expect(now.slice(now.indexOf(end))).toBe(old.slice(old.indexOf(end)));
     }
