@@ -48,6 +48,7 @@ import {
   fullLessonLengthRequirement,
   requiresFullLessonMinimum,
 } from "../lib/aiLessonContent";
+import { buildPdfLessonBlocks, findLessonBannerStyle, PDF_LESSON_DEFAULT_SECTION_TITLE, PDF_LESSON_MAX_FILES } from "@shared/pdfLessons";
 import { hasCmeOnlyInlineSurveyConfiguration, hasUnsupportedNonScoringSurveyQuestionType } from "../lib/inlineLessonCmeSurvey";
 import {
   lmsCourses,
@@ -1255,6 +1256,63 @@ export const lmsCourseBuilderRouter = router({
       }
       if (aiDraftBlocks !== undefined) return { id: result.id, content: input.aiDraft!.html, contentBlocks: aiDraftBlocks, lessonStatus: "draft" as const };
       return { id: result.id };
+      });
+    }),
+
+  /** Turn uploaded PDFs into lessons: one lesson per PDF, in the order given. */
+  createPdfLessons: builderSchoolProcedure
+    .input(z.object({
+      courseId: z.number(),
+      sectionId: z.number().optional(), // omitted → a new section is added to the course
+      sectionTitle: z.string().max(255).optional(),
+      lessons: z.array(z.object({
+        title: z.string().trim().min(1).max(255),
+        fileUrl: z.string().min(1).max(2000).refine(u => u.startsWith("/") || /^https:\/\//i.test(u), "File URL must be an uploaded file"),
+        fileName: z.string().min(1).max(255),
+        fileSize: z.number().int().min(0).optional(),
+      })).min(1).max(PDF_LESSON_MAX_FILES),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
+      if (input.sectionId) await assertSectionOwnership(ctx, input.sectionId, input.courseId);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const orgId = (await requireCourse360BuilderSchool(ctx)).orgId;
+      return db.transaction(async tx => {
+        let sectionId = input.sectionId;
+        if (!sectionId) {
+          const [secPos] = await tx.select({ maxPos: max(lmsSections.position) }).from(lmsSections).where(eq(lmsSections.courseId, input.courseId));
+          const [sec] = await tx.insert(lmsSections).values({
+            courseId: input.courseId,
+            title: input.sectionTitle?.trim() || PDF_LESSON_DEFAULT_SECTION_TITLE,
+            position: (secPos?.maxPos ?? -1) + 1,
+          }).$returningId();
+          sectionId = sec.id;
+        }
+        // Copied/template courses: match the banner styling of the course's existing lessons.
+        const existing = await tx.select({ contentBlocks: lmsLessons.contentBlocks }).from(lmsLessons)
+          .leftJoin(lmsSections, eq(lmsLessons.sectionId, lmsSections.id))
+          .where(and(eq(lmsLessons.courseId, input.courseId), isNotNull(lmsLessons.contentBlocks)))
+          .orderBy(asc(lmsSections.position), asc(lmsLessons.position)).limit(50);
+        const bannerStyle = findLessonBannerStyle(existing.map(row => row.contentBlocks));
+        const [lessonPos] = await tx.select({ maxPos: max(lmsLessons.position) }).from(lmsLessons).where(eq(lmsLessons.sectionId, sectionId));
+        let position = (lessonPos?.maxPos ?? -1) + 1;
+        const lessonIds: number[] = [];
+        for (const lesson of input.lessons) {
+          const blocks = buildPdfLessonBlocks(lesson, `${Date.now()}-${randomBytes(4).toString("hex")}`, bannerStyle);
+          const [result] = await tx.insert(lmsLessons).values({
+            orgId,
+            courseId: input.courseId,
+            sectionId,
+            title: lesson.title,
+            type: "text",
+            position: position++,
+            contentBlocks: JSON.stringify(blocks),
+          }).$returningId();
+          lessonIds.push(result.id);
+        }
+        return { sectionId, lessonIds };
       });
     }),
 
