@@ -25,6 +25,7 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Course360AiStructureControls } from "@/components/Course360AiStructureControls";
 import { Course360AiNewLessonDialog } from "@/components/Course360AiNewLessonDialog";
+import { PdfLessonPicker, usePdfLessonCreator, AddPdfLessonsDialog, type PdfLessonDraft } from "@/components/lms/PdfLessonPicker";
 import { Course360IntegratedSources, Course360IntegratedDraftReview, useCourse360IntegratedSources, course360IntegratedSourceInput, requireCourse360IntegratedReview } from "@/components/Course360AiIntegratedReview";
 import { requireLandingDraftBlocks, landingAiErrorMessage } from "@/lib/landingAiDraft";
 
@@ -355,6 +356,9 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
   const [installmentCount, setInstallmentCount] = useState("");
   const [installmentAmount, setInstallmentAmount] = useState("");
   const [installmentIntervalDays, setInstallmentIntervalDays] = useState("30");
+  const [pdfDrafts, setPdfDrafts] = useState<PdfLessonDraft[]>([]);
+  const pdfCreator = usePdfLessonCreator();
+  const pdfLessonsAllowed = type === "course" || type === "cohort";
 
   // AI Generate state
   const [aiTopics, setAiTopics] = useState("");
@@ -371,7 +375,7 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
   const [aiGenerateCourseQuiz, setAiGenerateCourseQuiz] = useState(false);
 
   const create = trpc.lmsAdmin.createCourse.useMutation({
-    onSuccess: (data) => { if (mode === "manual") { toast.success("Course created!"); onCreated(data.id); } },
+    onSuccess: (data) => { if (mode === "manual" && !(pdfLessonsAllowed && pdfDrafts.length)) { toast.success("Course created!"); onCreated(data.id); } },
     onError: e => toast.error(`Error: ${e.message}`),
   });
 
@@ -411,6 +415,39 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
 
   const productLabel = type === "quiz" ? "Quiz" : type === "download" ? "Download" : type === "cohort" ? "Cohort" : "Course";
 
+  const handlePdfDraftsChange = (next: PdfLessonDraft[]) => {
+    // Pre-fill the title from the first PDF so a single-PDF course needs no typing.
+    if (!title.trim() && next.length > 0 && pdfDrafts.length === 0) setTitle(next[0].title);
+    setPdfDrafts(next);
+  };
+
+  const handleManualCreate = async () => {
+    let courseId: number;
+    try {
+      courseId = (await create.mutateAsync({
+        title: title.trim(), subtitle: subtitle.trim() || undefined,
+        type, pricingType,
+        isFree: pricingType === "free",
+        price: pricingType === "free" ? 0 : parseFloat(price || "0"),
+        subscriptionInterval: pricingType === "subscription" ? subscriptionInterval : undefined,
+        downPayment: pricingType === "payment_plan" ? parseFloat(downPayment || "0") : undefined,
+        installmentCount: pricingType === "payment_plan" ? parseInt(installmentCount || "0") : undefined,
+        installmentAmount: pricingType === "payment_plan" ? parseFloat(installmentAmount || "0") : undefined,
+        installmentIntervalDays: pricingType === "payment_plan" ? parseInt(installmentIntervalDays || "30") : undefined,
+      })).id;
+    } catch { return; /* reported by the mutation's onError */ }
+    if (!(pdfLessonsAllowed && pdfDrafts.length)) return;
+    try {
+      const result = await pdfCreator.run({ courseId, drafts: pdfDrafts });
+      toast.success(`${productLabel} created with ${result.lessonIds.length} PDF lesson${result.lessonIds.length === 1 ? "" : "s"}!`);
+    } catch (e) {
+      // The course already exists: open it so the PDFs can be re-added from Curriculum, rather than creating a duplicate.
+      toast.error(`${productLabel} created, but the PDF lessons could not be added: ${e instanceof Error ? e.message : "upload failed"}. Use Curriculum → Add Lessons from PDFs to retry.`);
+    }
+    setPdfDrafts([]);
+    onCreated(courseId);
+  };
+
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col">
@@ -437,6 +474,14 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
                 <Label className="text-sm">Subtitle</Label>
                 <Input value={subtitle} onChange={e => setSubtitle(e.target.value)} placeholder="Short description" className="mt-1" />
               </div>
+              {pdfLessonsAllowed && (
+                <div>
+                  <Label className="text-sm">Lessons from PDFs (optional)</Label>
+                  <div className="mt-1">
+                    <PdfLessonPicker value={pdfDrafts} onChange={handlePdfDraftsChange} disabled={pdfCreator.isRunning || create.isPending} />
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label className="text-sm">Type</Label>
@@ -738,20 +783,10 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
           {mode === "manual" ? (
             <Button
               className="bg-[var(--org-primary)] hover:opacity-90 text-white"
-              disabled={!title.trim() || create.isPending}
-              onClick={() => create.mutate({
-                title: title.trim(), subtitle: subtitle.trim() || undefined,
-                type, pricingType,
-                isFree: pricingType === "free",
-                price: pricingType === "free" ? 0 : parseFloat(price || "0"),
-                subscriptionInterval: pricingType === "subscription" ? subscriptionInterval : undefined,
-                downPayment: pricingType === "payment_plan" ? parseFloat(downPayment || "0") : undefined,
-                installmentCount: pricingType === "payment_plan" ? parseInt(installmentCount || "0") : undefined,
-                installmentAmount: pricingType === "payment_plan" ? parseFloat(installmentAmount || "0") : undefined,
-                installmentIntervalDays: pricingType === "payment_plan" ? parseInt(installmentIntervalDays || "30") : undefined,
-              })}
+              disabled={!title.trim() || create.isPending || pdfCreator.isRunning}
+              onClick={() => { void handleManualCreate(); }}
             >
-              {create.isPending ? <><Loader2 className="w-4 h-4 mr-1 animate-spin" /> Creating...</> : `Create ${productLabel}`}
+              {pdfCreator.isRunning ? <><Loader2 className="w-4 h-4 mr-1 animate-spin" /> {pdfCreator.progress}</> : create.isPending ? <><Loader2 className="w-4 h-4 mr-1 animate-spin" /> Creating...</> : pdfLessonsAllowed && pdfDrafts.length ? `Create ${productLabel} with ${pdfDrafts.length} Lesson${pdfDrafts.length === 1 ? "" : "s"}` : `Create ${productLabel}`}
             </Button>
           ) : aiStep === "input" ? (
             <Button
@@ -994,6 +1029,7 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
     setVisitedTabs(prev => { const next = new Set(prev); next.add(tab); return next; });
   };
   const [addSectionOpen, setAddSectionOpen] = useState(false);
+  const [addPdfLessonsOpen, setAddPdfLessonsOpen] = useState(false);
   const [addLessonSection, setAddLessonSection] = useState<number | null>(null);
   const [addLessonAtCourseLevel, setAddLessonAtCourseLevel] = useState(false);
   const [aiCourseGenOpen, setAiCourseGenOpen] = useState(false);
@@ -1271,6 +1307,9 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
               <Button size="sm" variant="outline" className="border-dashed border-gray-300 text-gray-600 hover:bg-gray-50" onClick={() => setAddSectionOpen(true)}>
                 <Plus className="w-4 h-4 mr-1" /> Add Section
               </Button>
+              <Button size="sm" variant="outline" className="border-dashed border-gray-300 text-gray-600 hover:bg-gray-50" onClick={() => setAddPdfLessonsOpen(true)}>
+                <FileText className="w-4 h-4 mr-1" /> Add Lessons from PDFs
+              </Button>
               <Button size="sm" className="bg-[var(--org-primary)] hover:opacity-90 text-white border-0 shadow-sm" onClick={() => setAiCourseGenOpen(true)}>
                 <Sparkles className="w-4 h-4 mr-1" /> AI Generate Course
               </Button>
@@ -1463,6 +1502,7 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
         setLocalSections(prev => [...prev, { ...newSection, position: prev.length, lessons: [], isPreview: false, dripDays: 0 }]);
         refetch();
       }} />
+      <AddPdfLessonsDialog open={addPdfLessonsOpen} courseId={courseId} sections={(localSections as any[]).map((s: any) => ({ id: s.id, title: s.title }))} onClose={() => setAddPdfLessonsOpen(false)} onCreated={() => { setAddPdfLessonsOpen(false); refetch(); }} />
       {editSectionDrip && (
         <SectionDripDialog
           section={editSectionDrip}
