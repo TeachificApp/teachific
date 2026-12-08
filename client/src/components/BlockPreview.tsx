@@ -72,6 +72,7 @@ export type BlockType =
   | "faq" | "image_text" | "gallery" | "icon_grid" | "countdown"
   | "instructor" | "logos" | "reviews" | "embed" | "cta_standalone"
   | "lead_capture" | "cta_optin" | "numbered_list" | "checklist" | "alert" | "flip_cards"
+  | "info_cards" | "callout"
   | "curriculum_auto" | "pricing_options_auto"
   | "funnel_workflow" | "product_offer_stack" | "order_bump_checkout"
   | "price_stack" | "urgency_offer" | "checkout_form"
@@ -195,6 +196,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
               : ""
           } ${hasInlineMedia && placement === "left" ? "sm:flex-row-reverse" : ""}`}>
             <div className={hasInlineMedia && isHorizontal ? "w-full sm:flex-1 min-w-0" : "max-w-3xl w-full"}>
+              {d.eyebrow && <p className="text-xs sm:text-sm font-semibold uppercase tracking-wide opacity-90 mb-2 break-words">{d.eyebrow}</p>}
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-3 sm:mb-4 leading-tight break-words">
                 <span style={d.headlineColor ? { color: d.headlineColor } : undefined} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline ?? '') }} />
                 {d.headline2 && <><br /><span style={d.headline2Color ? { color: d.headline2Color } : undefined} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline2) }} /></>}
@@ -550,6 +552,32 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         </div>
       );
     }
+    case "info_cards": {
+      const infoCards: Array<{ title?: string; text?: string }> = d.cards ?? [];
+      const infoCols = Math.min(4, Math.max(1, Number(d.columns) || 2));
+      return (
+        <div className="py-4 sm:py-6" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
+          {d.headline && <h2 className="text-xl font-bold mb-4" style={{ color: d.titleColor ?? "#0f6b73" }}>{d.headline}</h2>}
+          <div className={`grid grid-cols-1 gap-4 ${infoCols >= 2 ? "sm:grid-cols-2" : ""} ${infoCols >= 3 ? "lg:grid-cols-3" : ""} ${infoCols >= 4 ? "xl:grid-cols-4" : ""}`}>
+            {infoCards.map((card, i) => (
+              <div key={i} className="rounded-xl p-4" style={{ backgroundColor: d.cardBgColor ?? "#e6f4f4" }}>
+                {card.title && <p className="font-semibold mb-1" style={{ color: d.titleColor ?? "#0f6b73" }}>{card.title}</p>}
+                {card.text && <p className="text-sm whitespace-pre-line" style={{ color: d.textColor ?? "#1f2937" }}>{card.text}</p>}
+              </div>
+            ))}
+          </div>
+        </CC></div>
+      );
+    }
+    case "callout":
+      return (
+        <div className="py-3 sm:py-4" style={{ backgroundColor: d.bgColor ?? "#fff" }}><CC>
+          <div className="rounded-xl px-5 py-4" style={{ backgroundColor: d.calloutBgColor ?? "#e6f4f4", borderLeft: `6px solid ${d.accentColor ?? "#0f6b73"}` }}>
+            {d.title && <p className="font-semibold mb-1" style={{ color: d.titleColor ?? d.accentColor ?? "#0f6b73" }}>{d.title}</p>}
+            {d.html && <div className="prose prose-sm max-w-none" style={{ color: d.textColor ?? "#1f2937" }} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.html) }} />}
+          </div>
+        </CC></div>
+      );
     case "flip_cards":
       return (
         <div className="py-8 sm:py-10" style={{ backgroundColor: d.bgColor ?? "#f8fffe" }}><CC>

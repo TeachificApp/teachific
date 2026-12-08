@@ -95,3 +95,114 @@ export function buildPdfLessonBlocks(lesson: PdfLessonInput, idSuffix: string, b
 function defaultBannerStyle(): Record<string, unknown> {
   return { bgType: "color", bgColor: "#149096", textColor: "#ffffff", align: "left", heroMinHeight: 150 };
 }
+
+// ─── Editable import (PDF → native lesson blocks) ────────────────────────────
+
+/** One section of a PDF, as described by the import model, before it becomes a lesson block. */
+export type PdfImportSection =
+  | { kind: "banner"; eyebrow?: string; title: string; subtitle?: string; bgColor?: string; textColor?: string }
+  | { kind: "text"; html: string }
+  | { kind: "cards"; columns?: number; cards: { title?: string; text?: string }[]; cardBgColor?: string; titleColor?: string; textColor?: string }
+  | { kind: "callout"; title?: string; html: string; accentColor?: string; bgColor?: string; titleColor?: string }
+  | { kind: "image"; imageId: string; caption?: string; alt?: string };
+
+const HEX = /^#[0-9a-f]{6}$/i;
+export function safePdfColor(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const v = value.trim();
+  if (HEX.test(v)) return v.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(v)) return `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`.toLowerCase();
+  return fallback;
+}
+
+/**
+ * Map import sections to lesson content blocks the course builder can edit natively:
+ * banners → hero, rich text → text, cards → info_cards, callouts → callout, images → image.
+ * Unknown image ids are dropped. Consecutive text sections are merged into one block.
+ */
+export function pdfImportSectionsToBlocks(
+  sections: PdfImportSection[],
+  images: Record<string, { url: string; width?: number }>,
+  makeId: (prefix: string) => string,
+) {
+  const blocks: { id: string; type: string; data: Record<string, unknown> }[] = [];
+  for (const section of sections) {
+    switch (section.kind) {
+      case "banner":
+        blocks.push({ id: makeId("pdf-banner"), type: "hero", data: {
+          eyebrow: section.eyebrow ?? "",
+          headline: section.title,
+          headline2: "",
+          subheadline: section.subtitle ?? "",
+          bgType: "color",
+          bgColor: safePdfColor(section.bgColor, "#0f6b73"),
+          textColor: safePdfColor(section.textColor, "#ffffff"),
+          align: "left",
+          heroMinHeight: 120,
+          hideButtons: true,
+          buttons: [],
+        } });
+        break;
+      case "text": {
+        const last = blocks[blocks.length - 1];
+        if (last && last.type === "text" && last.id.startsWith("pdf-text")) last.data.html = `${last.data.html}${section.html}`;
+        else blocks.push({ id: makeId("pdf-text"), type: "text", data: { html: section.html, align: "left", bgColor: "#ffffff", textColor: "#1f2937" } });
+        break;
+      }
+      case "cards":
+        if (!section.cards.length) break;
+        blocks.push({ id: makeId("pdf-cards"), type: "info_cards", data: {
+          columns: Math.min(4, Math.max(1, Math.round(section.columns ?? 2))),
+          cards: section.cards.map(c => ({ title: c.title ?? "", text: c.text ?? "" })),
+          cardBgColor: safePdfColor(section.cardBgColor, "#e6f4f4"),
+          titleColor: safePdfColor(section.titleColor, "#0f6b73"),
+          textColor: safePdfColor(section.textColor, "#1f2937"),
+          bgColor: "#ffffff",
+        } });
+        break;
+      case "callout":
+        blocks.push({ id: makeId("pdf-callout"), type: "callout", data: {
+          title: section.title ?? "",
+          html: section.html,
+          accentColor: safePdfColor(section.accentColor, "#0f6b73"),
+          calloutBgColor: safePdfColor(section.bgColor, "#e6f4f4"),
+          titleColor: safePdfColor(section.titleColor, safePdfColor(section.accentColor, "#0f6b73")),
+          bgColor: "#ffffff",
+        } });
+        break;
+      case "image": {
+        const image = images[section.imageId];
+        if (!image) break;
+        blocks.push({ id: makeId("pdf-image"), type: "image", data: {
+          url: image.url,
+          alt: section.alt ?? section.caption ?? "",
+          caption: section.caption ?? "",
+          align: "center",
+          maxWidth: image.width && image.width < 720 ? `${image.width}px` : "100%",
+          showShadow: false,
+        } });
+        break;
+      }
+    }
+  }
+  return blocks;
+}
+
+/** Card shown after an imported lesson so learners can still get the original file. */
+export function buildPdfOriginalDownloadBlock(lesson: PdfLessonInput, idSuffix: string) {
+  return {
+    id: `pdf-original-${idSuffix}`,
+    type: "file_download",
+    data: {
+      source: "upload",
+      fileUrl: lesson.fileUrl,
+      fileName: lesson.fileName,
+      fileSize: formatPdfFileSize(lesson.fileSize ?? 0),
+      label: "Original PDF",
+      displayMode: "card",
+      buttonText: "Download PDF",
+      showFileSize: true,
+      bgColor: "#ffffff",
+    },
+  };
+}

@@ -638,6 +638,12 @@ const LessonBlockEditor = React.forwardRef<LessonBlockEditorHandle, LessonBlockE
         return truncate(stripHtml(d?.text || "") || "Alert / callout");
       case "flip_cards":
         return truncate(d?.headline || "Flip cards");
+      case "info_cards": {
+        const cards: any[] = d?.cards ?? [];
+        return truncate(d?.headline || cards.map(c => c?.title).filter(Boolean).join(" · ") || "Info cards");
+      }
+      case "callout":
+        return truncate(d?.title || stripHtml(d?.html || "") || "Callout box");
       case "instructor":
         return truncate(d?.name || "Instructor profile");
       case "countdown":

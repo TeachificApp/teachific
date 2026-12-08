@@ -178,6 +178,10 @@ export const BLOCK_CATALOG: { type: BlockType; label: string; icon: React.ReactN
     } },
   { type: "alert", label: "Alert / Callout", icon: <AlertTriangle size={14} />, category: "Marketing",
     defaultData: { text: "Limited time offer — enroll today!", alertType: "info", icon: "💡" } },
+  { type: "info_cards", label: "Info Cards", icon: <Layers size={14} />, category: "Content",
+    defaultData: { headline: "", columns: 2, cards: [{ title: "01 / First topic", text: "Short description" }, { title: "02 / Second topic", text: "Short description" }], cardBgColor: "#e6f4f4", titleColor: "#0f6b73", textColor: "#1f2937", bgColor: "#ffffff" } },
+  { type: "callout", label: "Callout Box", icon: <AlertTriangle size={14} />, category: "Content",
+    defaultData: { title: "Note", html: "<p>Highlighted information for learners.</p>", accentColor: "#0f6b73", calloutBgColor: "#e6f4f4", titleColor: "#0f6b73", bgColor: "#ffffff" } },
   { type: "flip_cards", label: "Flip Cards", icon: <Layers size={14} />, category: "Marketing",
     defaultData: { headline: "Course Modules", cards: [{ front: "Module 1", back: "Description of module 1 content" }, { front: "Module 2", back: "Description of module 2 content" }], accentColor: "#179ca3", bgColor: "#f8fffe" } },
   // ── Conversion
@@ -2637,6 +2641,7 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
 
       return (
         <div className="space-y-3">
+          <BSTextField data={d} onSet={set} label="Small text above headline" field="eyebrow" placeholder="Optional" />
           <BSTextField data={d} onSet={set} label="Headline (Line 1)" field="headline" />
           <BSColorField data={d} onSet={set} label="Line 1 Color" field="headlineColor" />
           <BSTextField data={d} onSet={set} label="Headline (Line 2)" field="headline2" />
@@ -3339,6 +3344,41 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
       return (<div className="space-y-3"><BSTextField data={d} onSet={set} label="Headline" field="headline" /><div><label className="text-xs text-gray-500 block mb-1">Timer Mode</label><select value={d.mode ?? "on_load"} onChange={e => set("mode", e.target.value)} className="w-full h-8 text-xs rounded border border-gray-200 px-2"><option value="on_load">Countdown on page load (minutes)</option><option value="event">Countdown to specific date/time</option></select></div>{(d.mode ?? "on_load") === "on_load" ? (<div><label className="text-xs text-gray-500 block mb-1">Duration (minutes)</label><Input type="number" value={d.durationMinutes ?? 90} onChange={e => set("durationMinutes", Number(e.target.value))} className="h-8 text-sm" min={1} max={10080} /></div>) : (<div><label className="text-xs text-gray-500 block mb-1">Target Date & Time</label><Input type="datetime-local" value={d.targetDate ?? ""} onChange={e => set("targetDate", e.target.value)} className="h-8 text-sm" /></div>)}<BSColorField data={d} onSet={set} label="Background" field="bgColor" /><BSColorField data={d} onSet={set} label="Text Color" field="textColor" /><BSColorField data={d} onSet={set} label="Accent Color" field="accentColor" /><div className="flex items-center gap-2"><input type="checkbox" checked={d.showBorder ?? true} onChange={e => set("showBorder", e.target.checked)} className="rounded" /><label className="text-xs text-gray-600">Show border</label></div></div>);
     case "alert":
       return (<div className="space-y-3"><BSTextField data={d} onSet={set} label="Alert Text" field="text" /><div><label className="text-xs text-gray-500 block mb-1">Alert Type</label><select value={d.alertType ?? "info"} onChange={e => set("alertType", e.target.value)} className="w-full h-8 text-xs rounded border border-gray-200 px-2"><option value="info">Info (Blue)</option><option value="success">Success (Green)</option><option value="warning">Warning (Yellow)</option><option value="error">Error (Red)</option></select></div><BSTextField data={d} onSet={set} label="Icon (emoji)" field="icon" placeholder="💡" /></div>);
+    case "info_cards": {
+      const cards: Array<{ title?: string; text?: string }> = d.cards ?? [];
+      const setCard = (i: number, key: "title" | "text", v: string) => set("cards", cards.map((c, j) => j === i ? { ...c, [key]: v } : c));
+      return (
+        <div className="space-y-3">
+          <BSTextField data={d} onSet={set} label="Heading (optional)" field="headline" />
+          <BSSelectField data={{ ...d, columns: String(d.columns ?? 2) }} onSet={(k, v) => set(k, Number(v))} label="Columns" field="columns" options={[{ value: "1", label: "1" }, { value: "2", label: "2" }, { value: "3", label: "3" }, { value: "4", label: "4" }]} />
+          <BSColorField data={d} onSet={set} label="Card Color" field="cardBgColor" />
+          <BSColorField data={d} onSet={set} label="Card Title Color" field="titleColor" />
+          <BSColorField data={d} onSet={set} label="Card Text Color" field="textColor" />
+          <BSColorField data={d} onSet={set} label="Background" field="bgColor" />
+          <div>
+            <div className="flex items-center justify-between mb-2"><label className="text-xs text-gray-500 font-medium">Cards</label><button onClick={() => set("cards", [...cards, { title: "Card title", text: "Card text" }])} className="text-xs text-teal-600 flex items-center gap-1"><Plus size={12} /> Add</button></div>
+            <div className="space-y-2">{cards.map((card, i) => (
+              <div key={i} className="border border-gray-200 rounded p-2 space-y-1">
+                <div className="flex justify-between items-center mb-1"><span className="text-xs text-gray-500">Card {i + 1}</span><button onClick={() => set("cards", cards.filter((_, j) => j !== i))} className="text-red-400 hover:text-red-600"><X size={10} /></button></div>
+                <DebouncedInput value={card.title ?? ""} onChange={v => setCard(i, "title", v)} className="h-7 text-xs" placeholder="Title" />
+                <DebouncedTextarea value={card.text ?? ""} onChange={v => setCard(i, "text", v)} className="text-xs min-h-[60px]" placeholder="Text" />
+              </div>
+            ))}</div>
+          </div>
+        </div>
+      );
+    }
+    case "callout":
+      return (
+        <div className="space-y-3">
+          <BSTextField data={d} onSet={set} label="Title" field="title" />
+          <div><label className="text-xs text-gray-500 block mb-1">Content</label><RichTextEditor value={d.html ?? ""} onChange={(html) => set("html", html)} minHeight={120} maxHeight={360} placeholder="Callout text..." /></div>
+          <BSColorField data={d} onSet={set} label="Accent Bar Color" field="accentColor" />
+          <BSColorField data={d} onSet={set} label="Box Color" field="calloutBgColor" />
+          <BSColorField data={d} onSet={set} label="Title Color" field="titleColor" />
+          <BSColorField data={d} onSet={set} label="Background" field="bgColor" />
+        </div>
+      );
     case "flip_cards": {
       const cards: Array<{ front: string; back: string }> = d.cards ?? [];
       return (<div className="space-y-3"><BSTextField data={d} onSet={set} label="Section Headline" field="headline" /><BSColorField data={d} onSet={set} label="Accent Color" field="accentColor" /><BSColorField data={d} onSet={set} label="Background" field="bgColor" /><div><div className="flex items-center justify-between mb-2"><label className="text-xs text-gray-500 font-medium">Cards</label><button onClick={() => set("cards", [...cards, { front: "Card Title", back: "Card description" }])} className="text-xs text-teal-600 flex items-center gap-1"><Plus size={12} /> Add</button></div><div className="space-y-2">{cards.map((card, i) => (<div key={i} className="border border-gray-200 rounded p-2 space-y-1"><div className="flex justify-between items-center mb-1"><span className="text-xs text-gray-500">Card {i + 1}</span><button onClick={() => set("cards", cards.filter((_, j) => j !== i))} className="text-red-400 hover:text-red-600"><X size={10} /></button></div><DebouncedInput value={card.front} onChange={v => { const next = cards.map((c, j) => j === i ? { ...c, front: v } : c); set("cards", next); }} className="h-7 text-xs" placeholder="Front (title)" /><DebouncedTextarea value={card.back} onChange={v => { const next = cards.map((c, j) => j === i ? { ...c, back: v } : c); set("cards", next); }} className="text-xs min-h-[60px]" placeholder="Back (description)" /></div>))}</div></div></div>);

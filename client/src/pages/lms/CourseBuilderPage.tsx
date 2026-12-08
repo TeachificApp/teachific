@@ -357,6 +357,7 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
   const [installmentAmount, setInstallmentAmount] = useState("");
   const [installmentIntervalDays, setInstallmentIntervalDays] = useState("30");
   const [pdfDrafts, setPdfDrafts] = useState<PdfLessonDraft[]>([]);
+  const [pdfEditable, setPdfEditable] = useState(true);
   const pdfCreator = usePdfLessonCreator();
   const pdfLessonsAllowed = type === "course" || type === "cohort";
 
@@ -438,7 +439,7 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
     } catch { return; /* reported by the mutation's onError */ }
     if (!(pdfLessonsAllowed && pdfDrafts.length)) return;
     try {
-      const result = await pdfCreator.run({ courseId, drafts: pdfDrafts });
+      const result = await pdfCreator.run({ courseId, drafts: pdfDrafts, editable: pdfEditable });
       toast.success(`${productLabel} created with ${result.lessonIds.length} PDF lesson${result.lessonIds.length === 1 ? "" : "s"}!`);
     } catch (e) {
       // The course already exists: open it so the PDFs can be re-added from Curriculum, rather than creating a duplicate.
@@ -478,7 +479,7 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
                 <div>
                   <Label className="text-sm">Lessons from PDFs (optional)</Label>
                   <div className="mt-1">
-                    <PdfLessonPicker value={pdfDrafts} onChange={handlePdfDraftsChange} disabled={pdfCreator.isRunning || create.isPending} />
+                    <PdfLessonPicker value={pdfDrafts} onChange={handlePdfDraftsChange} disabled={pdfCreator.isRunning || create.isPending} editable={pdfEditable} onEditableChange={setPdfEditable} />
                   </div>
                 </div>
               )}
@@ -1511,10 +1512,10 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
         />
       )}
       {addLessonSection && (
-        <AddLessonDialog courseId={courseId} sectionId={addLessonSection} onClose={() => setAddLessonSection(null)} onCreated={(lesson) => { setAddLessonSection(null); refetch(); setEditLesson(lesson); }} />
+        <AddLessonDialog courseId={courseId} sectionId={addLessonSection} onClose={() => setAddLessonSection(null)} onCreated={(lesson) => { setAddLessonSection(null); refetch(); setEditLesson(lesson); }} onPdfLessonsCreated={() => { setAddLessonSection(null); refetch(); }} />
       )}
       {addLessonAtCourseLevel && (
-        <AddLessonDialog courseId={courseId} sectionId={undefined} onClose={() => setAddLessonAtCourseLevel(false)} onCreated={(lesson) => { setAddLessonAtCourseLevel(false); refetch(); setEditLesson(lesson); }} />
+        <AddLessonDialog courseId={courseId} sectionId={undefined} onClose={() => setAddLessonAtCourseLevel(false)} onCreated={(lesson) => { setAddLessonAtCourseLevel(false); refetch(); setEditLesson(lesson); }} onPdfLessonsCreated={() => { setAddLessonAtCourseLevel(false); refetch(); }} />
       )}
       {importMediaSection && (
         <ImportMediaAsLessonDialog sectionId={importMediaSection} courseId={courseId} onClose={() => setImportMediaSection(null)} onCreated={() => { setImportMediaSection(null); refetch(); }} />
@@ -4119,13 +4120,18 @@ function AICourseGeneratorDialog({ courseId, courseTitle, initialCourseDescripti
     </Dialog>
   );
 }
-function AddLessonDialog({ courseId, sectionId, onClose, onCreated }: {
+function AddLessonDialog({ courseId, sectionId, onClose, onCreated, onPdfLessonsCreated }: {
   courseId: number;
   sectionId?: number;
   onClose: () => void;
   onCreated: (lesson: any) => void;
+  /** Called after "PDF lessons" adds one lesson per PDF (several lessons, so no single lesson to open). */
+  onPdfLessonsCreated?: () => void;
 }) {
-  type LessonType = "text" | "video" | "video_text" | "embed" | "quiz" | "download";
+  type LessonType = "text" | "video" | "video_text" | "embed" | "quiz" | "download" | "pdf";
+  const [pdfDrafts, setPdfDrafts] = useState<PdfLessonDraft[]>([]);
+  const [pdfEditable, setPdfEditable] = useState(true);
+  const pdfCreator = usePdfLessonCreator();
   const [aiOpen, setAiOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [type, setType] = useState<LessonType>("text");
@@ -4165,7 +4171,19 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated }: {
     if (!title.trim()) setTitle(asset.title);
   };
 
+  const handleCreatePdfLessons = async () => {
+    try {
+      const result = await pdfCreator.run({ courseId, drafts: pdfDrafts, editable: pdfEditable, ...(sectionId ? { sectionId } : { topLevel: true }) });
+      toast.success(`Added ${result.lessonIds.length} lesson${result.lessonIds.length === 1 ? "" : "s"} from PDFs`);
+      setPdfDrafts([]);
+      (onPdfLessonsCreated ?? onClose)();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not add the PDF lessons.");
+    }
+  };
+
   const handleCreate = () => {
+    if (type === "pdf") { void handleCreatePdfLessons(); return; }
     if (!orgId || (standaloneQuizId && !standaloneQuizzes.some(quiz => quiz.id === Number(standaloneQuizId)))) return;
     create.mutate({
       courseId,
@@ -4194,11 +4212,13 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated }: {
           {!sectionId && <p className="text-xs text-[var(--org-primary)] mt-1">This lesson will appear at the top level, not inside any section.</p>}
         </DialogHeader>
         <div className="space-y-4 py-2">
-          <Button type="button" variant="outline" className="min-h-11 w-full border-cyan-300 text-[var(--org-primary,#149096)] hover:bg-cyan-50" disabled={create.isPending} onClick={() => setAiOpen(true)}><Sparkles className="mr-2 h-4 w-4" />AI Generate</Button>
+          <Button type="button" variant="outline" className="min-h-11 w-full border-cyan-300 text-[var(--org-primary,#149096)] hover:bg-cyan-50" disabled={create.isPending || pdfCreator.isRunning} onClick={() => setAiOpen(true)}><Sparkles className="mr-2 h-4 w-4" />AI Generate</Button>
+          {type !== "pdf" && (
           <div>
             <Label className="text-sm">Title *</Label>
             <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="Lesson title" className="mt-1" />
           </div>
+          )}
 
           <div>
             <Label className="text-sm">Lesson type</Label>
@@ -4214,10 +4234,19 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated }: {
                 <SelectItem value="embed">Embedded content</SelectItem>
                 <SelectItem value="quiz">Quiz lesson</SelectItem>
                 <SelectItem value="download">Download</SelectItem>
+                <SelectItem value="pdf">PDF lesson(s), one per PDF</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
+          {type === "pdf" && (
+            <div className="space-y-1">
+              <PdfLessonPicker value={pdfDrafts} onChange={setPdfDrafts} disabled={pdfCreator.isRunning} editable={pdfEditable} onEditableChange={setPdfEditable} />
+              <p className="text-xs text-gray-500">Lessons are added to the end of {sectionId ? "this section" : "the course (no section)"} and use the course's existing lesson banner style.</p>
+            </div>
+          )}
+
+          {type !== "pdf" && (<>
           {type === "quiz" && (
             <div className="rounded-lg border border-[color:color-mix(in_srgb,var(--org-primary)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--org-primary)_8%,transparent)] p-3 space-y-2">
               <Label className="text-sm">Standalone Quiz Creator quiz</Label>
@@ -4261,15 +4290,18 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated }: {
             </div>
             <p className="text-xs text-gray-400">"Inherit from course" uses the course-level default setting.</p>
           </div>
+          </>)}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={pdfCreator.isRunning}>Cancel</Button>
           <Button
             className="bg-[var(--org-primary)] hover:opacity-90 text-white"
-            disabled={!title.trim() || create.isPending}
+            disabled={type === "pdf" ? (!pdfDrafts.length || pdfCreator.isRunning) : (!title.trim() || create.isPending)}
             onClick={handleCreate}
           >
-            {create.isPending ? "Adding..." : "Add Lesson"}
+            {type === "pdf"
+              ? (pdfCreator.isRunning ? pdfCreator.progress : `Add ${pdfDrafts.length || ""} PDF Lesson${pdfDrafts.length === 1 ? "" : "s"}`)
+              : (create.isPending ? "Adding..." : "Add Lesson")}
           </Button>
         </DialogFooter>
       </DialogContent>
