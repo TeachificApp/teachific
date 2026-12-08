@@ -1265,6 +1265,7 @@ export const lmsCourseBuilderRouter = router({
       courseId: z.number(),
       sectionId: z.number().optional(), // omitted → a new section is added to the course
       sectionTitle: z.string().max(255).optional(),
+      topLevel: z.boolean().optional(), // true → course-level lessons with no section
       lessons: z.array(z.object({
         title: z.string().trim().min(1).max(255),
         fileUrl: z.string().min(1).max(2000).refine(u => u.startsWith("/") || /^https:\/\//i.test(u), "File URL must be an uploaded file"),
@@ -1280,8 +1281,8 @@ export const lmsCourseBuilderRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const orgId = (await requireCourse360BuilderSchool(ctx)).orgId;
       return db.transaction(async tx => {
-        let sectionId = input.sectionId;
-        if (!sectionId) {
+        let sectionId: number | null = input.sectionId ?? null;
+        if (!sectionId && !input.topLevel) {
           const [secPos] = await tx.select({ maxPos: max(lmsSections.position) }).from(lmsSections).where(eq(lmsSections.courseId, input.courseId));
           const [sec] = await tx.insert(lmsSections).values({
             courseId: input.courseId,
@@ -1296,7 +1297,9 @@ export const lmsCourseBuilderRouter = router({
           .where(and(eq(lmsLessons.courseId, input.courseId), isNotNull(lmsLessons.contentBlocks)))
           .orderBy(asc(lmsSections.position), asc(lmsLessons.position)).limit(50);
         const bannerStyle = findLessonBannerStyle(existing.map(row => row.contentBlocks));
-        const [lessonPos] = await tx.select({ maxPos: max(lmsLessons.position) }).from(lmsLessons).where(eq(lmsLessons.sectionId, sectionId));
+        const [lessonPos] = await tx.select({ maxPos: max(lmsLessons.position) }).from(lmsLessons).where(
+          sectionId ? eq(lmsLessons.sectionId, sectionId) : and(eq(lmsLessons.courseId, input.courseId), isNull(lmsLessons.sectionId)),
+        );
         let position = (lessonPos?.maxPos ?? -1) + 1;
         const lessonIds: number[] = [];
         for (const lesson of input.lessons) {

@@ -121,7 +121,7 @@ export function usePdfLessonCreator() {
   const createPdfLessons = trpc.lmsAdmin.createPdfLessons.useMutation();
   const [progress, setProgress] = useState<string | null>(null);
 
-  const run = useCallback(async (args: { courseId: number; drafts: PdfLessonDraft[]; sectionId?: number; sectionTitle?: string }) => {
+  const run = useCallback(async (args: { courseId: number; drafts: PdfLessonDraft[]; sectionId?: number; sectionTitle?: string; topLevel?: boolean }) => {
     if (!orgId) throw new Error("Choose a school before uploading PDFs.");
     const uploaded: { title: string; fileUrl: string; fileName: string; fileSize: number }[] = [];
     try {
@@ -148,6 +148,7 @@ export function usePdfLessonCreator() {
         courseId: args.courseId,
         sectionId: args.sectionId,
         sectionTitle: args.sectionTitle,
+        topLevel: args.topLevel,
         lessons: uploaded,
       });
     } finally {
