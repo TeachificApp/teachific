@@ -1152,6 +1152,7 @@ export const lmsEnrollmentAdminRouter = router({
       const base = generateSlug(newTitle);
       const newSlug = await uniqueSlug(db, base);
       const [newCourse] = await db.insert(lmsCourses).values({
+        orgId: src.orgId,
         slug: newSlug,
         title: newTitle,
         subtitle: src.subtitle,
@@ -1182,7 +1183,15 @@ export const lmsEnrollmentAdminRouter = router({
       const [lp] = await db.select().from(lmsLandingPages).where(eq(lmsLandingPages.courseId, input.id)).limit(1);
       if (lp) {
         const { id: _lpId, courseId: _lpCid, ...lpRest } = lp;
-        await db.insert(lmsLandingPages).values({ ...lpRest, courseId: newCourseId });
+        // Enrollment CTAs that checked out the original course now check out the copy.
+        const { remapCopiedCourseCheckoutCtas } = await import("../lib/course360CopiedCourseCheckoutCtas");
+        const ctaRemap = { oldCourseId: src.id, newCourseId, oldSlug: src.slug, newSlug, courseType: src.type };
+        await db.insert(lmsLandingPages).values({
+          ...lpRest,
+          courseId: newCourseId,
+          blocks: remapCopiedCourseCheckoutCtas(lpRest.blocks, ctaRemap),
+          bodyContent: remapCopiedCourseCheckoutCtas(lpRest.bodyContent, ctaRemap),
+        });
       } else {
         await db.insert(lmsLandingPages).values({ courseId: newCourseId, heroTitle: newTitle, ctaText: "Enroll Now" });
       }
