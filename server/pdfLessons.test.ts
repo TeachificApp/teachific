@@ -31,3 +31,22 @@ describe("PDF lessons", () => {
     expect(hero.data).toMatchObject({ headline: "New", subheadline: "", bgColor: "#000", textColor: "#ff0", bgImage: "x.png", hideButtons: true });
   });
 });
+
+import { buildPdfOriginalDownloadBlock, pdfImportSectionsToBlocks, safePdfColor } from "@shared/pdfLessons";
+
+describe("PDF import block mapping", () => {
+  it("merges consecutive text and normalises colours", () => {
+    let n = 0;
+    const blocks = pdfImportSectionsToBlocks([
+      { kind: "text", html: "<p>a</p>" }, { kind: "text", html: "<p>b</p>" },
+      { kind: "banner", title: "T", bgColor: "red" },
+    ], {}, p => `${p}-${++n}`);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].data.html).toBe("<p>a</p><p>b</p>");
+    expect(blocks[1].data.bgColor).toBe("#0f6b73");
+    expect(safePdfColor("#ABC", "#000000")).toBe("#aabbcc");
+  });
+  it("keeps the original as a download card", () => {
+    expect(buildPdfOriginalDownloadBlock({ title: "x", fileUrl: "/f.pdf", fileName: "f.pdf" }, "1").data).toMatchObject({ displayMode: "card", fileUrl: "/f.pdf" });
+  });
+});

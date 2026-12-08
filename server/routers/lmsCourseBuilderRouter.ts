@@ -48,7 +48,8 @@ import {
   fullLessonLengthRequirement,
   requiresFullLessonMinimum,
 } from "../lib/aiLessonContent";
-import { buildPdfLessonBlocks, findLessonBannerStyle, PDF_LESSON_DEFAULT_SECTION_TITLE, PDF_LESSON_MAX_FILES } from "@shared/pdfLessons";
+import { buildPdfLessonBlocks, buildPdfOriginalDownloadBlock, findLessonBannerStyle, PDF_LESSON_DEFAULT_SECTION_TITLE, PDF_LESSON_MAX_FILES } from "@shared/pdfLessons";
+import { convertPdfToLessonBlocks, downloadImportPdf, pdfImportStorageKey } from "../lib/pdfLessonImport";
 import { hasCmeOnlyInlineSurveyConfiguration, hasUnsupportedNonScoringSurveyQuestionType } from "../lib/inlineLessonCmeSurvey";
 import {
   lmsCourses,
@@ -1259,6 +1260,38 @@ export const lmsCourseBuilderRouter = router({
       });
     }),
 
+  /**
+   * Convert one uploaded PDF into editable lesson blocks (banners, text, cards, callouts, images)
+   * that keep the PDF's look. Returns blocks: null with a reason when it can't, so the caller
+   * can fall back to showing the PDF itself.
+   */
+  convertPdfLesson: builderSchoolProcedure
+    .input(z.object({
+      courseId: z.number(),
+      fileUrl: z.string().min(1).max(2000),
+      fileName: z.string().min(1).max(255),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
+      const orgId = (await requireCourse360BuilderSchool(ctx)).orgId;
+      const key = pdfImportStorageKey(input.fileUrl, orgId);
+      if (!key) throw new TRPCError({ code: "BAD_REQUEST", message: "Upload the PDF with the lesson uploader before converting it." });
+      try {
+        await assertAiCourseGeneratorAccess(ctx, orgId);
+      } catch (e) {
+        return { blocks: null, reason: e instanceof TRPCError ? `Editable PDF import uses AI. ${e.message}` : "Editable PDF import is unavailable." };
+      }
+      try {
+        const pdfBytes = await downloadImportPdf(key);
+        const result = await convertPdfToLessonBlocks({ pdfBytes, fileName: input.fileName, orgId, makeId: prefix => aiCourseBlockId(prefix) });
+        return { blocks: result.blocks, reason: null, imageCount: result.imageCount, pageCount: result.pageCount };
+      } catch (e) {
+        console.warn("[PDF import] conversion failed:", e instanceof Error ? e.message : e);
+        return { blocks: null, reason: e instanceof Error ? e.message : "The PDF could not be converted." };
+      }
+    }),
+
   /** Turn uploaded PDFs into lessons: one lesson per PDF, in the order given. */
   createPdfLessons: builderSchoolProcedure
     .input(z.object({
@@ -1271,6 +1304,12 @@ export const lmsCourseBuilderRouter = router({
         fileUrl: z.string().min(1).max(2000).refine(u => u.startsWith("/") || /^https:\/\//i.test(u), "File URL must be an uploaded file"),
         fileName: z.string().min(1).max(255),
         fileSize: z.number().int().min(0).optional(),
+        // Editable blocks from convertPdfLesson; omitted → the PDF is shown in an inline viewer.
+        blocks: z.array(z.object({
+          id: z.string().min(1).max(120),
+          type: z.enum(["hero", "text", "info_cards", "callout", "image"]),
+          data: z.record(z.string(), z.unknown()),
+        })).max(500).optional(),
       })).min(1).max(PDF_LESSON_MAX_FILES),
     }))
     .mutation(async ({ ctx, input }) => {
@@ -1303,7 +1342,17 @@ export const lmsCourseBuilderRouter = router({
         let position = (lessonPos?.maxPos ?? -1) + 1;
         const lessonIds: number[] = [];
         for (const lesson of input.lessons) {
-          const blocks = buildPdfLessonBlocks(lesson, `${Date.now()}-${randomBytes(4).toString("hex")}`, bannerStyle);
+          const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
+          let blocks: unknown[];
+          if (lesson.blocks?.length) {
+            // Converted lesson: keep the PDF's own banner if it has one, else add the course-styled title banner.
+            const titleBanner = lesson.blocks[0].type === "hero" ? [] : [buildPdfLessonBlocks(lesson, suffix, bannerStyle)[0]];
+            blocks = [...titleBanner, ...lesson.blocks, buildPdfOriginalDownloadBlock(lesson, suffix)];
+          } else {
+            blocks = buildPdfLessonBlocks(lesson, suffix, bannerStyle);
+          }
+          const contentBlocks = JSON.stringify(blocks);
+          if (contentBlocks.length > 4_000_000) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: `"${lesson.title}" is too large to save as one lesson. Split the PDF and try again.` });
           const [result] = await tx.insert(lmsLessons).values({
             orgId,
             courseId: input.courseId,
@@ -1311,7 +1360,7 @@ export const lmsCourseBuilderRouter = router({
             title: lesson.title,
             type: "text",
             position: position++,
-            contentBlocks: JSON.stringify(blocks),
+            contentBlocks,
           }).$returningId();
           lessonIds.push(result.id);
         }

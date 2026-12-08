@@ -31,10 +31,15 @@ export function PdfLessonPicker({
   value,
   onChange,
   disabled,
+  editable,
+  onEditableChange,
 }: {
   value: PdfLessonDraft[];
   onChange: (next: PdfLessonDraft[]) => void;
   disabled?: boolean;
+  /** true → convert each PDF into editable blocks that keep its look; false → show the PDF itself. */
+  editable?: boolean;
+  onEditableChange?: (editable: boolean) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -88,6 +93,12 @@ export function PdfLessonPicker({
           onChange={e => { addFiles(e.target.files); e.target.value = ""; }}
         />
       </div>
+      {onEditableChange && (
+        <label className="flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700 cursor-pointer">
+          <input type="checkbox" className="mt-0.5 accent-[var(--org-primary)]" checked={editable !== false} disabled={disabled} onChange={e => onEditableChange(e.target.checked)} />
+          <span><strong>Convert to editable content</strong> that keeps the PDF's headings, colours, boxes, lists and pictures. Turn off to show each PDF as-is in a viewer. The original PDF stays downloadable either way.</span>
+        </label>
+      )}
       {value.length > 0 && (
         <ol className="space-y-1.5">
           {value.map((item, i) => (
@@ -119,11 +130,13 @@ export function PdfLessonPicker({
 export function usePdfLessonCreator() {
   const { orgId } = useOrgScope();
   const createPdfLessons = trpc.lmsAdmin.createPdfLessons.useMutation();
+  const convertPdfLesson = trpc.lmsAdmin.convertPdfLesson.useMutation();
   const [progress, setProgress] = useState<string | null>(null);
 
-  const run = useCallback(async (args: { courseId: number; drafts: PdfLessonDraft[]; sectionId?: number; sectionTitle?: string; topLevel?: boolean }) => {
+  const run = useCallback(async (args: { courseId: number; drafts: PdfLessonDraft[]; sectionId?: number; sectionTitle?: string; topLevel?: boolean; editable?: boolean }) => {
     if (!orgId) throw new Error("Choose a school before uploading PDFs.");
-    const uploaded: { title: string; fileUrl: string; fileName: string; fileSize: number }[] = [];
+    const uploaded: { title: string; fileUrl: string; fileName: string; fileSize: number; blocks?: any[] }[] = [];
+    const notConverted: string[] = [];
     try {
       for (let i = 0; i < args.drafts.length; i++) {
         const draft = args.drafts[i];
@@ -136,25 +149,41 @@ export function usePdfLessonCreator() {
           contentType: "application/pdf",
           onProgress: pct => setProgress(`${label} (${pct}%)`),
         });
+        let blocks: any[] | undefined;
+        if (args.editable !== false) {
+          setProgress(`Converting PDF ${i + 1} of ${args.drafts.length} into editable content…`);
+          try {
+            const converted = await convertPdfLesson.mutateAsync({ courseId: args.courseId, fileUrl: result.url, fileName: draft.file.name });
+            if (converted.blocks?.length) blocks = converted.blocks;
+            else notConverted.push(`${draft.file.name}${converted.reason ? ` (${converted.reason})` : ""}`);
+          } catch (e) {
+            notConverted.push(`${draft.file.name}${e instanceof Error ? ` (${e.message})` : ""}`);
+          }
+        }
         uploaded.push({
           title: draft.title.trim() || pdfLessonTitleFromFileName(draft.file.name),
           fileUrl: result.url,
           fileName: draft.file.name,
           fileSize: result.fileSize ?? draft.file.size,
+          blocks,
         });
       }
       setProgress("Creating lessons…");
-      return await createPdfLessons.mutateAsync({
+      const created = await createPdfLessons.mutateAsync({
         courseId: args.courseId,
         sectionId: args.sectionId,
         sectionTitle: args.sectionTitle,
         topLevel: args.topLevel,
         lessons: uploaded,
       });
+      if (notConverted.length) {
+        toast.warning(`Shown as the original PDF instead of editable content: ${notConverted.join("; ")}`, { duration: 12000 });
+      }
+      return created;
     } finally {
       setProgress(null);
     }
-  }, [orgId, createPdfLessons]);
+  }, [orgId, createPdfLessons, convertPdfLesson]);
 
   return { run, progress, isRunning: progress !== null };
 }
@@ -163,6 +192,7 @@ export function usePdfLessonCreator() {
 export function AddPdfLessonsDialog({ open, courseId, sections = [], onClose, onCreated }: { open: boolean; courseId: number; sections?: { id: number; title: string }[]; onClose: () => void; onCreated: () => void }) {
   const [drafts, setDrafts] = useState<PdfLessonDraft[]>([]);
   const [target, setTarget] = useState<string>("new");
+  const [editable, setEditable] = useState(true);
   const [sectionTitle, setSectionTitle] = useState(PDF_LESSON_DEFAULT_SECTION_TITLE);
   const creator = usePdfLessonCreator();
 
@@ -177,8 +207,8 @@ export function AddPdfLessonsDialog({ open, courseId, sections = [], onClose, on
   const submit = async () => {
     try {
       const result = await creator.run(target === "new"
-        ? { courseId, drafts, sectionTitle: sectionTitle.trim() || undefined }
-        : { courseId, drafts, sectionId: Number(target) });
+        ? { courseId, drafts, editable, sectionTitle: sectionTitle.trim() || undefined }
+        : { courseId, drafts, editable, sectionId: Number(target) });
       toast.success(`Added ${result.lessonIds.length} lesson${result.lessonIds.length === 1 ? "" : "s"} from PDFs`);
       setDrafts([]);
       setSectionTitle(PDF_LESSON_DEFAULT_SECTION_TITLE);
@@ -217,7 +247,7 @@ export function AddPdfLessonsDialog({ open, courseId, sections = [], onClose, on
             </div>
           )}
           <p className="text-xs text-gray-500">New lessons use the same banner style as the course's existing lessons, so a copied course keeps its formatting.</p>
-          <PdfLessonPicker value={drafts} onChange={setDrafts} disabled={creator.isRunning} />
+          <PdfLessonPicker value={drafts} onChange={setDrafts} disabled={creator.isRunning} editable={editable} onEditableChange={setEditable} />
         </div>
         <DialogFooter className="pt-4 border-t">
           <Button variant="outline" onClick={close} disabled={creator.isRunning}>Cancel</Button>

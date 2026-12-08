@@ -357,6 +357,7 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
   const [installmentAmount, setInstallmentAmount] = useState("");
   const [installmentIntervalDays, setInstallmentIntervalDays] = useState("30");
   const [pdfDrafts, setPdfDrafts] = useState<PdfLessonDraft[]>([]);
+  const [pdfEditable, setPdfEditable] = useState(true);
   const pdfCreator = usePdfLessonCreator();
   const pdfLessonsAllowed = type === "course" || type === "cohort";
 
@@ -438,7 +439,7 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
     } catch { return; /* reported by the mutation's onError */ }
     if (!(pdfLessonsAllowed && pdfDrafts.length)) return;
     try {
-      const result = await pdfCreator.run({ courseId, drafts: pdfDrafts });
+      const result = await pdfCreator.run({ courseId, drafts: pdfDrafts, editable: pdfEditable });
       toast.success(`${productLabel} created with ${result.lessonIds.length} PDF lesson${result.lessonIds.length === 1 ? "" : "s"}!`);
     } catch (e) {
       // The course already exists: open it so the PDFs can be re-added from Curriculum, rather than creating a duplicate.
@@ -478,7 +479,7 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
                 <div>
                   <Label className="text-sm">Lessons from PDFs (optional)</Label>
                   <div className="mt-1">
-                    <PdfLessonPicker value={pdfDrafts} onChange={handlePdfDraftsChange} disabled={pdfCreator.isRunning || create.isPending} />
+                    <PdfLessonPicker value={pdfDrafts} onChange={handlePdfDraftsChange} disabled={pdfCreator.isRunning || create.isPending} editable={pdfEditable} onEditableChange={setPdfEditable} />
                   </div>
                 </div>
               )}
@@ -4129,6 +4130,7 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated, onPdfLessons
 }) {
   type LessonType = "text" | "video" | "video_text" | "embed" | "quiz" | "download" | "pdf";
   const [pdfDrafts, setPdfDrafts] = useState<PdfLessonDraft[]>([]);
+  const [pdfEditable, setPdfEditable] = useState(true);
   const pdfCreator = usePdfLessonCreator();
   const [aiOpen, setAiOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -4171,7 +4173,7 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated, onPdfLessons
 
   const handleCreatePdfLessons = async () => {
     try {
-      const result = await pdfCreator.run({ courseId, drafts: pdfDrafts, ...(sectionId ? { sectionId } : { topLevel: true }) });
+      const result = await pdfCreator.run({ courseId, drafts: pdfDrafts, editable: pdfEditable, ...(sectionId ? { sectionId } : { topLevel: true }) });
       toast.success(`Added ${result.lessonIds.length} lesson${result.lessonIds.length === 1 ? "" : "s"} from PDFs`);
       setPdfDrafts([]);
       (onPdfLessonsCreated ?? onClose)();
@@ -4239,7 +4241,7 @@ function AddLessonDialog({ courseId, sectionId, onClose, onCreated, onPdfLessons
 
           {type === "pdf" && (
             <div className="space-y-1">
-              <PdfLessonPicker value={pdfDrafts} onChange={setPdfDrafts} disabled={pdfCreator.isRunning} />
+              <PdfLessonPicker value={pdfDrafts} onChange={setPdfDrafts} disabled={pdfCreator.isRunning} editable={pdfEditable} onEditableChange={setPdfEditable} />
               <p className="text-xs text-gray-500">Lessons are added to the end of {sectionId ? "this section" : "the course (no section)"} and use the course's existing lesson banner style.</p>
             </div>
           )}
