@@ -21,7 +21,7 @@
  *   named    RichTextDisplay  — read-only HTML renderer
  */
 
-import { useEditor, EditorContent, Node, mergeAttributes } from "@tiptap/react";
+import { useEditor, useEditorState, EditorContent, Node, mergeAttributes } from "@tiptap/react";
 import { DOMParser as PmDOMParser } from "@tiptap/pm/model";
 import { createStyledMathExtensions } from "./richTextMathNodes";
 import katex from "katex";
@@ -33,7 +33,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import TextAlign from "@tiptap/extension-text-align";
 import Underline from "@tiptap/extension-underline";
 import Color from "@tiptap/extension-color";
-import { TextStyle } from "@tiptap/extension-text-style";
+import { TextStyle, FontFamily, FontSize } from "@tiptap/extension-text-style";
 import { useOrgScope } from "@/hooks/useOrgScope";
 import Youtube from "@tiptap/extension-youtube";
 import { Table } from "@tiptap/extension-table";
@@ -353,6 +353,48 @@ const TEXT_COLORS = [
   "#EAB308", "#22C55E", "#149096", "#3B82F6", "#8B5CF6",
   "#EC4899", "#FFFFFF",
 ];
+
+// Font choices for the toolbar. Google fonts here are loaded in client/index.html.
+export const RICH_TEXT_FONT_FAMILIES: { label: string; value: string }[] = [
+  { label: "Inter", value: "Inter, sans-serif" },
+  { label: "Arial", value: "Arial, Helvetica, sans-serif" },
+  { label: "Verdana", value: "Verdana, Geneva, sans-serif" },
+  { label: "Roboto", value: "Roboto, sans-serif" },
+  { label: "Open Sans", value: "'Open Sans', sans-serif" },
+  { label: "Lato", value: "Lato, sans-serif" },
+  { label: "Montserrat", value: "Montserrat, sans-serif" },
+  { label: "Poppins", value: "Poppins, sans-serif" },
+  { label: "Georgia", value: "Georgia, serif" },
+  { label: "Times New Roman", value: "'Times New Roman', Times, serif" },
+  { label: "Merriweather", value: "Merriweather, serif" },
+  { label: "Playfair Display", value: "'Playfair Display', serif" },
+  { label: "Courier New", value: "'Courier New', Courier, monospace" },
+];
+
+export const RICH_TEXT_FONT_SIZES = ["10px", "12px", "14px", "16px", "18px", "20px", "24px", "28px", "32px", "36px", "48px", "60px", "72px"];
+
+/**
+ * Fonts and sizes copied from Word, Google Docs or web pages (e.g. 11pt Calibri on every span) are
+ * dropped so pasted text matches the lesson. Copies from this editor keep the fonts authors chose.
+ */
+const stripForeignFontStyles = (html: string): string => {
+  if (!html || typeof document === "undefined" || /data-pm-slice/i.test(html)) return html;
+  if (!/font-(family|size)/i.test(html)) return html;
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  tpl.content.querySelectorAll<HTMLElement>("[style]").forEach(el => {
+    el.style.removeProperty("font-family");
+    el.style.removeProperty("font-size");
+    if (!el.getAttribute("style")?.trim()) el.removeAttribute("style");
+  });
+  return tpl.innerHTML;
+};
+
+const normalizeEditorPaste = (html: string): string => normalizePastedRichTextHtml(stripForeignFontStyles(html));
+
+/** First family name in a CSS font-family list, lower-cased and unquoted, for matching. */
+const fontKey = (family: string | null | undefined) =>
+  (family || "").split(",")[0].trim().replace(/^['"]|['"]$/g, "").toLowerCase();
 
 const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB chunks
 
@@ -742,6 +784,8 @@ export function RichTextEditor({
       Underline,
       TextStyle,
       Color,
+      FontFamily,
+      FontSize,
       TextAlign.configure({ types: ["heading", "paragraph", "blockMath"] }),
       ImageResize.configure({ inline: false, allowBase64: true }),
       VideoNode,
@@ -773,14 +817,14 @@ export function RichTextEditor({
       // Strip non-standard HTML attributes that external editors (web pages, Google Docs, Word, etc.)
       // add to elements. Without this, unknown attributes like containerstyle/wrapperstyle render
       // as visible raw text in the TipTap editor area.
-      transformPastedHTML: normalizePastedRichTextHtml,
+      transformPastedHTML: normalizeEditorPaste,
       transformPastedText: mergeEmojiOnlyPlainTextLines,
       handlePaste: (view, event) => {
         const pastedHtml = event.clipboardData?.getData("text/html") ?? "";
         const pastedText = event.clipboardData?.getData("text/plain") ?? "";
         // Equation pictures (Wikipedia, CodeCogs, Docs…) are turned into editable math by the
         // normalizer, so only real pictures count as images from here on.
-        const normalizedPastedHtml = pastedHtml ? normalizePastedRichTextHtml(pastedHtml) : "";
+        const normalizedPastedHtml = pastedHtml ? normalizeEditorPaste(pastedHtml) : "";
         const hasImage = pastedHtmlHasRealImages(normalizedPastedHtml);
         const clipboardHasImageFile = Array.from(event.clipboardData?.items ?? []).some(item => item.type.startsWith("image/"));
         // Some apps also put a screenshot of the whole selection on the clipboard: when there is real
@@ -1069,7 +1113,19 @@ export function RichTextEditor({
   const setImageClass = (cls: string) => setImageAlign(cls);
   const getImageClass = (): string => getImageAlign();
 
+  const fontState = useEditorState({
+    editor,
+    selector: ({ editor: ed }) => {
+      const attrs = ed?.getAttributes("textStyle") ?? {};
+      return { fontFamily: (attrs.fontFamily as string) || "", fontSize: (attrs.fontSize as string) || "" };
+    },
+  }) ?? { fontFamily: "", fontSize: "" };
+
   if (!editor) return null;
+
+  const currentFontKey = fontKey(fontState.fontFamily);
+  const currentFont = RICH_TEXT_FONT_FAMILIES.find(f => fontKey(f.value) === currentFontKey);
+  const currentSize = fontState.fontSize;
 
   return (
     <div
@@ -1102,6 +1158,48 @@ export function RichTextEditor({
           <ToolbarBtn title="Heading 3" active={editor.isActive("heading", { level: 3 })} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
             <Heading3 className="w-3.5 h-3.5" />
           </ToolbarBtn>
+
+          <Sep />
+
+          {/* Font family and size (applied to the selected text) */}
+          <select
+            title="Font"
+            aria-label="Font"
+            value={currentFont ? currentFont.value : (fontState.fontFamily || "")}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v) editor.chain().focus().setFontFamily(v).run();
+              else editor.chain().focus().unsetFontFamily().run();
+            }}
+            className="h-7 max-w-[8.5rem] text-xs border border-gray-200 rounded px-1 bg-white text-gray-700 hover:border-gray-300 cursor-pointer"
+          >
+            <option value="">Default font</option>
+            {fontState.fontFamily && !currentFont && (
+              <option value={fontState.fontFamily}>{fontState.fontFamily.split(",")[0].replace(/['"]/g, "")}</option>
+            )}
+            {RICH_TEXT_FONT_FAMILIES.map(f => (
+              <option key={f.label} value={f.value} style={{ fontFamily: f.value }}>{f.label}</option>
+            ))}
+          </select>
+          <select
+            title="Font size"
+            aria-label="Font size"
+            value={currentSize}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v) editor.chain().focus().setFontSize(v).run();
+              else editor.chain().focus().unsetFontSize().run();
+            }}
+            className="h-7 w-[4.5rem] text-xs border border-gray-200 rounded px-1 ml-0.5 bg-white text-gray-700 hover:border-gray-300 cursor-pointer"
+          >
+            <option value="">Size</option>
+            {currentSize && !RICH_TEXT_FONT_SIZES.includes(currentSize) && (
+              <option value={currentSize}>{currentSize.replace(/px$/, "")}</option>
+            )}
+            {RICH_TEXT_FONT_SIZES.map(size => (
+              <option key={size} value={size}>{size.replace(/px$/, "")}</option>
+            ))}
+          </select>
 
           <Sep />
 
