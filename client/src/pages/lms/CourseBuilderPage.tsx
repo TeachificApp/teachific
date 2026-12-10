@@ -50,7 +50,7 @@ import {
   Package, Layers, Globe, Radio, Tag, LayoutGrid, ShoppingBag, GraduationCap, TrendingUp,
   Layout as LayoutTemplate, Database,
   Hash, Shield, Flag, Pin, Megaphone, Bell, MessageSquare, Star, Zap, XCircle,
-  Repeat, Film, CalendarRange, ExternalLink, Link2, Mail, Activity,
+  Repeat, Film, CalendarRange, ExternalLink, Link2, Mail, Activity, Search,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { EmbedSnippetPanel } from "@/components/EmbedSnippetPanel";
@@ -10175,6 +10175,7 @@ function CohortTab({ courseId }: { courseId: number }) {
     { cohortGroupId: staffGroupId ?? 0, courseId },
     { enabled: !!staffGroupId && activeTab === "settings" }
   );
+  const staffUtils = trpc.useUtils();
   const upsertStaff = trpc.lmsAdmin.upsertCohortStaff.useMutation({ onSuccess: () => { refetchStaff(); toast.success("Staff updated"); setStaffDialog(null); }, onError: (e) => toast.error(e.message) });
   const removeStaff = trpc.lmsAdmin.removeCohortStaff.useMutation({ onSuccess: () => { refetchStaff(); toast.success("Staff removed"); }, onError: (e) => toast.error(e.message) });
   const [staffDialog, setStaffDialog] = useState<{ open: boolean; staff?: any } | null>(null);
@@ -11745,11 +11746,13 @@ function CohortTab({ courseId }: { courseId: number }) {
             </div>
             <div className="flex gap-3 pt-2">
               <button onClick={() => setStaffDialog(null)} className="flex-1 px-4 py-2 border border-gray-200 rounded-lg text-sm">Cancel</button>
-              <button disabled={upsertStaff.isPending} onClick={() => {
+              <button disabled={upsertStaff.isPending} onClick={async () => {
                 if (staffDialog.staff) {
                   upsertStaff.mutate({ cohortGroupId: staffGroupId!, courseId, userId: staffDialog.staff.userId, ...staffForm });
                 } else {
-                  const user = (allUsers as any[]).find((u: any) => u.email === staffForm.userEmail);
+                  const email = (staffForm.userEmail ?? '').trim().toLowerCase();
+                  const matches = email ? await staffUtils.lmsAdmin.searchUsers.fetch({ query: email }).catch(() => []) : [];
+                  const user = (matches as any[]).find((u: any) => (u.email ?? '').toLowerCase() === email);
                   if (!user) { toast.error('User not found with that email'); return; }
                   upsertStaff.mutate({ cohortGroupId: staffGroupId!, courseId, userId: user.id, ...staffForm });
                 }

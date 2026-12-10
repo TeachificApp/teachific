@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, avg, count, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { CANONICAL_FEATURE_KEYS } from "../shared/tierLimits";
 import { drizzle } from "drizzle-orm/mysql2";
 import {

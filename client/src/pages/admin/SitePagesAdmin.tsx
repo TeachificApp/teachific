@@ -106,7 +106,7 @@ function PageZoneEditor({
   pageDef: (typeof DEFAULT_EDITABLE_PAGES)[string];
   onClose: () => void;
 }) {
-  const { data, isLoading } = trpc.sitePages.admin.getPageZones.useQuery({ domain, slug });
+  const { data, isLoading } = trpc.sitePagesAdmin.getPageZones.useQuery({ domain, slug });
   const [values, setValues] = useState<Record<string, string>>({});
   const [loaded, setLoaded] = useState(false);
 
@@ -117,7 +117,7 @@ function PageZoneEditor({
     }
   }, [data, loaded]);
 
-  const save = trpc.sitePages.admin.savePageZones.useMutation({
+  const save = trpc.sitePagesAdmin.savePageZones.useMutation({
     onSuccess: () => { toast.success("Page content saved"); onClose(); },
     onError: (e) => toast.error(e.message),
   });
@@ -381,9 +381,9 @@ export default function SitePagesAdmin() {
   const [navLoaded, setNavLoaded] = useState(false);
   const [navExpanded, setNavExpanded] = useState<Set<string>>(() => new Set());
 
-  const { data: domains } = trpc.sitePages.admin.listDomains.useQuery();
-  const { data: tree, refetch: refetchTree } = trpc.sitePages.admin.listPageTree.useQuery({ domain });
-  const { data: navData, refetch: refetchNav } = trpc.sitePages.admin.getNavMenu.useQuery(
+  const { data: domains } = trpc.sitePagesAdmin.listDomains.useQuery();
+  const { data: tree, refetch: refetchTree } = trpc.sitePagesAdmin.listPageTree.useQuery({ domain });
+  const { data: navData, refetch: refetchNav } = trpc.sitePagesAdmin.getNavMenu.useQuery(
     { domain, menuKey },
     { enabled: !!domain },
   );
@@ -395,7 +395,7 @@ export default function SitePagesAdmin() {
     }
   }, [navData, menuKey, domain]);
 
-  const createPage = trpc.sitePages.admin.createPage.useMutation({
+  const createPage = trpc.sitePagesAdmin.createPage.useMutation({
     onSuccess: (data) => {
       toast.success("Page created");
       setCreateOpen(false);
@@ -407,7 +407,7 @@ export default function SitePagesAdmin() {
     onError: (e) => toast.error(e.message),
   });
 
-  const saveNav = trpc.sitePages.admin.saveNavMenu.useMutation({
+  const saveNav = trpc.sitePagesAdmin.saveNavMenu.useMutation({
     onSuccess: () => {
       toast.success("Navigation saved");
       refetchNav();

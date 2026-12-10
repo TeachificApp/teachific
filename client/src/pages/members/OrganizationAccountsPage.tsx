@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AlertCircle, Building2, CheckCircle2, Clock, RefreshCw, Search, ShieldCheck } from "lucide-react";
-import type { OrgAccountSummary } from "../../../../../shared/orgAccountStatus";
+import type { OrgAccountSummary } from "@shared/orgAccountStatus";
 
 type StatusFilter = "all" | "trialing" | "active" | "attention" | "other";
 function dateTime(value: number | null) {

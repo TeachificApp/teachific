@@ -29,7 +29,7 @@ export default function SchoolProfilePage() {
     { enabled: !!orgSlug }
   );
 
-  const { data: membership } = trpc.lms.members.getMyMembership.useQuery(
+  const { data: membership } = trpc.orgs.members.getMyMembership.useQuery(
     { orgId: orgBySlug?.id! },
     { enabled: !!orgBySlug?.id }
   );

@@ -708,7 +708,7 @@ export function RichTextEditor({
   const [ctaSize, setCtaSize] = useState<"sm" | "md" | "lg">("md");
   const [ctaFullWidth, setCtaFullWidth] = useState(false);
   // Fetch pricing options when courseId is available and dialog is open
-  const { data: pricingOptions } = trpc.lmsAdmin.listPricingOptions.useQuery(
+  const { data: pricingOptions } = trpc.lmsGroup.listPricingOptions.useQuery(
     { courseId: courseId! },
     { enabled: !!courseId && ctaDialogOpen && ctaAction === "pricing_option", staleTime: 30_000 }
   );

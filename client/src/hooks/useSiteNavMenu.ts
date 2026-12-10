@@ -32,7 +32,7 @@ export function useSiteNavMenu(
 ): { items: SiteNavLinkItem[]; isLoading: boolean; isCustom: boolean } {
   const domain = useMemo(() => getSitePageDomain(), []);
 
-  const { data, isLoading } = trpc.sitePages.public.getNavMenu.useQuery(
+  const { data, isLoading } = trpc.sitePagesPublic.getNavMenu.useQuery(
     { domain, menuKey },
     { staleTime: 5 * 60_000, retry: false },
   );

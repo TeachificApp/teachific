@@ -517,6 +517,7 @@ function QuestionEditor({
   isNew,
   handleFileUpload,
   cmeEnabled,
+  isSurveyMode,
   surveyParentOptions,
   onSave,
   onCancel,
@@ -1003,7 +1004,7 @@ export default function LessonQuizBlockEditor({ data, onChange, handleFileUpload
     return curriculumData.sections?.flatMap((s: any) => s.lessons ?? []) ?? [];
   }, [curriculumData]);
 
-  const generateMutation = trpc.lmsAdmin.generateQuizFromLesson.useMutation({
+  const generateMutation = trpc.lmsGroup.generateQuizFromLesson.useMutation({
     onSuccess: (res: any) => {
       const mapped: QuizQuestion[] = (res.questions ?? []).map((q: any) => ({
         type: (q.type as QuestionType) ?? aiQType,
