@@ -214,6 +214,40 @@ export function cloneLessonTemplateBlocks(blocksJson: string | null | undefined)
   return sourceBlocks.map(copyBlock).filter((block): block is Record<string, unknown> => !!block);
 }
 
+/** Copy one lesson (and its legacy quiz) into a course/section at the given position. Callers verify ownership first. */
+async function copyLessonRow(db: any, lessonId: number, targetCourseId: number, targetSectionId: number | null, position: number, titleSuffix = "") {
+  const [src] = await db.select().from(lmsLessons).where(eq(lmsLessons.id, lessonId)).limit(1);
+  if (!src) throw new TRPCError({ code: "NOT_FOUND" });
+  const { id: _id, courseId: _c, sectionId: _s, position: _p, ...rest } = src;
+  const [result] = await db.insert(lmsLessons).values({
+    ...rest,
+    title: titleSuffix ? `${src.title}${titleSuffix}`.slice(0, 255) : src.title,
+    courseId: targetCourseId,
+    sectionId: targetSectionId,
+    position,
+  }).$returningId();
+  const [quiz] = await db.select().from(lmsQuizzes).where(eq(lmsQuizzes.lessonId, lessonId)).limit(1);
+  if (quiz) {
+    const { id: _qid, lessonId: _ql, ...quizRest } = quiz;
+    const [newQuiz] = await db.insert(lmsQuizzes).values({ ...quizRest, lessonId: result.id }).$returningId();
+    const questions = await db.select().from(lmsQuizQuestions).where(eq(lmsQuizQuestions.quizId, quiz.id));
+    if (questions.length > 0) {
+      await db.insert(lmsQuizQuestions).values(questions.map((q: any) => { const { id: _qi, quizId: _qqi, ...qr } = q; return { ...qr, quizId: newQuiz.id }; }));
+    }
+  }
+  return result.id as number;
+}
+
+async function nextLessonPosition(db: any, courseId: number, sectionId: number | null) {
+  const posResult = await db
+    .select({ maxPos: max(lmsLessons.position) })
+    .from(lmsLessons)
+    .where(sectionId ? eq(lmsLessons.sectionId, sectionId) : and(eq(lmsLessons.courseId, courseId), isNull(lmsLessons.sectionId)));
+  return (posResult[0]?.maxPos ?? -1) + 1;
+}
+
+const bulkLessonIds = z.array(z.number().int().positive()).min(1).max(500);
+
 export const lmsCourseBuilderRouter = router({
   // ── Lesson fetch for editor ──
   getLessonAdmin: builderSchoolProcedure
@@ -1521,6 +1555,93 @@ export const lmsCourseBuilderRouter = router({
         : eq(lmsLessons.courseId, input.courseId);
       await db.update(lmsLessons).set({ lessonStatus: input.lessonStatus }).where(condition);
       return { success: true };
+    }),
+
+  // ── Bulk lesson actions (multi-select in the curriculum) ──
+  bulkUpdateLessons: builderSchoolProcedure
+    .input(z.object({
+      courseId: z.number(),
+      lessonIds: bulkLessonIds,
+      lessonStatus: z.enum(["published", "draft"]).optional(),
+      isPreview: z.boolean().optional(),
+      countTowardCompletion: z.boolean().optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
+      for (const id of input.lessonIds) await assertLessonOwnership(ctx, id, input.courseId);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const updates: Record<string, unknown> = {};
+      if (input.lessonStatus !== undefined) updates.lessonStatus = input.lessonStatus;
+      if (input.isPreview !== undefined) {
+        updates.isPreview = input.isPreview;
+        updates.previewMode = input.isPreview ? "preview" : "none";
+      }
+      if (input.countTowardCompletion !== undefined) updates.countTowardCompletion = input.countTowardCompletion;
+      if (Object.keys(updates).length === 0) throw new TRPCError({ code: "BAD_REQUEST", message: "Nothing to update" });
+      await db.update(lmsLessons).set(updates as any).where(inArray(lmsLessons.id, input.lessonIds));
+      if (input.countTowardCompletion !== undefined) {
+        const enrollments = await db.select({ id: lmsEnrollments.id }).from(lmsEnrollments).where(eq(lmsEnrollments.courseId, input.courseId));
+        void Promise.all(enrollments.map(e => recalcProgress(db, e.id))).catch(err =>
+          console.error("[bulkUpdateLessons] recalcProgress failed:", err)
+        );
+      }
+      return { success: true, updated: input.lessonIds.length };
+    }),
+
+  bulkDeleteLessons: builderSchoolProcedure
+    .input(z.object({ courseId: z.number(), lessonIds: bulkLessonIds }))
+    .mutation(async ({ ctx, input }) => {
+      await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
+      for (const id of input.lessonIds) await assertLessonOwnership(ctx, id, input.courseId);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      await db.delete(lmsLessonProgress).where(inArray(lmsLessonProgress.lessonId, input.lessonIds));
+      await db.delete(lmsLessons).where(inArray(lmsLessons.id, input.lessonIds));
+      return { success: true, deleted: input.lessonIds.length };
+    }),
+
+  /** Move selected lessons (in the given order) to the end of a section of the same course, or to course level. */
+  bulkMoveLessons: builderSchoolProcedure
+    .input(z.object({ courseId: z.number(), lessonIds: bulkLessonIds, targetSectionId: z.number().nullable() }))
+    .mutation(async ({ ctx, input }) => {
+      await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
+      for (const id of input.lessonIds) await assertLessonOwnership(ctx, id, input.courseId);
+      if (input.targetSectionId) await assertSectionOwnership(ctx, input.targetSectionId, input.courseId);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      let position = await nextLessonPosition(db, input.courseId, input.targetSectionId);
+      for (const id of input.lessonIds) {
+        await db.update(lmsLessons).set({ sectionId: input.targetSectionId, position: position++ }).where(eq(lmsLessons.id, id));
+      }
+      return { success: true, moved: input.lessonIds.length };
+    }),
+
+  /** Copy selected lessons (in the given order) into a section of this or another course in the same school. */
+  bulkCopyLessons: builderSchoolProcedure
+    .input(z.object({
+      courseId: z.number(),
+      lessonIds: bulkLessonIds,
+      targetCourseId: z.number(),
+      targetSectionId: z.number().nullable(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
+      await assertCourseOwnership(ctx, input.targetCourseId);
+      for (const id of input.lessonIds) await assertLessonOwnership(ctx, id, input.courseId);
+      if (input.targetSectionId) await assertSectionOwnership(ctx, input.targetSectionId, input.targetCourseId);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      // Copies within the same course get a "(Copy)" suffix so they are easy to tell apart.
+      const suffix = input.targetCourseId === input.courseId ? " (Copy)" : "";
+      let position = await nextLessonPosition(db, input.targetCourseId, input.targetSectionId);
+      const ids: number[] = [];
+      for (const id of input.lessonIds) ids.push(await copyLessonRow(db, id, input.targetCourseId, input.targetSectionId, position++, suffix));
+      return { success: true, ids };
     }),
 
   // ── Move / Copy ──

@@ -25,6 +25,7 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Course360AiStructureControls } from "@/components/Course360AiStructureControls";
 import { Course360AiNewLessonDialog } from "@/components/Course360AiNewLessonDialog";
+import { useLessonSelection, LessonBulkActionsBar, LessonRowCheckbox, SelectAllCheckbox, type LessonSelection } from "@/components/lms/LessonBulkActions";
 import { PdfLessonPicker, usePdfLessonCreator, AddPdfLessonsDialog, type PdfLessonDraft } from "@/components/lms/PdfLessonPicker";
 import { Course360IntegratedSources, Course360IntegratedDraftReview, useCourse360IntegratedSources, course360IntegratedSourceInput, requireCourse360IntegratedReview } from "@/components/Course360AiIntegratedReview";
 import { requireLandingDraftBlocks, landingAiErrorMessage } from "@/lib/landingAiDraft";
@@ -827,8 +828,9 @@ function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }
 
 // ─── Lesson Row ──────────────────────────────────────────────────────────────
 
-function SortableLessonRow({ lesson, onEdit, onQuiz, onDelete, onCopy, onMoveUp, onMoveDown, onToggleStatus, onToggleCountTowardCompletion }: {
+function SortableLessonRow({ lesson, selection, onEdit, onQuiz, onDelete, onCopy, onMoveUp, onMoveDown, onToggleStatus, onToggleCountTowardCompletion }: {
   lesson: any;
+  selection?: LessonSelection;
   onEdit: (lesson: any) => void;
   onQuiz: (lesson: any) => void;
   onDelete: (id: number) => void;
@@ -847,7 +849,8 @@ function SortableLessonRow({ lesson, onEdit, onQuiz, onDelete, onCopy, onMoveUp,
     position: 'relative',
   };
   return (
-    <div ref={setNodeRef} style={style} className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 bg-white">
+    <div ref={setNodeRef} style={style} className={`flex items-center gap-3 px-4 py-2.5 ${selection?.selected.has(lesson.id) ? "bg-[color:color-mix(in_srgb,var(--org-primary)_8%,white)]" : "bg-white hover:bg-gray-50"}`}>
+      {selection && <LessonRowCheckbox lessonId={lesson.id} title={lesson.title} selection={selection} />}
       <button {...attributes} {...listeners} className="cursor-grab active:cursor-grabbing touch-none p-0.5 rounded hover:bg-gray-100" title="Drag to reorder">
         <GripVertical className="w-4 h-4 text-gray-400" />
       </button>
@@ -914,8 +917,9 @@ function SortableLessonRow({ lesson, onEdit, onQuiz, onDelete, onCopy, onMoveUp,
 
 // ─── Sortable Section Row ────────────────────────────────────────────────────
 
-function SortableSectionRow({ section, children, onAddLesson, onDrip, onDelete, onCopyModule, onMoveUp, onMoveDown, onRenameSection, onSaveAsTemplate }: {
+function SortableSectionRow({ section, selection, children, onAddLesson, onDrip, onDelete, onCopyModule, onMoveUp, onMoveDown, onRenameSection, onSaveAsTemplate }: {
   section: any;
+  selection?: LessonSelection;
   children: React.ReactNode;
   onAddLesson: () => void;
   onDrip: () => void;
@@ -945,6 +949,7 @@ function SortableSectionRow({ section, children, onAddLesson, onDrip, onDelete, 
   return (
     <div ref={setNodeRef} style={style} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
       <div className="flex items-center gap-3 px-4 py-3 bg-gray-50 border-b border-gray-200">
+        {selection && <SelectAllCheckbox ids={(section.lessons ?? []).map((l: any) => l.id)} selection={selection} label={`Select all lessons in ${section.title}`} />}
         <button {...attributes} {...listeners} className="cursor-grab active:cursor-grabbing touch-none p-0.5 rounded hover:bg-gray-100" title="Drag to reorder section">
           <GripVertical className="w-4 h-4 text-gray-400" />
         </button>
@@ -1113,6 +1118,13 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
       setLocalTopLessons(course.topLevelLessons ?? []);
     }
   }, [course]);
+
+  // Multi-select for bulk lesson actions, in curriculum display order
+  const orderedLessonIds = React.useMemo(
+    () => [...localTopLessons.map((l: any) => l.id as number), ...localSections.flatMap((s: any) => (s.lessons ?? []).map((l: any) => l.id as number))],
+    [localTopLessons, localSections],
+  );
+  const lessonSelection = useLessonSelection(orderedLessonIds);
 
   const reorderLessons = trpc.lmsAdmin.reorderLessons.useMutation({
     onError: (e) => { toast.error(`Reorder failed: ${e.message}`); refetch(); },
@@ -1314,7 +1326,19 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
               <Button size="sm" className="bg-[var(--org-primary)] hover:opacity-90 text-white border-0 shadow-sm" onClick={() => setAiCourseGenOpen(true)}>
                 <Sparkles className="w-4 h-4 mr-1" /> AI Generate Course
               </Button>
+              {orderedLessonIds.length > 0 && (
+                <label className="ml-auto flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
+                  <SelectAllCheckbox ids={orderedLessonIds} selection={lessonSelection} label="Select all lessons" />
+                  Select all lessons
+                </label>
+              )}
             </div>
+            <LessonBulkActionsBar
+              courseId={courseId}
+              sections={localSections.map((s: any) => ({ id: s.id, title: s.title }))}
+              selection={lessonSelection}
+              onDone={() => { refetch(); }}
+            />
             {/* Single unified DndContext for all drag operations */}
             <DndContext
               sensors={sensors}
@@ -1326,6 +1350,7 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
               {localTopLessons.length > 0 && (
                 <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
                   <div className="flex items-center gap-3 px-4 py-3 bg-[color:color-mix(in_srgb,var(--org-primary)_10%,transparent)] border-b border-[color:color-mix(in_srgb,var(--org-primary)_35%,transparent)]">
+                    <SelectAllCheckbox ids={localTopLessons.map((l: any) => l.id)} selection={lessonSelection} label="Select all course-level lessons" />
                     <span className="font-medium text-sm text-[var(--org-primary)] flex-1">Course-Level Lessons</span>
                     <span className="text-xs text-[var(--org-primary)]">Not inside any section</span>
                   </div>
@@ -1333,7 +1358,7 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
                     <div className="divide-y divide-gray-100">
                       {localTopLessons.map((lesson: any, li: number) => (
                         <SortableLessonRow
-                          key={lesson.id} lesson={lesson}
+                          key={lesson.id} lesson={lesson} selection={lessonSelection}
                           onEdit={setEditLesson} onQuiz={setQuizLesson}
                           onCopy={() => setCopyLessonTarget(lesson)}
                           onDelete={id => { if (confirm(`Delete lesson "${lesson.title}"?`)) deleteLesson.mutate({ id }); }}
@@ -1355,6 +1380,7 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
                     <SortableSectionRow
                       key={section.id}
                       section={section}
+                      selection={lessonSelection}
                       onAddLesson={() => setAddLessonSection(section.id)}
                       onDrip={() => setEditSectionDrip({ id: section.id, title: section.title, dripDays: section.dripDays ?? 0 })}
                       onCopyModule={() => setCopyModuleTarget(section)}
@@ -1372,7 +1398,7 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
                         <div className="divide-y divide-gray-100">
                           {section.lessons.map((lesson: any, li: number) => (
                             <SortableLessonRow
-                              key={lesson.id} lesson={lesson}
+                              key={lesson.id} lesson={lesson} selection={lessonSelection}
                               onEdit={setEditLesson} onQuiz={setQuizLesson}
                               onCopy={() => setCopyLessonTarget(lesson)}
                               onDelete={id => { if (confirm(`Delete lesson "${lesson.title}"?`)) deleteLesson.mutate({ id }); }}
