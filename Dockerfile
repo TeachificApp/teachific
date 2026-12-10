@@ -45,5 +45,7 @@ COPY --from=builder /app/dist ./dist
 COPY scripts/migrate-manus-storage.mjs ./scripts/migrate-manus-storage.mjs
 # One-time Manus database copy (run by setting MANUS_DB_COPY; see docs/LEAVING_MANUS.md)
 COPY scripts/copy-manus-database.mjs ./scripts/copy-manus-database.mjs
+# Full schema used by the one-time Manus import page (/__manus-import)
+COPY server/lib/course360-full-schema.sql ./server/lib/course360-full-schema.sql
 EXPOSE 3000
 CMD ["node", "dist/index.js"]
