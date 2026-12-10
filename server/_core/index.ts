@@ -316,6 +316,25 @@ async function startServer() {
     }
   }
 
+  // One-time copy of the live database out of Manus, triggered from Railway with
+  // MANUS_DB_COPY=dry-run | copy and MANUS_DATABASE_URL (see docs/LEAVING_MANUS.md).
+  const dbCopyMode = process.env.MANUS_DB_COPY?.trim();
+  if (dbCopyMode) {
+    const dbCopyArgs: Record<string, string[]> = { "dry-run": [], copy: ["--copy"] };
+    const args = dbCopyArgs[dbCopyMode];
+    if (!args) {
+      console.warn(`[ManusDbCopy] Unknown MANUS_DB_COPY="${dbCopyMode}". Use dry-run or copy.`);
+    } else {
+      const { spawn } = await import("node:child_process");
+      console.log(`[ManusDbCopy] Starting (${dbCopyMode}). Progress follows in these logs.`);
+      const child = spawn(process.execPath, ["scripts/copy-manus-database.mjs", ...args], { cwd: process.cwd(), env: process.env });
+      const relay = (chunk: Buffer) => { for (const line of chunk.toString().split("\n")) if (line.trim()) console.log(`[ManusDbCopy] ${line}`); };
+      child.stdout.on("data", relay);
+      child.stderr.on("data", relay);
+      child.on("exit", code => console.log(`[ManusDbCopy] Finished with exit code ${code}. ${code === 0 ? "Remove the MANUS_DB_COPY variable now." : "Check the lines above for the error."}`));
+    }
+  }
+
   // Initialize Stripe products/prices (idempotent, non-blocking)
   setTimeout(async () => {
     try {

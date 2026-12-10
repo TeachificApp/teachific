@@ -26,6 +26,11 @@ After this change the app has no runtime dependency on Manus. Each Manus service
    - **No terminal:** after this PR is deployed, add the Railway variable `MANUS_STORAGE_MIGRATION=dry-run` and redeploy; the deploy logs show what will be copied. Change it to `copy` and redeploy to copy the files (lines start with `[ManusStorageMigration]`). Optionally, after a database backup, use `copy-and-rewrite` to also rewrite old Manus CDN links. Delete the variable when the log says it finished.
    - **From a terminal:** `node scripts/migrate-manus-storage.mjs` (dry run), then `--copy`, then optionally `--copy --rewrite-db`, with the production variables loaded (for example via `railway run`).
    Re-running is safe: files already in the bucket are skipped.
+   **Copy the database and switch the domain.** course360.app is served by the Cloudflare Worker `course360-org-proxy`, which forwards every request to `COURSE360_ORIGIN`. Until that points at Railway, users stay on the Manus app and the Manus database.
+   - Add the Railway variable `MANUS_DATABASE_URL` (the Manus database's `mysql://user:pass@host:port/db`) and `MANUS_DB_COPY=dry-run`, and redeploy. Lines starting with `[ManusDbCopy]` list each table's row count in Manus and in Railway.
+   - At a quiet time, change it to `MANUS_DB_COPY=copy` and redeploy. Every table that exists in Manus is replaced in Railway with Manus's copy (tables only Railway has are left alone). The log ends with "All tables match" or a list of problems.
+   - Straight away, generate a Railway domain for the Course360 service (Settings → Networking, port 3000), set `COURSE360_ORIGIN` in the Worker to it, and deploy the Worker. Then remove `MANUS_DB_COPY` and `MANUS_DATABASE_URL`.
+   - From a terminal instead: `node scripts/copy-manus-database.mjs` (dry run), then `--copy`.
 6. **Deploy**, then spot-check: the logo and banner load, an old course image loads, an upload works, AI course generation works, and a campaign scheduled two minutes ahead sends.
 7. **Remove the old variables** from Railway: `BUILT_IN_FORGE_API_URL`, `BUILT_IN_FORGE_API_KEY`, `FORGE_API_URL`, `FORGE_API_KEY`, `OAUTH_SERVER_URL`, `VITE_OAUTH_PORTAL_URL`, `VITE_FRONTEND_FORGE_API_KEY`, `VITE_FRONTEND_FORGE_API_URL`, `COURSE360_SCORM_EXTRACT_TASK_UID`, `COURSE360_SCORM_HEALTH_CHECK_TASK_UID`.
 8. Only then close the Manus project.
