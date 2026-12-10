@@ -5632,6 +5632,18 @@ export default function LandingPageBuilder() {
       seoImage: seoImage.trim() || null,
     });
     };
+
+  const handleSave = async () => {
+    if (!numericCourseId) return;
+    setIsSaving(true);
+    try {
+      await saveBlocks.mutateAsync({ courseId: numericCourseId, blocks });
+    } catch {
+      // saveBlocks.onError already shows a toast
+    } finally {
+      setIsSaving(false);
+    }
+  };
   // ─── Auto-save ──────────────────────────────────────────────────────────────
   const autoSave = useAutoSave({
     onSave: async () => { await saveBlocks.mutateAsync({ courseId: numericCourseId, blocks }); },

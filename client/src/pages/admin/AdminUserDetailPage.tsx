@@ -1686,7 +1686,7 @@ function SubscriptionsTab({ userId, data, refetch }: { userId: number; data: any
         <p className="text-sm text-gray-400 text-center py-8">No app subscriptions found.</p>
       ) : (
         Object.entries(byBrand).map(([brand, subs]) => {
-          const brandCfg = BRAND_CONFIG[brand] ?? { label: brand, color: "#6b7280", bg: "bg-gray-50", border: "border-gray-200" };
+          const brandCfg = (BRAND_CONFIG as Record<string, { label: string; color: string; bg: string; border: string }>)[brand] ?? { label: brand, color: "#6b7280", bg: "bg-gray-50", border: "border-gray-200" };
           return (
             <div key={brand}>
               <div className="flex items-center gap-2 mb-3">
@@ -3661,6 +3661,9 @@ const TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
   { key: "activity",       label: "Activity",        icon: ClipboardCheck },
   { key: "logins",         label: "Logins",          icon: Shield },
 ];
+
+// Display config for app-subscription brands; unknown brands fall back to a neutral style.
+const BRAND_CONFIG: Record<string, { label: string; color: string; bg: string; border: string }> = {};
 
 export default function AdminUserDetailPage() {
   const { user: adminUser, loading } = useAuth();

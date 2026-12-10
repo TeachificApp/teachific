@@ -95,6 +95,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   };
   const { isAuthenticated, user, loading: authLoading, logout } = useAuth();
   const isAdmin = (user as any)?.role === "admin";
+  // DIY accreditation access is not wired to a plan check yet; the smart link stays locked.
+  const hasDiyAccess = false;
   // Use appRoles (the authoritative role array from auth.me) for access checks
   const appRoles: string[] = (user as any)?.appRoles ?? [];
   const isDemoMode = !!(user as any)?.demoMode;

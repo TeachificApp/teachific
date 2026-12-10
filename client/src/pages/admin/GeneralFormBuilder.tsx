@@ -2622,6 +2622,10 @@ function BranchingTab({ formId }: { formId: number }) {
 
   const items = useMemo(() => (formData?.items ?? []).filter((it: any) => !["heading", "paragraph", "section_break", "rich_text"].includes(it.itemType)), [formData]);
   const sections = useMemo(() => formData?.sections ?? [], [formData]);
+  const getItemOptions = (fieldId: string) =>
+    ((formData as any)?.options ?? [])
+      .filter((o: any) => String(o.itemId) === String(fieldId))
+      .sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
 
   const newBlankRule = (): BranchRule => ({
     ruleLabel: "",

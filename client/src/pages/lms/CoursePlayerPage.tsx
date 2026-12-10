@@ -609,6 +609,8 @@ export default function CoursePlayerPage() {
   // supplied organization ID here: it could otherwise drift from the course
   // the learner is authorized to access.
   const primaryColor = course?.resolvedCourseTheme?.playerColor || course?.playerColor || "#24abbc";
+  // Watermark settings, when the server-resolved course theme carries them.
+  const theme: any = (course as any)?.resolvedCourseTheme ?? null;
 
   // Flatten all lessons for prev/next navigation
   const allLessons = (curriculum || []).flatMap((s: any) => s.lessons || []);

@@ -881,6 +881,7 @@ function AssetDetailDialog({ assetId, onClose, onRefresh, autoReExtract }: Asset
   const [, navigate] = useLocation();
   const [reuploadOpen, setReuploadOpen] = useState(false);
   const [selectedGrantUserId, setSelectedGrantUserId] = useState("");
+  const [selectedToken, setSelectedToken] = useState<string | null>(null);
   const [editSlug, setEditSlug] = useState("");
   const [slugInitialized, setSlugInitialized] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);

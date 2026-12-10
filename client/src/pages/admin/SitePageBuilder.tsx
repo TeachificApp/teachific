@@ -54,20 +54,20 @@ export default function SitePageBuilder() {
   const [rightPanelWidth, setRightPanelWidth] = useState(300);
   const rightPanelDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
-  const { data: page, isLoading } = trpc.sitePages.admin.getPage.useQuery(
+  const { data: page, isLoading } = trpc.sitePagesAdmin.getPage.useQuery(
     { pageId: numericId },
     { enabled: Number.isFinite(numericId) },
   );
 
-  const saveBlocks = trpc.sitePages.admin.saveBlocks.useMutation({
+  const saveBlocks = trpc.sitePagesAdmin.saveBlocks.useMutation({
     onSuccess: () => toast.success("Page content saved"),
     onError: (e) => toast.error(e.message),
   });
-  const saveSeo = trpc.sitePages.admin.saveSeo.useMutation({
+  const saveSeo = trpc.sitePagesAdmin.saveSeo.useMutation({
     onSuccess: () => toast.success("SEO saved"),
     onError: (e) => toast.error(e.message),
   });
-  const updateMeta = trpc.sitePages.admin.updatePageMeta.useMutation({
+  const updateMeta = trpc.sitePagesAdmin.updatePageMeta.useMutation({
     onSuccess: () => toast.success("Page settings saved"),
     onError: (e) => toast.error(e.message),
   });
