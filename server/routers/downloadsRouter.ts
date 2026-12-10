@@ -413,6 +413,11 @@ export const downloadsAdminRouter = router({
         ...input,
         slug,
         orgId,
+        // fileUrl/fileKey are NOT NULL with no default in MySQL. A new product
+        // has no file yet (files live in digital_product_files), so store
+        // empty strings instead of letting the insert fall back to DEFAULT.
+        fileUrl: "",
+        fileKey: "",
       }).$returningId();
       return { id: result.id, slug };
     }),
