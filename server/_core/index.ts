@@ -202,6 +202,8 @@ async function startServer() {
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "3gb" }));
   app.use(express.urlencoded({ limit: "3gb", extended: true }));
+  // Temporary Manus database import page; only on while MANUS_DB_IMPORT_SECRET is set.
+  (await import("./manusImportRoute")).registerManusImportRoute(app);
 
   // Project-managed static assets use signed storage URLs.
   registerStorageProxy(app);
