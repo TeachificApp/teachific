@@ -7,7 +7,7 @@
 import type { Express } from "express";
 import multer from "multer";
 import crypto from "node:crypto";
-import { runManusSqlImport } from "../lib/manusSqlImport";
+import { runManusSqlImport, runSchemaSyncOnly } from "../lib/manusSqlImport";
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Import Manus database</title>
 <meta name="robots" content="noindex"><style>body{font:16px system-ui;max-width:640px;margin:40px auto;padding:0 16px}label{display:block;margin:16px 0 4px}button{margin-top:20px;padding:8px 16px}</style></head>
@@ -15,9 +15,10 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Import Man
 <p>Run a <b>dry run</b> first. It changes nothing and lists which tables can be imported.</p>
 <form method="post" enctype="multipart/form-data">
 <label>Import secret (the MANUS_DB_IMPORT_SECRET value)</label><input type="password" name="secret" required size="40">
-<label>Manus .sql export</label><input type="file" name="file" accept=".sql" required>
+<label>Manus .sql export</label><input type="file" name="file" accept=".sql">
 <label><input type="radio" name="mode" value="dry-run" checked> Dry run</label>
 <label><input type="radio" name="mode" value="import"> Import (replaces Railway's rows in each table in the file)</label>
+<label><input type="radio" name="mode" value="schema"> Fix missing tables and columns only (no file needed, changes no rows)</label>
 <button type="submit">Start</button></form></body></html>`;
 
 function secretMatches(given: unknown, expected: string) {
@@ -45,8 +46,20 @@ export function registerManusImportRoute(app: Express) {
   app.post("/__manus-import", upload.single("file"), async (req, res) => {
     res.set("Cache-Control", "no-store").type("text/plain; charset=utf-8");
     if (!secretMatches(req.body?.secret, secret)) return res.status(403).send("Wrong import secret.");
-    if (!req.file) return res.status(400).send("No file uploaded.");
     if (!process.env.DATABASE_URL) return res.status(500).send("DATABASE_URL is not set.");
+    if (req.body?.mode === "schema") {
+      if (running) return res.status(409).send("An import is already running. Wait for it to finish.");
+      running = true;
+      try {
+        const { ok, report } = await runSchemaSyncOnly({ databaseUrl: process.env.DATABASE_URL, log: line => console.log(`[ManusImport] ${line}`) });
+        return res.status(ok ? 200 : 207).send(report);
+      } catch (err: any) {
+        return res.status(500).send(`Schema fix failed: ${err?.message ?? err}`);
+      } finally {
+        running = false;
+      }
+    }
+    if (!req.file) return res.status(400).send("No file uploaded.");
     if (running) return res.status(409).send("An import is already running. Wait for it to finish.");
     running = true;
     const apply = req.body?.mode === "import";

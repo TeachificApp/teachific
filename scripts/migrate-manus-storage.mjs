@@ -50,6 +50,7 @@ const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), 
 // ─── Target bucket (mirrors server/storage.ts) ────────────────────────────────
 function resolveTarget(env = process.env) {
   const t = v => v?.trim() || undefined;
+  env = { ...env, AWS_S3_BUCKET: t(env.AWS_S3_BUCKET) ?? t(env.AWS_S3_BUCKET_NAME), AWS_S3_ENDPOINT: t(env.AWS_S3_ENDPOINT) ?? t(env.AWS_ENDPOINT_URL), AWS_REGION: t(env.AWS_REGION) ?? t(env.AWS_DEFAULT_REGION) };
   if (t(env.AWS_ACCESS_KEY_ID) && t(env.AWS_SECRET_ACCESS_KEY) && t(env.AWS_S3_BUCKET) && (t(env.AWS_REGION) || t(env.AWS_S3_ENDPOINT))) {
     return { bucket: t(env.AWS_S3_BUCKET), region: t(env.AWS_REGION) || "auto", endpoint: t(env.AWS_S3_ENDPOINT), forcePathStyle: env.AWS_S3_FORCE_PATH_STYLE === "true", accessKeyId: t(env.AWS_ACCESS_KEY_ID), secretAccessKey: t(env.AWS_SECRET_ACCESS_KEY) };
   }

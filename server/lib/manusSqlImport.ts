@@ -60,6 +60,11 @@ function shortenLongIdentifiers(sql: string) {
     `${kind} \`${name.slice(0, 54)}_${crypto.createHash("sha1").update(name).digest("hex").slice(0, 8)}\``);
 }
 
+/** MySQL only accepts a default on TEXT/BLOB/JSON columns as an expression: DEFAULT '[]' -> DEFAULT ('[]'). */
+function textDefaultsAsExpressions(sql: string) {
+  return sql.replace(/\b((?:tiny|medium|long)?text|(?:tiny|medium|long)?blob|json)((?: NOT NULL)?) DEFAULT ('(?:[^'\\]|\\.)*')/gi, "$1$2 DEFAULT ($3)");
+}
+
 export function loadSchema(file = path.resolve(process.cwd(), "server/lib/course360-full-schema.sql")) {
   const text = fs.readFileSync(file, "utf8").replace(/^--(?!>).*$/gm, "");
   const tables = new Map<string, SchemaTable>();
@@ -73,7 +78,7 @@ export function loadSchema(file = path.resolve(process.cwd(), "server/lib/course
         const col = /^\t`([^`]+)` (.+?),?$/.exec(line);
         if (col) columns.set(col[1], col[2]);
       }
-      tables.set(create[1], { table: create[1], create: stmt, columns });
+      tables.set(create[1], { table: create[1], create: textDefaultsAsExpressions(stmt), columns: new Map([...columns].map(([c, d]) => [c, textDefaultsAsExpressions(d)])) });
       continue;
     }
     const index = /^CREATE (?:UNIQUE )?INDEX `[^`]+` ON `([^`]+)`/.exec(stmt);
@@ -129,6 +134,19 @@ async function syncSchema(conn: mysql.Connection, apply: boolean, say: (l: strin
     for (const f of failed) say(`  ${f}`);
   }
   return { tables, created: new Set(created), failed };
+}
+
+/** Only create missing tables and columns; leaves every row as it is. */
+export async function runSchemaSyncOnly(opts: { databaseUrl: string; log?: (line: string) => void }) {
+  const out: string[] = [];
+  const say = (line: string) => { out.push(line); opts.log?.(line); };
+  const conn = await mysql.createConnection({ uri: opts.databaseUrl, multipleStatements: false });
+  try {
+    const { failed } = await syncSchema(conn, true, say);
+    return { ok: failed.length === 0, report: out.join("\n") };
+  } finally {
+    await conn.end().catch(() => {});
+  }
 }
 
 export async function runManusSqlImport(sql: string, opts: { apply: boolean; databaseUrl: string; log?: (line: string) => void }) {

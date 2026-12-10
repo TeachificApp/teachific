@@ -36,6 +36,13 @@ export const LEGACY_STORAGE_APP_PATH_PREFIX = "/manus-storage/";
 
 export function resolveObjectStorageConfig(env: Record<string, string | undefined> = process.env): ObjectStorageConfig | undefined {
   const trim = (v?: string) => v?.trim() || undefined;
+  // Railway storage buckets name these AWS_S3_BUCKET_NAME / AWS_ENDPOINT_URL / AWS_DEFAULT_REGION.
+  env = {
+    ...env,
+    AWS_S3_BUCKET: trim(env.AWS_S3_BUCKET) ?? trim(env.AWS_S3_BUCKET_NAME),
+    AWS_S3_ENDPOINT: trim(env.AWS_S3_ENDPOINT) ?? trim(env.AWS_ENDPOINT_URL),
+    AWS_REGION: trim(env.AWS_REGION) ?? trim(env.AWS_DEFAULT_REGION),
+  };
   if (trim(env.AWS_ACCESS_KEY_ID) && trim(env.AWS_SECRET_ACCESS_KEY) && trim(env.AWS_S3_BUCKET) && (trim(env.AWS_REGION) || trim(env.AWS_S3_ENDPOINT))) {
     return {
       bucket: trim(env.AWS_S3_BUCKET)!,
