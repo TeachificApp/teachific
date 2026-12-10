@@ -418,7 +418,17 @@ export const downloadsAdminRouter = router({
         // empty strings instead of letting the insert fall back to DEFAULT.
         fileUrl: "",
         fileKey: "",
-      }).$returningId();
+      }).$returningId().catch((err: any) => {
+        // Drizzle's message only repeats the SQL. The database's own reason
+        // (missing column, NOT NULL with no default, ...) is on err.cause.
+        const reason = err?.cause?.sqlMessage ?? err?.cause?.message ?? err?.sqlMessage;
+        console.error("[downloads.create] insert into digital_products failed:", reason ?? err);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: reason ? `Could not create the product: ${reason}` : "Could not create the product.",
+          cause: err,
+        });
+      });
       return { id: result.id, slug };
     }),
   /** Update a digital product */
