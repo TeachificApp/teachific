@@ -3155,6 +3155,16 @@ CREATE TABLE `lms_collections` (
 	CONSTRAINT `lms_collections_id` PRIMARY KEY(`id`)
 );
 --> statement-breakpoint
+CREATE TABLE `lms_course_internal_tags` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`orgId` int NOT NULL,
+	`courseId` int NOT NULL,
+	`tag` varchar(50) NOT NULL,
+	`createdAt` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `lms_course_internal_tags_id` PRIMARY KEY(`id`),
+	CONSTRAINT `lms_course_internal_tags_course_tag` UNIQUE(`courseId`,`tag`)
+);
+--> statement-breakpoint
 CREATE TABLE `lms_course_instructors` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`orgId` int NOT NULL,
@@ -6095,4 +6105,5 @@ CREATE INDEX `c360_guest_job_retry_idx` ON `course360_guest_jobs` (`state`,`next
 CREATE INDEX `c360_guest_proof_purchase_idx` ON `course360_guest_proofs` (`purchase_id`);--> statement-breakpoint
 CREATE INDEX `c360_guest_school_state_idx` ON `course360_guest_purchases` (`org_id`,`state`);--> statement-breakpoint
 CREATE INDEX `c360_digital_bundle_buyer_idx` ON `course360_digital_bundle_reservations` (`org_id`,`user_id`,`bundle_id`);--> statement-breakpoint
-CREATE INDEX `c360_digital_bundle_coupon_idx` ON `course360_digital_bundle_reservations` (`org_id`,`coupon_id`);
+CREATE INDEX `c360_digital_bundle_coupon_idx` ON `course360_digital_bundle_reservations` (`org_id`,`coupon_id`);--> statement-breakpoint
+CREATE INDEX `lms_course_internal_tags_org_tag` ON `lms_course_internal_tags` (`orgId`,`tag`);

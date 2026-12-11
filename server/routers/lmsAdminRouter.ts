@@ -8,6 +8,7 @@ import { lmsEnrollmentAdminRouter } from "./lmsEnrollmentAdminRouter";
 import { lmsCohortAdminRouter } from "./lmsCohortAdminRouter";
 import { lmsLandingPageRouter, course360LaunchLmsLessonQuizRouter } from "./lmsQuizLandingRouter";
 import { assertCourseOwnership } from "./lmsHelpers";
+import { lmsCourseInternalTagsRouter } from "./lmsCourseInternalTagsRouter";
 import { assertCourse360BuilderCourse } from "../lib/course360BuilderSchoolScope";
 import {
   getLmsCertificateTemplatesByOrg,
@@ -553,4 +554,5 @@ export const lmsAdminRouter = router({
   ...lmsLandingPageRouter._def.procedures,
   ...course360LaunchLmsLessonQuizRouter._def.procedures,
   ..._lmsCertificateTemplatesRouter._def.procedures,
+  ...lmsCourseInternalTagsRouter._def.procedures,
 });

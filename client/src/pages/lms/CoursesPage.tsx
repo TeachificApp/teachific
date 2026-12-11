@@ -42,6 +42,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import UpgradePromptDialog from "@/components/UpgradePromptDialog";
+import { CourseInternalTagsDialog } from "@/components/lms/CourseInternalTagsDialog";
 import { useOrgPlan } from "@/hooks/useOrgPlan";
 import {
   Select,
@@ -69,6 +70,7 @@ import {
   Settings,
   GripVertical,
   CheckCircle2,
+  Tag,
   Circle,
 } from "lucide-react";
 
@@ -138,6 +140,9 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
   const utils = trpc.useUtils();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "draft" | "public" | "archived">("all");
+  // Internal tag filter: "all", "__untagged__", or a lower-cased tag
+  const [tagFilter, setTagFilter] = useState<string>("all");
+  const [tagCourse, setTagCourse] = useState<{ id: number; title: string } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const urlSearch = useSearch();
   // Determine type filter from prop or URL param
@@ -196,6 +201,9 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
     { enabled: ready }
   );
   const courses = coursesData?.courses ?? [];
+  const { data: internalTagsData } = trpc.lmsAdmin.listCourseInternalTags.useQuery(undefined, { enabled: ready });
+  const tagsByCourse: Record<number, string[]> = internalTagsData?.byCourse ?? {};
+  const allInternalTags = internalTagsData?.allTags ?? [];
   const { canCreateCourse, plan, limits } = usePlanLimits();
   const atCourseLimit = !canCreateCourse(courses?.length ?? 0);
 
@@ -288,7 +296,10 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
     // Filter by course type: cohort view shows only cohorts, default course view hides cohorts
     const cType = (c as any).type ?? 'course';
     const matchesType = typeFilter === 'cohort' ? cType === 'cohort' : (cType === 'course' || cType === 'quiz' || cType === 'download');
-    return matchesSearch && matchesStatus && matchesType;
+    const courseTags = tagsByCourse[c.id] ?? [];
+    const matchesTag = tagFilter === "all"
+      || (tagFilter === "__untagged__" ? courseTags.length === 0 : courseTags.some(t => t.toLowerCase() === tagFilter));
+    return matchesSearch && matchesStatus && matchesType && matchesTag;
   });
 
   const handleDragEnd = useCallback((event: DragEndEvent) => {
@@ -499,10 +510,27 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
           <SelectContent>
             <SelectItem value="all">All Status</SelectItem>
             <SelectItem value="draft">Draft</SelectItem>
-            <SelectItem value="published">Published</SelectItem>
+            <SelectItem value="public">Published</SelectItem>
             <SelectItem value="archived">Archived</SelectItem>
           </SelectContent>
         </Select>
+        {(allInternalTags.length > 0 || tagFilter !== "all") && (
+          <Select value={tagFilter} onValueChange={setTagFilter}>
+            <SelectTrigger className="w-44" aria-label="Filter by internal tag">
+              <Tag className="h-3.5 w-3.5 mr-1 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All tags</SelectItem>
+              <SelectItem value="__untagged__">Untagged</SelectItem>
+              {allInternalTags.map((t) => (
+                <SelectItem key={t.tag} value={t.tag.toLowerCase()}>
+                  {t.tag} ({t.count})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
       </div>
 
       {/* Course grid */}
@@ -511,6 +539,14 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-48 rounded-xl" />
           ))}
+        </div>
+      ) : filtered.length === 0 && tagFilter !== "all" ? (
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <Tag className="h-8 w-8 text-muted-foreground mb-3" />
+          <h3 className="text-base font-semibold mb-1">No courses with this tag</h3>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => setTagFilter("all")}>
+            Show all tags
+          </Button>
         </div>
       ) : filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -592,6 +628,9 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
                                 <DropdownMenuItem onClick={() => setLocation(`/lms/courses/${course.id}/settings`)}>
                                   <Settings className="h-4 w-4 mr-2" />Settings
                                 </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => setTagCourse({ id: course.id, title: course.title })}>
+                                  <Tag className="h-4 w-4 mr-2" />Internal tags
+                                </DropdownMenuItem>
                                 <DropdownMenuItem onClick={() => setLocation(`/lms/courses/${course.id}/analytics`)}>
                                   <BarChart2 className="h-4 w-4 mr-2" />Analytics
                                 </DropdownMenuItem>
@@ -624,6 +663,21 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
                           </div>
                         </div>
 
+                          {(tagsByCourse[course.id]?.length ?? 0) > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-2" title="Internal tags (admins only)">
+                              {tagsByCourse[course.id].map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  className="inline-flex items-center gap-1 rounded-full border border-dashed px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-muted"
+                                  onClick={(e) => { e.stopPropagation(); setTagFilter(tag.toLowerCase()); }}
+                                >
+                                  <Tag className="h-2.5 w-2.5" />
+                                  {tag}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                           <div className="flex items-center gap-3 mt-3 text-xs text-muted-foreground">
                             <span className="flex items-center gap-1">
                               <Users className="h-3 w-3" />
@@ -957,6 +1011,13 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
       />
 
       {/* Create Dialog */}
+      <CourseInternalTagsDialog
+        course={tagCourse}
+        currentTags={tagCourse ? tagsByCourse[tagCourse.id] ?? [] : []}
+        allTags={allInternalTags}
+        onOpenChange={(open) => { if (!open) setTagCourse(null); }}
+      />
+
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
           <DialogHeader>

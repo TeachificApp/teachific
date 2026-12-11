@@ -6715,3 +6715,15 @@ export { course360LaunchPaidToolsDeliveries } from "../server/lib/course360Launc
 export * from "../server/lib/course360LaunchContinuationGuestTables";
 export * from "../server/lib/course360LaunchContinuationDigitalBundleTables";
 export * from "../server/lib/course360LaunchContinuationInboxTables";
+
+// Internal-only course tags for admin filtering. Never returned by public/learner endpoints.
+export const lmsCourseInternalTags = mysqlTable("lms_course_internal_tags", {
+  id: int("id").autoincrement().primaryKey(),
+  orgId: int("orgId").notNull(),
+  courseId: int("courseId").notNull(),
+  tag: varchar("tag", { length: 50 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  courseTagIdx: uniqueIndex("lms_course_internal_tags_course_tag").on(t.courseId, t.tag),
+  orgTagIdx: index("lms_course_internal_tags_org_tag").on(t.orgId, t.tag),
+}));
