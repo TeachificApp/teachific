@@ -2452,6 +2452,7 @@ export const lmsLearnerRouter = router({
         description: lmsCourses.description, thumbnailUrl: lmsCourses.thumbnailUrl,
         enrollmentCloseDate: lmsCourses.enrollmentCloseDate,
         multiCohortMode: lmsCourses.multiCohortMode,
+        playerColor: lmsCourses.playerColor,
       }).from(lmsCourses).where(eq(lmsCourses.id, input.courseId)).limit(1);
       if (!course) throw new TRPCError({ code: "NOT_FOUND" });
       // Get the user's cohort group assignment first (needed for filtering)

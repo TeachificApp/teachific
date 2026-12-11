@@ -2,6 +2,7 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, ExternalLink, PlayCircle } from "lucide-react";
 import { useRoute, useLocation } from "wouter";
+import { CustomVideoPlayer } from "@/components/CustomVideoPlayer";
 
 function getReplaySource(url: string): { kind: "video" | "iframe"; src: string } {
   if (/\.(mp4|webm|ogg|mov)([?#]|$)/i.test(url)) return { kind: "video", src: url };
@@ -25,6 +26,7 @@ export default function CohortReplay() {
   const recording = data?.recordings?.find((item: any) => item.id === recordingId) as any;
   const recordingUrl = recording?.videoUrl || recording?.recordingUrl || "";
   const replay = recordingUrl ? getReplaySource(recordingUrl) : null;
+  const playerColor = (data?.course as any)?.playerColor as string | null | undefined;
 
   if (isLoading) {
     return <div className="min-h-screen grid place-items-center bg-slate-950"><div className="h-8 w-8 animate-spin rounded-full border-2 border-[var(--org-primary)] border-t-transparent" /></div>;
@@ -53,7 +55,7 @@ export default function CohortReplay() {
       <section className="mx-auto max-w-6xl p-4 sm:p-6">
         {replay ? (
           <div className="aspect-video overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
-            {replay.kind === "video" ? <video src={replay.src} controls autoPlay className="h-full w-full" /> : <iframe src={replay.src} title={recording.title} className="h-full w-full border-0" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen />}
+            {replay.kind === "video" ? <CustomVideoPlayer src={replay.src} playerColor={playerColor} autoPlay title={recording.title} className="h-full w-full" /> : <iframe src={replay.src} title={recording.title} className="h-full w-full border-0" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen />}
           </div>
         ) : (
           <div className="rounded-xl border border-white/10 bg-slate-900 p-8 text-center text-sm text-slate-300">A replay file has not been attached yet.</div>

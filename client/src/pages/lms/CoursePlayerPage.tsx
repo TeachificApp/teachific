@@ -10,6 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RichTextContent } from "@/components/RichTextEditor";
 import EmbeddedQuizPlayer from "@/components/EmbeddedQuizPlayer";
+import { CustomVideoPlayer, isDirectVideoUrl } from "@/components/CustomVideoPlayer";
 import { BANNER_SOUNDS } from "@/lib/bannerSounds";
 import { fireConfetti } from "@/components/lms/LessonBannerEditor";
 import { toast } from "sonner";
@@ -333,14 +334,22 @@ function LessonContent({
         return (
           <div className="flex flex-col gap-4">
             <div className="relative aspect-video bg-black rounded-xl overflow-hidden shadow-lg">
-              {url ? (
+              {url && isDirectVideoUrl(url) ? (
+                // Uploaded / hosted videos use the branded player in the course's player color.
+                // The watermark is passed as a child so it stays visible in fullscreen.
+                <CustomVideoPlayer key={url} src={url} playerColor={primaryColor} title={lesson.title} className="w-full h-full">
+                  {watermark?.url && (
+                    <img src={watermark.url} alt="" className="absolute pointer-events-none select-none" style={wmStyle} draggable={false} />
+                  )}
+                </CustomVideoPlayer>
+              ) : url ? (
                 <iframe src={embedUrl} className="w-full h-full" allowFullScreen allow="autoplay; fullscreen" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-white/50">
                   <PlayCircle className="h-16 w-16" />
                 </div>
               )}
-              {watermark?.url && (
+              {watermark?.url && !isDirectVideoUrl(url) && (
                 <img
                   src={watermark.url}
                   alt=""
