@@ -1642,6 +1642,7 @@ CREATE TABLE `digital_download_events` (
 	`user_id` int NOT NULL,
 	`product_id` int NOT NULL,
 	`file_id` int NOT NULL,
+	`purchase_id` int,
 	`downloaded_at` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `digital_download_events_id` PRIMARY KEY(`id`)
 );
@@ -1752,6 +1753,9 @@ CREATE TABLE `digital_products` (
 	`seoTitle` varchar(255),
 	`seoDescription` text,
 	`seoImage` text,
+	`maxDownloadsPerFile` int,
+	`stripeProductId` varchar(255),
+	`stripePriceId` varchar(255),
 	`createdAt` timestamp DEFAULT (now()),
 	`updatedAt` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `digital_products_id` PRIMARY KEY(`id`)
@@ -1764,6 +1768,12 @@ CREATE TABLE `digital_purchases` (
 	`stripe_payment_intent_id` varchar(255),
 	`stripe_checkout_session_id` varchar(255),
 	`purchased_at` timestamp NOT NULL DEFAULT (now()),
+	`status` varchar(32) NOT NULL DEFAULT 'paid',
+	`amount` int,
+	`currency` varchar(10) NOT NULL DEFAULT 'usd',
+	`access_expires_at` timestamp,
+	`max_downloads_per_file` int,
+	`created_at` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `digital_purchases_id` PRIMARY KEY(`id`)
 );
 --> statement-breakpoint
@@ -4550,6 +4560,12 @@ CREATE TABLE `platform_settings` (
 	`watermarkOpacity` int DEFAULT 30,
 	`watermarkPosition` varchar(32) DEFAULT 'bottom-left',
 	`watermarkSize` int DEFAULT 120,
+	`customDomains` text,
+	`enrollmentEmailEnabled` boolean NOT NULL DEFAULT true,
+	`enrollmentEmailSubject` varchar(255),
+	`enrollmentEmailIntro` text,
+	`scormHealthAlertEmail` varchar(320),
+	`scormHealthSnapshot` text,
 	`updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `platform_settings_id` PRIMARY KEY(`id`)
 );
@@ -5459,6 +5475,11 @@ CREATE TABLE `users` (
 	`timezone` varchar(64),
 	`isDemo` boolean NOT NULL DEFAULT false,
 	`isPremium` boolean NOT NULL DEFAULT false,
+	`accessToken` varchar(128),
+	`notificationPrefs` text,
+	`interestPrefs` text,
+	`isPending` boolean NOT NULL DEFAULT false,
+	`unsubscribedAt` timestamp,
 	CONSTRAINT `users_id` PRIMARY KEY(`id`),
 	CONSTRAINT `users_openId_unique` UNIQUE(`openId`)
 );
