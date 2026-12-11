@@ -93,6 +93,10 @@ export const embeddedCheckoutRouter = router({
     const [settings] = await db.select().from(orgPaymentSettings).where(eq(orgPaymentSettings.orgId, selection.orgId)).limit(1);
     // Direct-account and Connect payments must not silently fall back to a different account.
     if (settings?.stripeSecretKey || settings?.stripeConnectEnabled) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This school's gateway requires its native checkout and tenant webhook setup" });
+    // Schools that take payments in their own Stripe (Connect or their own keys) must never be
+    // charged through the platform account: the money would land with the platform, not the school.
+    const [school] = await db.select().from(organizations).where(eq(organizations.id, selection.orgId)).limit(1);
+    if (school && (school.paymentGateway === "own_gateway" || (school.paymentGateway ?? "teachific_pay") === "teachific_pay" && school.stripeConnectStatus === "active")) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This school takes payments through its own Stripe account. Use the course or product checkout page to buy this item." });
     const gateway = embeddedPlatformGateway();
     const proof = newEmbeddedProof();
     const manifest: EmbeddedManifest = { version: 2, orgId: selection.orgId, name: selection.name, productType: selection.productType, productId: selection.productId, amount: (selection.cents / 100).toFixed(2), currency: "usd", targets: selection.targets, bumps: selection.bumps, gateway: { accountId: null, livemode: gateway.livemode, keyFingerprint: gateway.keyFingerprint }, confirmationHash: proof.hash, buyerId: ctx.user?.id ?? null, successUrl: embeddedSuccessUrl(checkoutOrigin(ctx.req, input.origin), selection.redirect), workflow: selection.workflow };
