@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { Webhook, Plus, Trash2, Send, CheckCircle, XCircle, Zap, Lock, ExternalLink, Clock, AlertTriangle } from "lucide-react";
+import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useOrgScope } from "@/hooks/useOrgScope";
 import { useOrgPlan } from "@/hooks/useOrgPlan";
@@ -19,6 +20,7 @@ const EVENT_TYPES = [
   { value: "new_order", label: "New Order", description: "When a purchase is made" },
   { value: "form_submitted", label: "Form Submitted", description: "When a form response is submitted" },
   { value: "new_member", label: "New Member", description: "When a new member joins your school" },
+  { value: "lesson_completed", label: "Lesson Completed", description: "When a student completes a lesson" },
 ];
 
 export default function WebhooksPage() {
@@ -27,11 +29,11 @@ export default function WebhooksPage() {
   const hasAccess = can("zapierIntegrations");
 
   const { data: webhooks, isLoading, refetch } = trpc.zapier.list.useQuery(
-    undefined,
+    { orgId: orgId ?? undefined },
     { enabled: !!orgId && hasAccess }
   );
   const { data: logs } = trpc.zapier.logs.useQuery(
-    { limit: 20 },
+    { orgId: orgId ?? undefined, limit: 20 },
     { enabled: !!orgId && hasAccess }
   );
 
@@ -64,7 +66,7 @@ export default function WebhooksPage() {
     if (!orgId) return;
     if (!newUrl.trim()) { toast.error("Please enter a webhook URL"); return; }
     if (selectedEvents.length === 0) { toast.error("Select at least one event"); return; }
-    createMutation.mutate({ url: newUrl.trim(), name: newName.trim() || undefined, events: selectedEvents as any });
+    createMutation.mutate({ orgId: orgId ?? undefined, url: newUrl.trim(), name: newName.trim() || undefined, events: selectedEvents as any });
   };
 
   if (planLoading) return <div className="p-6 text-center text-muted-foreground">Loading...</div>;
@@ -105,19 +107,27 @@ export default function WebhooksPage() {
         </Button>
       </div>
 
-      {/* Zapier Quick Setup Card */}
+      {/* Each school connects its own Zapier account */}
       <Card className="border-orange-200 bg-gradient-to-r from-orange-50 to-amber-50">
-        <CardContent className="p-4 flex items-center gap-4">
-          <div className="h-12 w-12 rounded-lg bg-orange-100 flex items-center justify-center text-2xl shrink-0">\u26A1</div>
-          <div className="flex-1">
-            <h3 className="font-semibold text-sm">Connect with Zapier</h3>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Use your Zapier webhook URL as the endpoint below to trigger Zaps automatically when events happen in your school.
-            </p>
+        <CardContent className="p-4 space-y-3">
+          <div className="flex items-start gap-4">
+            <div className="h-12 w-12 rounded-lg bg-orange-100 flex items-center justify-center shrink-0"><Zap className="w-6 h-6 text-orange-500" /></div>
+            <div className="flex-1">
+              <h3 className="font-semibold text-sm">Connect this school's Zapier account</h3>
+              <ol className="text-xs text-muted-foreground mt-1 list-decimal pl-4 space-y-0.5">
+                <li>Create an API key for this school in <Link href="/integrations/api" className="underline">API Keys</Link>.</li>
+                <li>In Zapier, pick the <strong>Course360™</strong> app and paste the key when it asks you to connect. Every Zap you build then uses this school only.</li>
+                <li>Triggers: new enrollment, course completed, lesson completed, new order, form submitted, new member. Action: enroll a student.</li>
+              </ol>
+              <p className="text-xs text-muted-foreground mt-2">Or use <strong>Webhooks by Zapier → Catch Hook</strong>: copy its URL into “Add Webhook” below. Each delivery is signed with the X-Course360-Signature header.</p>
+            </div>
           </div>
-          <Button variant="outline" size="sm" onClick={() => window.open("https://zapier.com/apps/webhook/integrations", "_blank")}>
-            <ExternalLink className="w-3 h-3 mr-1" /> Open Zapier
-          </Button>
+          <div className="flex gap-2 justify-end">
+            <Button variant="outline" size="sm" asChild><Link href="/integrations/api">Create API key</Link></Button>
+            <Button variant="outline" size="sm" onClick={() => window.open("https://zapier.com/app/zaps", "_blank")}>
+              <ExternalLink className="w-3 h-3 mr-1" /> Open Zapier
+            </Button>
+          </div>
         </CardContent>
       </Card>
 
@@ -162,12 +172,12 @@ export default function WebhooksPage() {
                   <div className="flex items-center gap-2 shrink-0">
                     <Switch
                       checked={!!wh.active}
-                      onCheckedChange={() => toggleMutation.mutate({ id: wh.id })}
+                      onCheckedChange={() => toggleMutation.mutate({ orgId: orgId ?? undefined, id: wh.id })}
                     />
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => testMutation.mutate({ id: wh.id })}
+                      onClick={() => testMutation.mutate({ orgId: orgId ?? undefined, id: wh.id })}
                       disabled={testMutation.isPending}
                     >
                       <Send className="w-3 h-3 mr-1" /> Test
@@ -176,7 +186,7 @@ export default function WebhooksPage() {
                       size="sm"
                       variant="outline"
                       className="text-red-600 hover:text-red-700"
-                      onClick={() => { if (confirm("Delete this webhook?")) deleteMutation.mutate({ id: wh.id }); }}
+                      onClick={() => { if (confirm("Delete this webhook?")) deleteMutation.mutate({ orgId: orgId ?? undefined, id: wh.id }); }}
                     >
                       <Trash2 className="w-3 h-3" />
                     </Button>

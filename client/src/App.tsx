@@ -186,6 +186,9 @@ import WebhooksPage from "./pages/integrations/WebhooksPage";
 import ThinkificImportPage from "./pages/integrations/ThinkificImportPage";
 import TeachableImportPage from "./pages/integrations/TeachableImportPage";
 import KajabiImportPage from "./pages/integrations/KajabiImportPage";
+import ClaudeIntegrationPage from "./pages/integrations/ClaudeIntegrationPage";
+import CanvaIntegrationPage from "./pages/integrations/CanvaIntegrationPage";
+import ConnectClaudePage from "./pages/integrations/ConnectClaudePage";
 
 // Profile section
 import ProfilePage from "./pages/profile/ProfilePage";
@@ -292,6 +295,7 @@ function BareRouter() {
         {/* Org-specific policies */}
         <Route path="/policies/:orgSlug" component={OrgPoliciesPage} />
         <Route path="/login" component={LoginPage} />
+        <Route path="/connect/claude/:requestId" component={ConnectClaudePage} />
         <Route path="/register" component={RegisterPage} />
         <Route path="/account-setup" component={AccountSetupPage} />
         <Route path="/forgot-password" component={ForgotPasswordPage} />
@@ -456,6 +460,8 @@ function AdminRouter() {
           <Route path="/integrations" component={IntegrationsPage} />
           <Route path="/integrations/api" component={ApiPage} />
           <Route path="/integrations/webhooks" component={WebhooksPage} />
+          <Route path="/integrations/claude" component={ClaudeIntegrationPage} />
+          <Route path="/integrations/canva" component={CanvaIntegrationPage} />
 
           {/* ── Profile ── */}
           <Route path="/profile" component={ProfilePage} />
@@ -590,6 +596,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
       <Switch>
         {/* Auth works on subdomains */}
         <Route path="/login" component={LoginPage} />
+        <Route path="/connect/claude/:requestId" component={ConnectClaudePage} />
         <Route path="/register" component={RegisterPage} />
         <Route path="/forgot-password" component={ForgotPasswordPage} />
         <Route path="/reset-password" component={ResetPasswordPage} />
@@ -661,6 +668,8 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/integrations">{() => <DashboardLayout><IntegrationsPage /></DashboardLayout>}</Route>
         <Route path="/integrations/api">{() => <DashboardLayout><ApiPage /></DashboardLayout>}</Route>
         <Route path="/integrations/webhooks">{() => <DashboardLayout><WebhooksPage /></DashboardLayout>}</Route>
+        <Route path="/integrations/claude">{() => <DashboardLayout><ClaudeIntegrationPage /></DashboardLayout>}</Route>
+        <Route path="/integrations/canva">{() => <DashboardLayout><CanvaIntegrationPage /></DashboardLayout>}</Route>
         <Route path="/integrations/thinkific">{() => <DashboardLayout><ThinkificImportPage /></DashboardLayout>}</Route>
         <Route path="/integrations/teachable">{() => <DashboardLayout><TeachableImportPage /></DashboardLayout>}</Route>
         <Route path="/integrations/kajabi">{() => <DashboardLayout><KajabiImportPage /></DashboardLayout>}</Route>

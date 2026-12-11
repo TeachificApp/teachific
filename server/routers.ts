@@ -139,6 +139,7 @@ import { quizMakerRouter } from "./quizMakerRouter";
 import { questionBankRouter } from "./questionBankRouter";
 import { teachificPayRouter } from "./teachificPayRouter";
 import { zapierRouter } from "./zapierRouter";
+import { schoolIntegrationsRouter } from "./routers/schoolIntegrationsRouter";
 import { embeddedCheckoutRouter } from "./embeddedCheckoutRouter";
 import { funnelRouter, funnelPublicRouter, funnelAdminRouter } from "./routers/funnelRouter";
 import { funnelAiRouter } from "./routers/funnelAiRouter";
@@ -289,6 +290,7 @@ export const appRouter = router({
   questionBank: questionBankRouter,
   teachificPay: teachificPayRouter,
   zapier: zapierRouter,
+  schoolIntegrations: schoolIntegrationsRouter,
   embeddedCheckout: embeddedCheckoutRouter,
   funnel: funnelRouter,
   funnelPublic: funnelPublicRouter,

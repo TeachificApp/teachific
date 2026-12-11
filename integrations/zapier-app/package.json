@@ -1,0 +1,9 @@
+{
+  "name": "course360-zapier",
+  "version": "1.0.0",
+  "description": "Course360 app for Zapier. Each school connects with its own Course360 API key.",
+  "main": "index.js",
+  "private": true,
+  "scripts": { "test": "zapier validate" },
+  "dependencies": { "zapier-platform-core": "19.4.0" }
+}

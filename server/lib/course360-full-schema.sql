@@ -2737,6 +2737,18 @@ CREATE TABLE `instructors` (
 	CONSTRAINT `instructors_id` PRIMARY KEY(`id`)
 );
 --> statement-breakpoint
+CREATE TABLE `integration_oauth_states` (
+	`state` varchar(64) NOT NULL,
+	`provider` varchar(32) NOT NULL,
+	`org_id` int NOT NULL,
+	`user_id` int NOT NULL,
+	`code_verifier` varchar(128) NOT NULL,
+	`return_url` text,
+	`expires_at` timestamp NOT NULL,
+	`created_at` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `integration_oauth_states_state` PRIMARY KEY(`state`)
+);
+--> statement-breakpoint
 CREATE TABLE `ip_access_logs` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`user_id` int NOT NULL,
@@ -3762,6 +3774,48 @@ CREATE TABLE `magic_link_tokens` (
 	CONSTRAINT `magic_link_tokens_token_unique` UNIQUE(`token`)
 );
 --> statement-breakpoint
+CREATE TABLE `mcp_oauth_clients` (
+	`client_id` varchar(64) NOT NULL,
+	`client_name` varchar(255),
+	`redirect_uris` text NOT NULL,
+	`created_at` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `mcp_oauth_clients_client_id` PRIMARY KEY(`client_id`)
+);
+--> statement-breakpoint
+CREATE TABLE `mcp_oauth_requests` (
+	`id` varchar(64) NOT NULL,
+	`client_id` varchar(64) NOT NULL,
+	`redirect_uri` text NOT NULL,
+	`code_challenge` varchar(128) NOT NULL,
+	`state` text,
+	`scope` varchar(255),
+	`resource` text,
+	`user_id` int,
+	`org_id` int,
+	`code_hash` varchar(64),
+	`expires_at` timestamp NOT NULL,
+	`used_at` timestamp,
+	`created_at` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `mcp_oauth_requests_id` PRIMARY KEY(`id`)
+);
+--> statement-breakpoint
+CREATE TABLE `mcp_oauth_tokens` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`token_hash` varchar(64) NOT NULL,
+	`kind` varchar(16) NOT NULL,
+	`grant_id` varchar(64) NOT NULL,
+	`client_id` varchar(64) NOT NULL,
+	`org_id` int NOT NULL,
+	`user_id` int NOT NULL,
+	`scope` varchar(255),
+	`expires_at` timestamp NOT NULL,
+	`revoked_at` timestamp,
+	`last_used_at` timestamp,
+	`created_at` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `mcp_oauth_tokens_id` PRIMARY KEY(`id`),
+	CONSTRAINT `mcp_oauth_tokens_token_hash_unique` UNIQUE(`token_hash`)
+);
+--> statement-breakpoint
 CREATE TABLE `media_access_grants` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`orgId` int NOT NULL,
@@ -4049,6 +4103,34 @@ CREATE TABLE `order_bumps` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	`updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `order_bumps_id` PRIMARY KEY(`id`)
+);
+--> statement-breakpoint
+CREATE TABLE `org_api_keys` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`org_id` int NOT NULL,
+	`name` varchar(255) NOT NULL,
+	`key_prefix` varchar(32) NOT NULL,
+	`key_hash` varchar(64) NOT NULL,
+	`created_by_user_id` int,
+	`last_used_at` timestamp,
+	`revoked_at` timestamp,
+	`created_at` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `org_api_keys_id` PRIMARY KEY(`id`),
+	CONSTRAINT `org_api_keys_key_hash_unique` UNIQUE(`key_hash`)
+);
+--> statement-breakpoint
+CREATE TABLE `org_canva_connections` (
+	`org_id` int NOT NULL,
+	`canva_user_id` varchar(128),
+	`display_name` varchar(255),
+	`access_token_encrypted` text NOT NULL,
+	`refresh_token_encrypted` text,
+	`expires_at` timestamp,
+	`scope` text,
+	`connected_by_user_id` int,
+	`created_at` timestamp NOT NULL DEFAULT (now()),
+	`updated_at` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+	CONSTRAINT `org_canva_connections_org_id` PRIMARY KEY(`org_id`)
 );
 --> statement-breakpoint
 CREATE TABLE `org_email_sending_settings` (

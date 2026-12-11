@@ -296,6 +296,8 @@ const navGroups: NavGroup[] = [
           { label: "Import from Teachable", path: "/integrations/teachable" },
           { label: "Import from Kajabi", path: "/integrations/kajabi" },
           { label: "Webhooks / Zapier", path: "/integrations/webhooks" },
+          { label: "Claude", path: "/integrations/claude" },
+          { label: "Canva", path: "/integrations/canva" },
           { label: "API Keys", path: "/integrations/api" },
         ],
       },

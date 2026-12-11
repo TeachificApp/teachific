@@ -16,7 +16,8 @@ import { z } from "zod";
 import { eq, and, desc, sql } from "drizzle-orm";
 import { protectedProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
-import { zapierWebhooks, zapierWebhookLogs, orgMembers, organizations, orgSubscriptions } from "../drizzle/schema";
+import { zapierWebhooks, zapierWebhookLogs, orgSubscriptions } from "../drizzle/schema";
+import { requireIntegrationSchool } from "./lib/integrations/scope";
 import type { PlanTier } from "../shared/tierLimits";
 import crypto from "crypto";
 
@@ -27,59 +28,80 @@ export const ZAPIER_EVENT_TYPES = [
   "form_submitted",
   "new_order",
   "new_member",
+  "lesson_completed",
 ] as const;
 export type ZapierEventType = (typeof ZAPIER_EVENT_TYPES)[number];
 
 // ─── Tier gate: Builder and above ─────────────────────────────────────────────
 const ALLOWED_TIERS: PlanTier[] = ["builder", "pro", "enterprise"];
 
-async function getOrgContextForZapier(userId: number, userRole?: string) {
-  const db = await getDb();
-  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-
-  // Platform owners/admins bypass all tier checks
-  const isPlatformAdmin = userRole === "site_owner" || userRole === "site_admin";
-
-  const rows = await db
-    .select({
-      orgId: orgMembers.orgId,
-      role: orgMembers.role,
-      orgName: organizations.name,
-    })
-    .from(orgMembers)
-    .innerJoin(organizations, eq(organizations.id, orgMembers.orgId))
-    .where(eq(orgMembers.userId, userId))
-    .limit(1);
-
-  const orgCtx = rows[0];
-  if (!orgCtx) throw new TRPCError({ code: "FORBIDDEN", message: "No organization found" });
-
-  // Platform admins skip role and tier checks
-  if (isPlatformAdmin) {
-    return { ...orgCtx, tier: "enterprise" as PlanTier };
-  }
-
-  // Must be org_admin or org_super_admin
-  if (orgCtx.role !== "org_admin" && orgCtx.role !== "org_super_admin") {
-    throw new TRPCError({ code: "FORBIDDEN", message: "Only org admins can manage Zapier integrations" });
-  }
-
-  // Check plan tier
-  const [sub] = await db
-    .select({ plan: orgSubscriptions.plan })
-    .from(orgSubscriptions)
-    .where(eq(orgSubscriptions.orgId, orgCtx.orgId))
-    .limit(1);
-
-  const tier = (sub?.plan as PlanTier) ?? "free";
-  if (!ALLOWED_TIERS.includes(tier)) {
+/**
+ * Zapier settings always belong to one school: the school selected in the app
+ * (orgId from the client) or the user's active school. The user must administer it.
+ */
+async function getOrgContextForZapier(user: { id: number; role: string }, orgIdHint?: number | null) {
+  const { orgId, org } = await requireIntegrationSchool(user, orgIdHint);
+  const tier = await zapierTierForSchool(orgId);
+  const isPlatformAdmin = user.role === "site_owner" || user.role === "site_admin";
+  if (!isPlatformAdmin && !ALLOWED_TIERS.includes(tier)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Zapier integration requires Builder plan or above. Please upgrade your subscription.",
     });
   }
+  return { orgId, orgName: org.name, tier };
+}
 
-  return { ...orgCtx, tier };
+export async function zapierTierForSchool(orgId: number): Promise<PlanTier> {
+  const db = await getDb();
+  if (!db) return "free";
+  const [sub] = await db
+    .select({ plan: orgSubscriptions.plan, status: orgSubscriptions.status })
+    .from(orgSubscriptions)
+    .where(eq(orgSubscriptions.orgId, orgId))
+    .limit(1);
+  if (!sub || sub.status === "cancelled" || sub.status === "unpaid") return "free";
+  return (sub.plan as PlanTier) ?? "free";
+}
+
+export function zapierAllowedForTier(tier: PlanTier) {
+  return ALLOWED_TIERS.includes(tier);
+}
+
+/**
+ * School events (deduplicated by the email automation engine) also drive Zapier.
+ * Paths that already dispatch directly are skipped so a Zap never fires twice.
+ */
+export async function dispatchZapierEventFromWorkflow(event: {
+  orgId: number;
+  eventType: string;
+  sourceType: string;
+  sourceId: number;
+  recipientEmail?: string | null;
+  recipientName?: string | null;
+  recipientUserId?: number | null;
+  payload?: Record<string, unknown>;
+}) {
+  const map: Record<string, ZapierEventType | undefined> = {
+    course_enrolled: event.sourceType === "course_enrollment" ? undefined : "new_enrollment",
+    course_completed: "course_completed",
+    lesson_completed: "lesson_completed",
+    purchase_completed: event.sourceType === "stripe_course_checkout" ? undefined : "new_order",
+  };
+  const zapierEvent = map[event.eventType];
+  if (!zapierEvent) return;
+  const p = event.payload ?? {};
+  const snake: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(p)) snake[key.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`)] = value;
+  await dispatchZapierEvent(event.orgId, zapierEvent, {
+    ...snake,
+    user_id: event.recipientUserId ?? null,
+    user_email: event.recipientEmail ?? "",
+    user_name: event.recipientName ?? "",
+    org_id: event.orgId,
+    source: event.sourceType,
+    occurred_at: new Date().toISOString(),
+  });
 }
 
 // ─── Webhook dispatch helper (called from event sources) ──────────────────────
@@ -128,7 +150,7 @@ async function fireWebhook(
   const body = JSON.stringify(payload);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    "User-Agent": "Teachific-Zapier/1.0",
+    "User-Agent": "Course360-Zapier/1.0",
   };
 
   // Add HMAC signature if secret is configured
@@ -138,6 +160,7 @@ async function fireWebhook(
       .update(body)
       .digest("hex");
     headers["X-Teachific-Signature"] = signature;
+    headers["X-Course360-Signature"] = signature;
   }
 
   let responseStatus = 0;
@@ -195,8 +218,8 @@ export const zapierRouter = router({
    */
   list: protectedProcedure
     .input(z.object({ orgId: z.number().optional() }).optional())
-    .query(async ({ ctx }) => {
-      const orgCtx = await getOrgContextForZapier(ctx.user.id, ctx.user.role);
+    .query(async ({ ctx, input }) => {
+      const orgCtx = await getOrgContextForZapier(ctx.user, input?.orgId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -258,7 +281,7 @@ export const zapierRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const orgCtx = await getOrgContextForZapier(ctx.user.id, ctx.user.role);
+      const orgCtx = await getOrgContextForZapier(ctx.user, input?.orgId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -292,7 +315,7 @@ export const zapierRouter = router({
   toggle: protectedProcedure
     .input(z.object({ id: z.number(), orgId: z.number().optional() }))
     .mutation(async ({ ctx, input }) => {
-      const orgCtx = await getOrgContextForZapier(ctx.user.id, ctx.user.role);
+      const orgCtx = await getOrgContextForZapier(ctx.user, input?.orgId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -320,7 +343,7 @@ export const zapierRouter = router({
   delete: protectedProcedure
     .input(z.object({ id: z.number(), orgId: z.number().optional() }))
     .mutation(async ({ ctx, input }) => {
-      const orgCtx = await getOrgContextForZapier(ctx.user.id, ctx.user.role);
+      const orgCtx = await getOrgContextForZapier(ctx.user, input?.orgId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -352,7 +375,7 @@ export const zapierRouter = router({
   test: protectedProcedure
     .input(z.object({ id: z.number(), orgId: z.number().optional() }))
     .mutation(async ({ ctx, input }) => {
-      const orgCtx = await getOrgContextForZapier(ctx.user.id, ctx.user.role);
+      const orgCtx = await getOrgContextForZapier(ctx.user, input?.orgId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -374,7 +397,7 @@ export const zapierRouter = router({
       const body = JSON.stringify(testPayload);
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
-        "User-Agent": "Teachific-Zapier/1.0",
+        "User-Agent": "Course360-Zapier/1.0",
       };
 
       if (webhook.secret) {
@@ -383,6 +406,8 @@ export const zapierRouter = router({
           .update(body)
           .digest("hex");
         headers["X-Teachific-Signature"] = signature;
+        headers["X-Course360-Signature"] = signature;
+    headers["X-Course360-Signature"] = signature;
       }
 
       let status = 0;
@@ -426,7 +451,7 @@ export const zapierRouter = router({
   logs: protectedProcedure
     .input(z.object({ orgId: z.number().optional(), webhookId: z.number().optional(), limit: z.number().min(1).max(100).default(20) }).optional())
     .query(async ({ ctx, input }) => {
-      const orgCtx = await getOrgContextForZapier(ctx.user.id, ctx.user.role);
+      const orgCtx = await getOrgContextForZapier(ctx.user, input?.orgId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -473,6 +498,7 @@ export const zapierRouter = router({
     .input(
       z.object({
         id: z.number(),
+        orgId: z.number().optional(),
         name: z.string().min(1).max(255).optional(),
         webhookUrl: z.string().url().max(2000).optional(),
         eventType: z.enum(ZAPIER_EVENT_TYPES).optional(),
@@ -481,7 +507,7 @@ export const zapierRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const orgCtx = await getOrgContextForZapier(ctx.user.id, ctx.user.role);
+      const orgCtx = await getOrgContextForZapier(ctx.user, input?.orgId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -492,7 +518,7 @@ export const zapierRouter = router({
         .limit(1);
       if (!webhook) throw new TRPCError({ code: "NOT_FOUND" });
 
-      const { id, ...updates } = input;
+      const { id, orgId: _orgId, ...updates } = input;
       await db
         .update(zapierWebhooks)
         .set(updates)
@@ -503,7 +529,7 @@ export const zapierRouter = router({
 });
 
 // ─── Test payload generators ──────────────────────────────────────────────────
-function getTestPayloadForEvent(eventType: ZapierEventType): Record<string, unknown> {
+export function getTestPayloadForEvent(eventType: ZapierEventType): Record<string, unknown> {
   switch (eventType) {
     case "new_enrollment":
       return {
@@ -556,6 +582,17 @@ function getTestPayloadForEvent(eventType: ZapierEventType): Record<string, unkn
         user_name: "Alex Johnson",
         role: "member",
         joined_at: new Date().toISOString(),
+      };
+    case "lesson_completed":
+      return {
+        user_id: 100,
+        user_email: "learner@example.com",
+        user_name: "Jane Doe",
+        course_id: 42,
+        course_slug: "introduction-to-scorm",
+        lesson_id: 7,
+        lesson_title: "Getting started",
+        occurred_at: new Date().toISOString(),
       };
     default:
       return { message: "Test event" };

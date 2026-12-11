@@ -94,6 +94,8 @@ export async function emitEmailWorkflowEvent(input: {
     const [created] = await db.insert(emailWorkflowEvents).values({ orgId: input.orgId, eventType: input.eventType, sourceType: input.sourceType, sourceId: input.sourceId, recipientEmail: email, recipientName: input.recipientName ?? null, recipientUserId: input.recipientUserId ?? null, payload: input.payload ?? {}, idempotencyKey: input.idempotencyKey });
     eventId = Number((created as any).insertId);
   } catch { return { accepted: false, reason: "duplicate" as const }; }
+  // The same (deduplicated) school events drive the school's Zapier triggers.
+  import("../zapierRouter").then(({ dispatchZapierEventFromWorkflow }) => dispatchZapierEventFromWorkflow({ ...input, recipientEmail: email })).catch(() => {});
   const workflows = await db.select().from(emailWorkflows).where(and(or(eq(emailWorkflows.orgId, input.orgId), eq(emailWorkflows.isPlatformWide, true)), eq(emailWorkflows.triggerType, input.eventType), eq(emailWorkflows.isActive, true)));
   let queued = 0;
   for (const workflow of workflows) {
