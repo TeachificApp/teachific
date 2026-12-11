@@ -20,7 +20,7 @@ import { getStripe, PLAN_LIMITS, PlanTier } from "./stripePlans";
 import { getOrgSubscription } from "./lmsDb";
 import { getDb, requireOrgAdmin } from "./db";
 import { protectCourse360LaunchSchoolCommerceSetting, openCourse360LaunchSchoolCommerceSetting, course360LaunchSchoolCommerceGatewayStatus } from "./lib/course360LaunchSchoolCommerceGateway";
-import { provisionCourse360SchoolStripeEndpoint } from "./lib/course360SchoolStripeGateway";
+import { ensureCourse360ConnectSchoolEndpoint, provisionCourse360SchoolStripeEndpoint } from "./lib/course360SchoolStripeGateway";
 import Stripe from "stripe";
 import { lmsCheckoutLearnerRouter } from "./routers/lmsCheckoutRouter";
 import { lmsCourses } from "../drizzle/schema";
@@ -195,6 +195,12 @@ export const teachificPayRouter = router({
         .update(organizations)
         .set({ stripeConnectStatus: status })
         .where(eq(organizations.id, input.orgId));
+      if (status === "active") {
+        // Register the school for checkout on the shared Connect webhook so it can sell right away.
+        await ensureCourse360ConnectSchoolEndpoint(dbSync, { ...org, stripeConnectStatus: status }).catch((error: any) => {
+          console.warn("[TeachificPay] Could not register Connect school endpoint", input.orgId, error?.message ?? error);
+        });
+      }
 
       return { status, chargesEnabled: account.charges_enabled, payoutsEnabled: account.payouts_enabled };
     }),

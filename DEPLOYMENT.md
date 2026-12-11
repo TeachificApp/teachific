@@ -119,6 +119,8 @@ If the `AWS_*` variables are not set, the app falls back to the existing `CF_R2_
 | `STRIPE_SECRET_KEY` | Your Stripe secret key (`sk_live_...`) |
 | `VITE_STRIPE_PUBLISHABLE_KEY` | Your Stripe publishable key (`pk_live_...`) |
 | `STRIPE_WEBHOOK_SECRET` | From Stripe Dashboard → Webhooks |
+| `COURSE360_SCHOOL_GATEWAY_ENCRYPTION_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts each school's Stripe details. Never change it once set. |
+| `COURSE360_CONNECT_WEBHOOK_SECRET` | Signing secret of the **Connect** webhook (see Step 6b). Lets schools on Stripe Connect sell. |
 
 ### Required — Email (SendGrid)
 | Variable | Value |
@@ -175,6 +177,27 @@ Or connect to Railway's MySQL and paste the contents of each file in sequence.
    - `invoice.paid`
    - `invoice.payment_failed`
 5. Copy the **Signing secret** and set it as `STRIPE_WEBHOOK_SECRET` in Railway.
+
+### Step 6b — Connect webhook for schools' own payments
+
+Schools that connect Stripe (Settings → Payments) are paid directly into their own Stripe account.
+Their payment events reach Course360 through one platform-level Connect webhook:
+
+1. In Stripe Dashboard → **Developers** → **Webhooks**, click **Add endpoint** and choose
+   **Events on Connected accounts**.
+2. URL: `https://course360.app/api/webhooks/stripe/school-connect`
+3. Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+   `checkout.session.async_payment_failed`, `checkout.session.expired`,
+   `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,
+   `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`, `invoice.payment_failed`,
+   `charge.refunded`, `refund.created`, `refund.updated`,
+   `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`.
+4. Copy its **Signing secret** into `COURSE360_CONNECT_WEBHOOK_SECRET` in Railway.
+
+Each school is registered for checkout automatically the first time it sells (or when it refreshes
+its Stripe status) once Stripe reports its account can take charges. Access rules on a school's sales:
+subscription cancelled or unpaid → access ends at the paid-through date; full refund → access removed;
+chargeback opened → access suspended (restored if the school wins); partial refund → access kept.
 
 ---
 
