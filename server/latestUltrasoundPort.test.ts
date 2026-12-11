@@ -4337,7 +4337,8 @@ describe("latest Ultrasound-App learning feature port", () => {
 
   it("resolves digital download analytics and bundle creation from the active organization", () => {
     const downloadsRouterSource = readFileSync(new URL("./routers/downloadsRouter.ts", import.meta.url), "utf8");
-    expect(downloadsRouterSource).toContain('const orgId = isPlatformAdmin(ctx.user.role) ? null : activeOrgId;');
+    expect(downloadsRouterSource).toContain('const orgId = activeOrgId;');
+    expect(downloadsRouterSource).not.toContain('isPlatformAdmin(ctx.user.role) ? null : activeOrgId');
     expect(downloadsRouterSource).toContain('await Promise.all(productIds.map((productId) => assertProductAccess(ctx, productId)));');
     expect(downloadsRouterSource).toContain('values({ ...bundleData, slug, orgId })');
   });
