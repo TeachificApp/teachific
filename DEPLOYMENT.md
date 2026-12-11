@@ -108,7 +108,11 @@ If the `AWS_*` variables are not set, the app falls back to the existing `CF_R2_
 ### Optional — Owner alerts, maps and cron
 | Variable | Value |
 |---|---|
-| `OWNER_NOTIFICATION_EMAIL` | Where platform alerts (new purchases, disputes, etc.) are emailed. Defaults to the site owner account's email. |
+| `OWNER_NOTIFICATION_EMAIL` | Owner address for platform alerts (signups, free trials, new schools, orders, enrollments, certificates, leads, sign-ins, disputes …). Comma-separated list allowed. Defaults to the site owner account's email. |
+| `PLATFORM_ADMIN_EMAIL` | Admin address that gets every platform alert too. Comma-separated list allowed. Defaults to `admin@course360.app`. |
+| `ADMIN_ACTIVITY_ALERTS` | Set to `off` to stop the activity alert emails. |
+| `ADMIN_ACTIVITY_ALERTS_SKIP` | Comma-separated kinds to leave out, e.g. `logins,contacts` (kinds are the `key`s in `server/_core/adminActivityAlerts.ts`). |
+| `ADMIN_ACTIVITY_ALERTS_GROUP_AFTER` | More than this many events of one kind in a minute arrive as one summary email (default 5). Signups are always one email each. |
 | `VITE_GOOGLE_MAPS_API_KEY` | Google Maps JavaScript API key (build-time variable) for map blocks |
 | `COURSE360_CRON_SECRET` | 24+ character secret. Lets an external cron call `/api/scheduled/*` with `Authorization: Bearer <secret>` (SCORM extract/health jobs). Scheduled emails do not need it. |
 | `COURSE360_SCHEDULER_DISABLED` | Set to `true` only if you run more than one replica and want the scheduler on just one. |

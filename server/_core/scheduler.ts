@@ -4,7 +4,8 @@
  * Every minute it looks for:
  *  - email campaigns with status "scheduled" whose scheduledAt has passed
  *  - email workflow steps with status "scheduled" whose dueAt has passed
- * and runs the existing send functions. Both send functions re-check status and
+ * and runs the existing send functions. It also emails the owner and platform
+ * admin about new platform activity (see ./adminActivityAlerts). Both send functions re-check status and
  * claim the row before sending, so a duplicate tick (or a second replica) does
  * not send twice.
  *
@@ -22,7 +23,7 @@ let timer: NodeJS.Timeout | undefined;
 export async function runSchedulerTick(now = new Date()) {
   if (running) return { skipped: true as const };
   running = true;
-  const result = { campaigns: 0, workflowSteps: 0, errors: 0 };
+  const result = { campaigns: 0, workflowSteps: 0, activityAlerts: 0, errors: 0 };
   try {
     const db = await getDb();
     if (!db) return result;
@@ -54,6 +55,14 @@ export async function runSchedulerTick(now = new Date()) {
         catch (error) { result.errors++; console.error(`[Scheduler] Workflow step ${id} failed:`, error instanceof Error ? error.message : error); }
       }
     }
+
+    try {
+      const { runAdminActivityAlerts } = await import("./adminActivityAlerts");
+      result.activityAlerts = (await runAdminActivityAlerts()).events;
+    } catch (error) {
+      result.errors++;
+      console.error("[Scheduler] Activity alerts failed:", error instanceof Error ? error.message : error);
+    }
   } catch (error) {
     result.errors++;
     console.error("[Scheduler] Tick failed:", error instanceof Error ? error.message : error);
@@ -67,7 +76,7 @@ export function startScheduler() {
   if (timer || process.env.COURSE360_SCHEDULER_DISABLED === "true" || process.env.NODE_ENV === "test") return;
   timer = setInterval(() => { void runSchedulerTick(); }, TICK_MS);
   timer.unref?.();
-  console.log("[Scheduler] Started (email campaigns and workflow steps, every 60s).");
+  console.log("[Scheduler] Started (email campaigns, workflow steps and admin activity alerts, every 60s).");
 }
 
 export function stopScheduler() {
