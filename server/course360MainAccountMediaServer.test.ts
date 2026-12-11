@@ -7,10 +7,10 @@ const fixture = vi.hoisted(() => ({
   user: { id: 101, role: "org_admin", email: "same@example.test" } as any,
   persistedRole: "org_admin" as string | null,
   membership: { userId: 101, orgId: 7, role: "org_admin" } as any,
-  getDb: vi.fn(), getOrgMember: vi.fn(), getUserById: vi.fn(), storagePut: vi.fn(), storagePutStream: vi.fn(),
+  getDb: vi.fn(), getOrgMember: vi.fn(), getUserById: vi.fn(), getOrgIdForUserWithFallback: vi.fn(), storagePut: vi.fn(), storagePutStream: vi.fn(),
   provider: vi.fn(() => { throw new Error("Provider forbidden in media tests"); }),
 }));
-vi.mock("./db", () => ({ getDb: fixture.getDb, getOrgMember: fixture.getOrgMember, getUserById: fixture.getUserById }));
+vi.mock("./db", () => ({ getDb: fixture.getDb, getOrgMember: fixture.getOrgMember, getUserById: fixture.getUserById, getOrgIdForUserWithFallback: fixture.getOrgIdForUserWithFallback }));
 vi.mock("./storage", () => ({ storagePut: fixture.storagePut, storagePutStream: fixture.storagePutStream }));
 vi.mock("./authHelper", () => ({ authenticateRequest: vi.fn(async () => fixture.user) }));
 vi.mock("./_core/llm", () => ({ invokeLLM: fixture.provider }));
@@ -101,6 +101,12 @@ beforeEach(() => {
   fixture.getDb.mockImplementation(async () => fixture.db);
   fixture.getUserById.mockImplementation(async userId => fixture.persistedRole === null ? undefined : { id: userId, role: fixture.persistedRole });
   fixture.getOrgMember.mockImplementation(async (orgId, userId) => fixture.membership?.orgId === orgId && fixture.membership?.userId === userId ? fixture.membership : undefined);
+  // Membership fallback for school admins with no saved selection: own active-school membership only.
+  fixture.getOrgIdForUserWithFallback.mockImplementation(async userId => {
+    const m = fixture.membership;
+    if (!m || m.userId !== userId) return null;
+    return fixture.db.rows.get(organizations)?.some((org: any) => org.id === m.orgId && org.isActive) ? m.orgId : null;
+  });
   fixture.storagePut.mockResolvedValue({ url: "https://cdn.test/mock-new.png" });
   fixture.storagePutStream.mockResolvedValue({ url: "https://cdn.test/historical.mp4" });
   vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Network forbidden in media tests"); }));
@@ -114,10 +120,15 @@ describe("Course360 main-account media server isolation", () => {
     fixture.db.rows.get(organizations)[0].isActive = false;
     expect(await getActiveOrgIdForUser(101)).toBeNull();
   });
-  it("rejects all media procedures with no persisted selection rather than falling back", async () => {
+  it("with no persisted selection, uses only the school admin's own membership", async () => {
     fixture.db.rows.set(userActiveOrg, []);
+    expect(await caller().list({ orgId: 7 })).toMatchObject({ total: 1, items: [{ id: 44 }] });
+    await expect(caller().list({ orgId: 8 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    fixture.membership = { userId: 101, orgId: 7, role: "member" };
     for (const request of mediaRequests()) await expect(request()).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(fixture.getOrgMember).not.toHaveBeenCalled(); expectNoWrites();
+    fixture.membership = null;
+    for (const request of mediaRequests()) await expect(request()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expectNoWrites();
   });
   it.each(["site_owner", "site_admin", "admin", "member"])("does not grant school media through a stale session role %s", async role => {
     fixture.user.role = role; fixture.membership = null;
@@ -205,15 +216,20 @@ describe("Course360 main-account media server isolation", () => {
 });
 
 describe("Course360 main-account multipart media handlers", () => {
+  it("stores a school admin's upload under their own school when no selection is saved", async () => {
+    fixture.db.rows.set(userActiveOrg, []);
+    const response = await multipart("/", {});
+    expect(response.code).toBe(200); expect(response.payload.key).toMatch(/^org-7\/media\//);
+  });
   it("stores new upload under persisted school prefix and normalizes folder as an object-key segment", async () => {
     const response = await multipart("/", { orgId: "7", folder: "Course Images / Banners" });
     expect(response.code).toBe(200); expect(response.payload.key).toMatch(/^org-7\/course-images-banners\//);
     expect(fixture.storagePutStream).toHaveBeenCalledWith(response.payload.key, "/mock/no-file-read", "image/png");
   });
   it.each(["/", "/replace"] as const)("denies no selection, foreign hint and missing membership for %s", async path => {
-    fixture.db.rows.set(userActiveOrg, []);
+    fixture.db.rows.set(userActiveOrg, []); fixture.membership = null;
     expect((await multipart(path, { mediaItemId: "44" })).code).toBe(403);
-    fixture.db.rows.set(userActiveOrg, [{ userId: 101, orgId: 7 }]);
+    fixture.db.rows.set(userActiveOrg, [{ userId: 101, orgId: 7 }]); fixture.membership = { userId: 101, orgId: 7, role: "org_admin" };
     expect((await multipart(path, { mediaItemId: "44", orgId: "8" })).code).toBe(403);
     fixture.membership = null; fixture.user.role = "site_owner";
     expect((await multipart(path, { mediaItemId: "44" })).code).toBe(403); expectNoWrites();
