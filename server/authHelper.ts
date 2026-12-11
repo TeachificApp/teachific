@@ -7,7 +7,7 @@ import type { Request } from "express";
 import type { User } from "../drizzle/schema";
 import { sdk } from "./_core/sdk";
 import { getUserById } from "./db";
-import { verifySessionToken } from "./_core/context";
+import { verifySessionToken, resolveTeachificSession as resolveCourse360Session } from "./_core/context";
 
 /** Parse a single named cookie from the Cookie header */
 function parseCookie(cookieHeader: string | undefined, name: string): string | null {
@@ -41,6 +41,13 @@ async function resolveTeachificSession(cookieHeader: string | undefined): Promis
  * Returns the authenticated User or null if neither method succeeds.
  */
 export async function authenticateRequest(req: Request): Promise<(User & { impersonatedBy?: string }) | null> {
+  // Same order as the tRPC context (server/_core/context.ts): current Course360
+  // sessions ("c360s1." tokens and verified legacy tokens) first. Without this,
+  // REST endpoints such as /api/media-upload answered "Unauthorized" for users
+  // whom every tRPC call accepted.
+  const current = await resolveCourse360Session(req.headers.cookie);
+  if (current) return current;
+
   // Try Manus OAuth first
   try {
     const user = await sdk.authenticateRequest(req);

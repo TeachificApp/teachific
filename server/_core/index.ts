@@ -295,6 +295,18 @@ async function startServer() {
     console.log(`Server running on http://${host}:${port}/`);
   });
 
+  // Keep the database schema in step with drizzle/schema.ts: create missing tables and
+  // add missing columns (never drops or changes anything). Set COURSE360_SCHEMA_SYNC=off to skip.
+  if (process.env.DATABASE_URL && process.env.COURSE360_SCHEMA_SYNC?.trim().toLowerCase() !== "off") {
+    try {
+      const { runSchemaSyncOnly } = await import("../lib/manusSqlImport");
+      const { report } = await runSchemaSyncOnly({ databaseUrl: process.env.DATABASE_URL });
+      for (const line of report.split("\n")) if (line.trim()) console.log(`[SchemaSync] ${line}`);
+    } catch (err: any) {
+      console.error("[SchemaSync] Failed:", err?.message ?? err);
+    }
+  }
+
   // Scheduled email campaigns and workflow steps (replaces the Manus heartbeat service).
   const { startScheduler } = await import("./scheduler");
   startScheduler();
