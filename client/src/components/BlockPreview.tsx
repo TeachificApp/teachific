@@ -23,6 +23,7 @@ import { RemainingSeatsBlock } from "@/components/RemainingSeatsBlock";
 import { Course360BlockVisibilityRender, Course360BlockVisibilityRenderContext } from "@/components/Course360BlockVisibilityIntegration";
 import { Course360LandingReviewSamples } from "@/components/Course360LandingReviewSamples";
 import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
+import { CustomVideoPlayer, DEFAULT_PLAYER_COLOR } from "@/components/CustomVideoPlayer";
 
 /**
  * Wraps an image element with the correct click action based on the CTAActionPicker behavior.
@@ -123,9 +124,9 @@ export const CC = ({ children, className = "", ...rest }: React.HTMLAttributes<H
   <div className={`max-w-5xl mx-auto px-4 sm:px-6 ${className}`.trim()} {...rest}>{children}</div>
 );
 
-export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnroll, onCheckoutPage }: { block: Block; coursePrice?: number; courseTitle?: string; courseId?: number; onEnroll?: (...args: any[]) => void; onCheckoutPage?: (...args: any[]) => void }) {
+export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnroll, onCheckoutPage, playerColor }: { block: Block; coursePrice?: number; courseTitle?: string; courseId?: number; onEnroll?: (...args: any[]) => void; onCheckoutPage?: (...args: any[]) => void; /** Course video player color, used when a video block has no color of its own */ playerColor?: string | null }) {
   const visibilityRenderBlock = React.useContext(Course360BlockVisibilityRenderContext);
-  if (visibilityRenderBlock !== block) return <Course360BlockVisibilityRender block={block}><BlockPreview block={block} coursePrice={coursePrice} courseTitle={courseTitle} courseId={courseId} onEnroll={onEnroll} onCheckoutPage={onCheckoutPage} /></Course360BlockVisibilityRender>;
+  if (visibilityRenderBlock !== block) return <Course360BlockVisibilityRender block={block}><BlockPreview block={block} coursePrice={coursePrice} courseTitle={courseTitle} courseId={courseId} onEnroll={onEnroll} onCheckoutPage={onCheckoutPage} playerColor={playerColor} /></Course360BlockVisibilityRender>;
   const { user } = useAuth();
   const d = block.data ?? {};
   // Pre-compute pass-through URL for url_embed blocks (hooks must be at top level, not inside switch)
@@ -271,7 +272,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     }
     case "video": {
       const isDirectVideo = d.embedUrl && /\.(mp4|webm|ogg|mov)([?#]|$)/i.test(d.embedUrl);
-      const videoAccent = d.accentColor ?? "#189aa1";
+      const videoAccent = d.accentColor || playerColor || DEFAULT_PLAYER_COLOR;
       const containerStyle: React.CSSProperties = { maxWidth: d.maxWidth ?? "100%", height: d.height || undefined, paddingBottom: d.height ? undefined : (isDirectVideo ? undefined : "56.25%"), borderRadius: d.borderRadius ? `${d.borderRadius}px` : "0.5rem", border: d.borderWidth ? `${d.borderWidth}px ${d.borderStyle || "solid"} ${d.borderColor || "#e5e7eb"}` : undefined };
       const videoId = `aaus-vid-${block.id ?? 'v'}`;
       const trimStart = d.trimStart ?? 0;
@@ -281,7 +282,21 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       return (
         <div className="py-4 sm:py-6"><CC>
           {d.embedUrl ? (
-            isDirectVideo ? (
+            isDirectVideo && d.controls !== false ? (
+              // Hosted video files get the branded player (big play button, themed controls)
+              <div className="mx-auto overflow-hidden shadow" style={{ ...containerStyle, aspectRatio: d.height ? undefined : "16 / 9" }}>
+                <CustomVideoPlayer
+                  key={trimmedEmbedUrl}
+                  src={trimmedEmbedUrl}
+                  playerColor={videoAccent}
+                  autoPlay={d.autoplay ?? false}
+                  muted={d.muted ?? (d.autoplay ? true : false)}
+                  loop={d.loop ?? false}
+                  title={d.caption || "Video"}
+                  className="w-full h-full"
+                />
+              </div>
+            ) : isDirectVideo ? (
               <div className="mx-auto overflow-hidden shadow" style={containerStyle}>
                 <style>{`.${videoId} { accent-color: ${videoAccent}; } .${videoId}::-webkit-media-controls-play-button { filter: none; } .${videoId}::-webkit-media-controls-timeline { accent-color: ${videoAccent}; }`}</style>
                 <video
@@ -1215,7 +1230,11 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
             {d.description && <p className="text-sm text-gray-500 mb-3">{d.description}</p>}
             {isPdf && <iframe src={fileUrl} className="w-full rounded-lg border border-gray-200" style={{ height: `${d.inlineHeight ?? 600}px` }} title={fileName} />}
             {isImage && <img src={fileUrl} alt={fileName} className="max-w-full rounded-lg shadow" />}
-            {isVideo && <video src={fileUrl} controls className="w-full rounded-lg shadow" style={{ maxHeight: `${d.inlineHeight ?? 400}px` }} />}
+            {isVideo && (
+              <div className="w-full rounded-lg shadow overflow-hidden mx-auto" style={{ aspectRatio: "16 / 9", maxHeight: `${d.inlineHeight ?? 400}px`, maxWidth: `${((d.inlineHeight ?? 400) * 16) / 9}px` }}>
+                <CustomVideoPlayer src={fileUrl} playerColor={d.buttonColor || playerColor} title={fileName} className="w-full h-full" />
+              </div>
+            )}
             {isAudio && <audio src={fileUrl} controls className="w-full" />}
             {/* Always show download button in inline mode */}
             <div className="mt-3 flex justify-end">
@@ -2639,12 +2658,7 @@ function CohortClassBlockPreview({ d }: { d: Record<string, any> }) {
                 </div>
                 <div className="aspect-video bg-black">
                   {isDirectVideo(s.recordingUrl!) ? (
-                    <video
-                      src={s.recordingUrl}
-                      controls
-                      playsInline
-                      className="w-full h-full"
-                    />
+                    <CustomVideoPlayer src={s.recordingUrl!} playerColor={accent} title={s.topic || "Session recording"} className="w-full h-full" />
                   ) : (
                     <iframe
                       src={s.recordingUrl}

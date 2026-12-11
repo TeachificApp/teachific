@@ -2521,14 +2521,32 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
           <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
             <span className="text-base">🎨</span> Video Player Color
           </h3>
-          <p className="text-xs text-gray-400 mt-0.5">Sets the controls bar and play button color for media repository videos in the course player.</p>
+          <p className="text-xs text-gray-400 mt-0.5">
+            Colors the play button, progress bar and controls on uploaded videos in this course. Teal is the default.
+            {inheritOrganizationTheme && " This course uses the school theme, so videos follow the school's brand color."}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {VIDEO_PLAYER_COLOR_PRESETS.map(p => (
+            <button
+              key={p.value}
+              type="button"
+              title={p.label}
+              aria-label={`${p.label} player color`}
+              onClick={() => setPlayerColor(p.value)}
+              disabled={inheritOrganizationTheme}
+              className={`h-7 w-7 rounded-full border-2 shadow-sm transition-transform hover:scale-110 disabled:cursor-not-allowed disabled:opacity-50 ${playerColor.toLowerCase() === p.value ? "border-gray-800 ring-2 ring-offset-1 ring-gray-300" : "border-white"}`}
+              style={{ backgroundColor: p.value }}
+            />
+          ))}
         </div>
         <div className="flex items-center gap-2">
-          <input type="color" value={playerColor} onChange={e => setPlayerColor(e.target.value)} disabled={inheritOrganizationTheme} className="w-10 h-9 rounded border border-gray-300 cursor-pointer p-0.5 disabled:cursor-not-allowed" />
-          <Input value={playerColor} onChange={e => setPlayerColor(e.target.value)} disabled={inheritOrganizationTheme} placeholder="#00b4b4" className="flex-1 font-mono text-xs" maxLength={20} />
+          <input type="color" value={/^#[0-9a-f]{6}$/i.test(playerColor) ? playerColor : DEFAULT_PLAYER_COLOR} onChange={e => setPlayerColor(e.target.value)} disabled={inheritOrganizationTheme} className="w-10 h-9 rounded border border-gray-300 cursor-pointer p-0.5 disabled:cursor-not-allowed" />
+          <Input value={playerColor} onChange={e => setPlayerColor(e.target.value)} disabled={inheritOrganizationTheme} placeholder={DEFAULT_PLAYER_COLOR} className="flex-1 font-mono text-xs" maxLength={20} />
           <button onClick={() => setPlayerColor(primaryColor)} disabled={inheritOrganizationTheme} className="text-xs text-[var(--org-primary)] hover:underline whitespace-nowrap px-2 disabled:cursor-not-allowed disabled:opacity-50">Use primary</button>
+          <button onClick={() => setPlayerColor(DEFAULT_PLAYER_COLOR)} disabled={inheritOrganizationTheme} className="text-xs text-gray-500 hover:underline whitespace-nowrap px-1 disabled:cursor-not-allowed disabled:opacity-50">Reset to teal</button>
         </div>
-        <div className="rounded overflow-hidden h-8 flex items-center justify-center text-white text-xs font-semibold shadow" style={{ backgroundColor: playerColor }}>▶ Player Preview</div>
+        <VideoPlayerPreview playerColor={inheritOrganizationTheme ? "var(--org-primary, #00b4b4)" : playerColor} className="max-w-xs shadow" />
       </div>
       {/* Custom Labels */}
       <div className="border border-gray-200 rounded-lg p-4 space-y-4 bg-gray-50">
@@ -8228,6 +8246,18 @@ function TrashTab() {
 
 import { Course360CollectionVisibilityControl, Course360CollectionVisibilityBadge, Course360CollectionDirectLinks, collectionDirectoryVisibility, type CollectionDirectoryVisibility } from "@/components/Course360CollectionVisibilityControl";
 import { useCourse360CollectionScope, useCollectionDraftFence, type Course360CollectionScope } from "@/hooks/useCourse360CollectionScope";
+import { DEFAULT_PLAYER_COLOR, VideoPlayerPreview } from "@/components/CustomVideoPlayer";
+
+const VIDEO_PLAYER_COLOR_PRESETS = [
+  { label: "Teal", value: "#00b4b4" },
+  { label: "Ocean", value: "#0284c7" },
+  { label: "Indigo", value: "#4f46e5" },
+  { label: "Purple", value: "#9333ea" },
+  { label: "Rose", value: "#e11d48" },
+  { label: "Orange", value: "#ea580c" },
+  { label: "Green", value: "#16a34a" },
+  { label: "Slate", value: "#334155" },
+];
 
 // ─── Collections Tab ──────────────────────────────────────────────────────────
 // ─── Sortable Collection Row ──────────────────────────────────────────────────
