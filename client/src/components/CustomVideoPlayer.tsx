@@ -1,19 +1,16 @@
 /**
- * CustomVideoPlayer — branded HTML5 player for videos hosted by Course360.
+ * CustomVideoPlayer — branded HTML5 player for videos hosted by Course360,
+ * styled after the Thinkific player.
  *
  * Look and feel:
- *  - Large round play button in the theme color, with a soft pulsing halo
- *    before the first play and the video length shown underneath
- *  - Controls float over the video on a dark gradient instead of a solid bar
- *  - Theme-colored progress fill, scrubber knob, volume fill, active menu items
- *    and play/pause button; every other icon is white and lights up in the
- *    theme color on hover
- *  - Hover time preview over the progress bar, buffering spinner, replay state
- *  - Back/forward 10s, volume slider, playback speed, picture-in-picture,
- *    fullscreen (double-click also toggles fullscreen)
+ *  - Flat rectangular play button in the theme color, centered on the video
+ *  - Solid theme-colored control strip along the bottom: play/pause, time,
+ *    thin white progress line with a small knob, volume, settings (playback
+ *    speed) and fullscreen
+ *  - Hover time preview, buffering spinner, replay state at the end
  *  - Controls and cursor auto-hide after a few seconds while playing
  *  - Keyboard (when the player has focus): Space/K play, ←/J −10s, →/L +10s,
- *    ↑/↓ volume, M mute, F fullscreen
+ *    ↑/↓ volume, M mute, F fullscreen; double-click toggles fullscreen
  *
  * The color comes from the `playerColor` prop (any CSS color). Default teal.
  */
@@ -43,30 +40,27 @@ function formatTime(seconds: number): string {
 const PLAYER_CSS = `
 .c360-vp { container-type: inline-size; --vp-color: ${DEFAULT_PLAYER_COLOR}; }
 .c360-vp:focus-visible { outline: 3px solid var(--vp-color); outline-offset: 2px; }
-.c360-vp .vp-btn { display:flex; align-items:center; justify-content:center; width:36px; height:36px; border-radius:8px; color:#fff; flex-shrink:0; transition: background-color .15s, color .15s, transform .15s; }
-.c360-vp .vp-btn:hover { background: color-mix(in srgb, var(--vp-color) 85%, transparent); }
-.c360-vp .vp-btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
-.c360-vp .vp-btn-primary { background: var(--vp-color); }
-.c360-vp .vp-btn-primary:hover { background: color-mix(in srgb, var(--vp-color) 85%, #fff); transform: scale(1.05); }
-.c360-vp .vp-big { background: var(--vp-color); box-shadow: 0 12px 32px rgba(0,0,0,.35); transition: transform .2s ease, box-shadow .2s ease, background-color .2s; }
-.c360-vp .vp-big:hover { transform: scale(1.08); background: color-mix(in srgb, var(--vp-color) 88%, #fff); box-shadow: 0 16px 40px rgba(0,0,0,.45); }
-.c360-vp .vp-halo { position:absolute; inset:0; border-radius:9999px; background: var(--vp-color); opacity:.45; animation: c360-vp-pulse 2.2s ease-out infinite; pointer-events:none; }
-@keyframes c360-vp-pulse { 0% { transform: scale(1); opacity:.45; } 80%,100% { transform: scale(1.55); opacity:0; } }
+.c360-vp .vp-btn { display:flex; align-items:center; justify-content:center; width:34px; height:34px; color:#fff; flex-shrink:0; opacity:.92; transition: opacity .15s, background-color .15s; }
+.c360-vp .vp-btn:hover { opacity:1; background: rgba(255,255,255,.14); }
+.c360-vp .vp-btn:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.c360-vp .vp-big { background: color-mix(in srgb, var(--vp-color) 88%, transparent); transition: background-color .15s; }
+.c360-vp .vp-big:hover { background: var(--vp-color); }
 @keyframes c360-vp-spin { to { transform: rotate(360deg); } }
 .c360-vp .vp-spinner { border: 4px solid rgba(255,255,255,.25); border-top-color: var(--vp-color); border-radius:9999px; animation: c360-vp-spin .8s linear infinite; }
-.c360-vp .vp-track { height:4px; transition: height .15s; }
-.c360-vp .vp-progress:hover .vp-track, .c360-vp .vp-progress.vp-active .vp-track { height:7px; }
-.c360-vp .vp-knob { transform: translate(-50%,-50%) scale(0); transition: transform .15s; }
-.c360-vp .vp-progress:hover .vp-knob, .c360-vp .vp-progress.vp-active .vp-knob, .c360-vp .vp-progress:focus-visible .vp-knob { transform: translate(-50%,-50%) scale(1); }
+.c360-vp .vp-bar { background: var(--vp-color); }
+.c360-vp .vp-track { height:2px; transition: height .15s; }
+.c360-vp .vp-progress:hover .vp-track, .c360-vp .vp-progress.vp-active .vp-track { height:4px; }
+.c360-vp .vp-knob { transform: translate(-50%,-50%); transition: width .15s, height .15s; width:7px; height:7px; }
+.c360-vp .vp-progress:hover .vp-knob, .c360-vp .vp-progress.vp-active .vp-knob, .c360-vp .vp-progress:focus-visible .vp-knob { width:12px; height:12px; }
 .c360-vp .vp-progress:focus-visible { outline: none; }
-.c360-vp .vp-progress:focus-visible .vp-track { box-shadow: 0 0 0 2px #fff; }
+.c360-vp .vp-progress:focus-visible .vp-track { box-shadow: 0 0 0 2px rgba(255,255,255,.6); }
 .c360-vp .vp-volume { width:0; opacity:0; transition: width .2s, opacity .2s; }
-.c360-vp .vp-vol-group:hover .vp-volume, .c360-vp .vp-vol-group:focus-within .vp-volume { width:72px; opacity:1; }
-.c360-vp input.vp-range { -webkit-appearance:none; appearance:none; height:4px; border-radius:9999px; cursor:pointer; outline:none; }
-.c360-vp input.vp-range::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:12px; height:12px; border-radius:9999px; background:#fff; border:none; box-shadow:0 0 0 3px var(--vp-color); }
-.c360-vp input.vp-range::-moz-range-thumb { width:12px; height:12px; border-radius:9999px; background:#fff; border:none; box-shadow:0 0 0 3px var(--vp-color); }
-.c360-vp .vp-menu { background: rgba(17,24,39,.94); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-.c360-vp .vp-menu-item:hover { background: rgba(255,255,255,.1); }
+.c360-vp .vp-vol-group:hover .vp-volume, .c360-vp .vp-vol-group:focus-within .vp-volume { width:64px; opacity:1; }
+.c360-vp input.vp-range { -webkit-appearance:none; appearance:none; height:3px; border-radius:9999px; cursor:pointer; outline:none; }
+.c360-vp input.vp-range::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:10px; height:10px; border-radius:9999px; background:#fff; border:none; }
+.c360-vp input.vp-range::-moz-range-thumb { width:10px; height:10px; border-radius:9999px; background:#fff; border:none; }
+.c360-vp .vp-menu { background: var(--vp-color); box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.c360-vp .vp-menu-item:hover { background: rgba(255,255,255,.16); }
 .c360-vp .vp-hide-sm { display:flex; }
 @container (max-width: 420px) { .c360-vp .vp-hide-sm { display:none; } }
 `;
@@ -86,56 +80,42 @@ function usePlayerCss() {
 
 // ── SVG Icons ─────────────────────────────────────────────────────────────────
 
-const ic = { width: 20, height: 20, viewBox: "0 0 24 24" } as const;
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
+type IconSize = { size?: number | string };
 
-const PlayIcon = ({ size = 20 }: { size?: number | string }) => (
+const PlayIcon = ({ size = 18 }: IconSize) => (
   <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden>
-    <path d="M7 4.5v15a1 1 0 0 0 1.52.85l12-7.5a1 1 0 0 0 0-1.7l-12-7.5A1 1 0 0 0 7 4.5z" />
+    <path d="M6 3.5v17l15-8.5z" />
   </svg>
 );
-const PauseIcon = () => (
-  <svg {...ic} fill="currentColor" aria-hidden>
-    <rect x="6" y="4" width="4" height="16" rx="1.2" />
-    <rect x="14" y="4" width="4" height="16" rx="1.2" />
+const PauseIcon = ({ size = 18 }: IconSize) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden>
+    <rect x="5" y="4" width="5" height="16" />
+    <rect x="14" y="4" width="5" height="16" />
   </svg>
 );
-const ReplayIcon = ({ size = 20 }: { size?: number | string }) => (
-  <svg viewBox="0 0 24 24" width={size} height={size} {...stroke} strokeWidth={2.4} aria-hidden>
+const ReplayIcon = ({ size = 18 }: IconSize) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} {...stroke} strokeWidth={2.6} aria-hidden>
     <path d="M3 12a9 9 0 1 0 3-6.7" />
     <polyline points="3 3 3 9 9 9" />
   </svg>
 );
-const Back10Icon = () => (
-  <svg {...ic} {...stroke} aria-hidden>
-    <path d="M3 12a9 9 0 1 0 3-6.7" />
-    <polyline points="3 3 3 9 9 9" />
-    <text x="12.5" y="15.5" fontSize="7.5" fontWeight="700" textAnchor="middle" fill="currentColor" stroke="none" fontFamily="system-ui, sans-serif">10</text>
-  </svg>
-);
-const Fwd10Icon = () => (
-  <svg {...ic} {...stroke} aria-hidden>
-    <path d="M21 12a9 9 0 1 1-3-6.7" />
-    <polyline points="21 3 21 9 15 9" />
-    <text x="11.5" y="15.5" fontSize="7.5" fontWeight="700" textAnchor="middle" fill="currentColor" stroke="none" fontFamily="system-ui, sans-serif">10</text>
-  </svg>
-);
-const VolumeIcon = ({ level }: { level: "mute" | "low" | "high" }) => (
-  <svg {...ic} {...stroke} aria-hidden>
+const VolumeIcon = ({ level, size = 18 }: { level: "mute" | "low" | "high" } & IconSize) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} {...stroke} aria-hidden>
     <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
     {level === "mute" && (<><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></>)}
     {level !== "mute" && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
     {level === "high" && <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />}
   </svg>
 );
-const PipIcon = () => (
-  <svg {...ic} {...stroke} aria-hidden>
-    <rect x="2" y="4" width="20" height="16" rx="2" />
-    <rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" />
+const SettingsIcon = ({ size = 17 }: IconSize) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} {...stroke} aria-hidden>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12" />
   </svg>
 );
-const FullscreenIcon = ({ exit }: { exit: boolean }) => (
-  <svg {...ic} {...stroke} aria-hidden>
+const FullscreenIcon = ({ exit, size = 17 }: { exit: boolean } & IconSize) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} {...stroke} aria-hidden>
     {exit
       ? <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
       : <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />}
@@ -225,13 +205,9 @@ export function CustomVideoPlayer({
   const [seeking, setSeeking] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
   const [hoverTime, setHoverTime] = useState<{ x: number; t: number } | null>(null);
-  const [pipSupported, setPipSupported] = useState(false);
 
   menuOpenRef.current = showSettings;
 
-  useEffect(() => {
-    setPipSupported(typeof document !== "undefined" && !!(document as any).pictureInPictureEnabled);
-  }, []);
 
   // Reset when the source changes (e.g. moving to the next lesson)
   useEffect(() => {
@@ -345,7 +321,7 @@ export function CustomVideoPlayer({
     setShowSettings(false);
   }, []);
 
-  // ── Fullscreen / PiP ─────────────────────────────────────────────────────
+  // ── Fullscreen ─────────────────────────────────────────────────────
 
   const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
@@ -360,12 +336,6 @@ export function CustomVideoPlayer({
     }
   }, []);
 
-  const togglePip = useCallback(() => {
-    const v = videoRef.current as any;
-    if (!v) return;
-    if ((document as any).pictureInPictureElement) (document as any).exitPictureInPicture?.().catch(() => {});
-    else v.requestPictureInPicture?.().catch(() => {});
-  }, []);
 
   useEffect(() => {
     const handler = () => setFullscreen(document.fullscreenElement === containerRef.current);
@@ -467,7 +437,6 @@ export function CustomVideoPlayer({
   const volumeLevel: "mute" | "low" | "high" = effectiveVolume === 0 ? "mute" : effectiveVolume < 0.5 ? "low" : "high";
   const controlsVisible = controls && (showControls || !playing);
   const showBigButton = controls && (!playing || ended) && !seeking;
-  const bigSize = hasStarted ? "clamp(52px, 12cqw, 76px)" : "clamp(60px, 15cqw, 96px)";
 
   // ── Render ────────────────────────────────────────────────────────────────
 
@@ -515,183 +484,142 @@ export function CustomVideoPlayer({
 
       {controls && (
         <>
-          {/* Soft shade over the poster before the first play */}
-          <div
-            className="absolute inset-0 pointer-events-none transition-opacity duration-300"
-            style={{ background: "radial-gradient(ellipse at center, rgba(0,0,0,.05) 0%, rgba(0,0,0,.35) 100%)", opacity: hasStarted && !ended ? 0 : 1 }}
-          />
-
           {/* ── Buffering spinner ── */}
           {playing && waiting && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="vp-spinner" style={{ width: 52, height: 52 }} />
+              <div className="vp-spinner" style={{ width: 48, height: 48 }} />
             </div>
           )}
 
-          {/* ── Big centered play / replay button ── */}
+          {/* ── Big centered play / replay button: flat rectangle in the theme color ── */}
           <div
-            className="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none transition-opacity duration-200"
-            style={{ opacity: showBigButton ? 1 : 0 }}
+            className="absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity duration-200"
+            style={{ opacity: showBigButton ? 1 : 0, paddingBottom: 34 }}
           >
             <button
               type="button"
               data-controls
               tabIndex={-1}
               aria-hidden
-              className="vp-big relative rounded-full flex items-center justify-center text-white"
-              style={{ width: bigSize, height: bigSize, pointerEvents: showBigButton ? "auto" : "none" }}
+              className="vp-big relative flex items-center justify-center text-white"
+              style={{ width: "clamp(72px, 13cqw, 128px)", aspectRatio: "1.55 / 1", borderRadius: 2, pointerEvents: showBigButton ? "auto" : "none" }}
               onClick={(e) => { e.stopPropagation(); togglePlay(); }}
             >
-              {!hasStarted && <span className="vp-halo" />}
-              <span className="relative flex items-center justify-center" style={{ width: "42%", height: "42%", marginLeft: ended ? 0 : "8%" }}>
+              <span className="relative flex items-center justify-center" style={{ height: "42%", aspectRatio: "1 / 1", marginLeft: ended ? 0 : "4%" }}>
                 {ended ? <ReplayIcon size="100%" /> : <PlayIcon size="100%" />}
               </span>
             </button>
-            {!hasStarted && duration > 0 && (
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold text-white tabular-nums" style={{ background: "rgba(0,0,0,.55)" }}>
-                {formatTime(duration)}
-              </span>
-            )}
           </div>
 
-          {/* ── Controls ── */}
+          {/* ── Controls: solid strip in the theme color ── */}
           <div
             data-controls
-            className="absolute bottom-0 left-0 right-0 transition-opacity duration-300"
+            className="vp-bar absolute bottom-0 left-0 right-0 flex items-center gap-0.5 pr-1 transition-opacity duration-300"
             style={{
-              opacity: controlsVisible && hasStarted ? 1 : 0,
-              pointerEvents: controlsVisible && hasStarted ? "auto" : "none",
-              background: "linear-gradient(to top, rgba(0,0,0,.78) 0%, rgba(0,0,0,.45) 55%, rgba(0,0,0,0) 100%)",
-              paddingTop: 36,
+              height: 34,
+              opacity: controlsVisible ? 1 : 0,
+              pointerEvents: controlsVisible ? "auto" : "none",
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Progress bar */}
-            <div className="px-3">
-              <div
-                ref={progressRef}
-                className={`vp-progress relative flex items-center cursor-pointer ${seeking ? "vp-active" : ""}`}
-                style={{ height: 16, touchAction: "none" }}
-                role="slider"
-                tabIndex={0}
-                aria-label="Seek"
-                aria-valuemin={0}
-                aria-valuemax={Math.round(duration)}
-                aria-valuenow={Math.round(currentTime)}
-                aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
-                onPointerDown={onProgressPointerDown}
-                onPointerMove={onProgressPointerMove}
-                onPointerUp={onProgressPointerUp}
-                onPointerCancel={onProgressPointerUp}
-                onPointerLeave={() => setHoverTime(null)}
-                onKeyDown={onProgressKeyDown}
-              >
-                <div className="vp-track relative w-full rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.25)" }}>
-                  <div className="absolute inset-y-0 left-0" style={{ width: `${bufferedPct}%`, background: "rgba(255,255,255,.35)" }} />
-                  {hoverTime && (
-                    <div className="absolute inset-y-0 left-0" style={{ width: hoverTime.x, background: "rgba(255,255,255,.25)" }} />
-                  )}
-                  <div className="absolute inset-y-0 left-0" style={{ width: `${progressPct}%`, background: color }} />
-                </div>
+            <button type="button" className="vp-btn" onClick={togglePlay} aria-label={ended ? "Replay" : playing ? "Pause" : "Play"}>
+              {ended ? <ReplayIcon size={16} /> : playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+            </button>
+
+            <span className="text-white text-[12px] font-medium tabular-nums whitespace-nowrap px-1">
+              {hasStarted ? formatTime(currentTime) : formatTime(duration)}
+            </span>
+
+            {/* Progress line */}
+            <div
+              ref={progressRef}
+              className={`vp-progress relative flex-1 flex items-center cursor-pointer mx-2 ${seeking ? "vp-active" : ""}`}
+              style={{ height: 34, touchAction: "none" }}
+              role="slider"
+              tabIndex={0}
+              aria-label="Seek"
+              aria-valuemin={0}
+              aria-valuemax={Math.round(duration)}
+              aria-valuenow={Math.round(currentTime)}
+              aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
+              onPointerDown={onProgressPointerDown}
+              onPointerMove={onProgressPointerMove}
+              onPointerUp={onProgressPointerUp}
+              onPointerCancel={onProgressPointerUp}
+              onPointerLeave={() => setHoverTime(null)}
+              onKeyDown={onProgressKeyDown}
+            >
+              <div className="vp-track relative w-full rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,.35)" }}>
+                <div className="absolute inset-y-0 left-0" style={{ width: `${bufferedPct}%`, background: "rgba(255,255,255,.3)" }} />
+                <div className="absolute inset-y-0 left-0" style={{ width: `${progressPct}%`, background: "#fff" }} />
+              </div>
+              <div className="vp-knob absolute top-1/2 rounded-full pointer-events-none bg-white" style={{ left: `${progressPct}%` }} />
+              {hoverTime && (
                 <div
-                  className="vp-knob absolute top-1/2 rounded-full pointer-events-none"
-                  style={{ left: `${progressPct}%`, width: 14, height: 14, background: color, boxShadow: "0 0 0 2px #fff, 0 1px 4px rgba(0,0,0,.5)" }}
-                />
-                {hoverTime && (
-                  <div
-                    className="absolute bottom-full mb-2 px-2 py-0.5 rounded text-[11px] font-semibold text-white tabular-nums pointer-events-none whitespace-nowrap"
-                    style={{ left: hoverTime.x, transform: "translateX(-50%)", background: color }}
-                  >
-                    {formatTime(hoverTime.t)}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Buttons row */}
-            <div className="flex items-center gap-1 px-2 pb-2 pt-0.5">
-              <button type="button" className="vp-btn vp-btn-primary" onClick={togglePlay} aria-label={ended ? "Replay" : playing ? "Pause" : "Play"}>
-                {ended ? <ReplayIcon /> : playing ? <PauseIcon /> : <PlayIcon />}
-              </button>
-              <button type="button" className="vp-btn vp-hide-sm" onClick={() => skip(-10)} aria-label="Back 10 seconds" title="Back 10s">
-                <Back10Icon />
-              </button>
-              <button type="button" className="vp-btn vp-hide-sm" onClick={() => skip(10)} aria-label="Forward 10 seconds" title="Forward 10s">
-                <Fwd10Icon />
-              </button>
-
-              {/* Volume */}
-              <div className="vp-vol-group flex items-center">
-                <button type="button" className="vp-btn" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"}>
-                  <VolumeIcon level={volumeLevel} />
-                </button>
-                <div className="vp-volume overflow-hidden flex items-center" style={{ height: 36 }}>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={effectiveVolume}
-                    onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
-                    aria-label="Volume"
-                    className="vp-range mx-1.5"
-                    style={{ width: 60, background: `linear-gradient(to right, ${color} ${effectiveVolume * 100}%, rgba(255,255,255,.3) ${effectiveVolume * 100}%)` }}
-                  />
-                </div>
-              </div>
-
-              <span className="text-white text-xs font-medium tabular-nums whitespace-nowrap px-1.5" style={{ textShadow: "0 1px 2px rgba(0,0,0,.5)" }}>
-                {formatTime(currentTime)} <span className="opacity-60">/ {formatTime(duration)}</span>
-              </span>
-
-              <div className="flex-1" />
-
-              {/* Speed */}
-              <div className="relative">
-                {showSettings && (
-                  <div className="vp-menu absolute bottom-full right-0 mb-2 rounded-lg overflow-hidden shadow-2xl z-50 min-w-[128px] py-1" role="menu">
-                    <div className="px-3 pt-1.5 pb-1 text-white/60 text-[10px] font-semibold uppercase tracking-wider">Playback speed</div>
-                    {SPEEDS.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={s === speed}
-                        onClick={() => setPlaybackSpeed(s)}
-                        className="vp-menu-item flex items-center justify-between w-full text-left px-3 py-1.5 text-xs text-white"
-                        style={{ color: s === speed ? color : undefined, fontWeight: s === speed ? 700 : 500 }}
-                      >
-                        {s === 1 ? "Normal" : `${s}×`}
-                        {s === speed && <span aria-hidden>✓</span>}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className="vp-btn"
-                  style={{ width: "auto", padding: "0 8px" }}
-                  onClick={() => setShowSettings((p) => !p)}
-                  aria-label="Playback speed"
-                  aria-haspopup="menu"
-                  aria-expanded={showSettings}
+                  className="vp-bar absolute bottom-full mb-1 px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums pointer-events-none whitespace-nowrap"
+                  style={{ left: hoverTime.x, transform: "translateX(-50%)", borderRadius: 2 }}
                 >
-                  <span className="text-[11px] font-bold leading-none px-1.5 py-1 rounded border border-white/70 tabular-nums">
-                    {speed === 1 ? "1x" : `${speed}x`}
-                  </span>
-                </button>
-              </div>
-
-              {pipSupported && (
-                <button type="button" className="vp-btn vp-hide-sm" onClick={togglePip} aria-label="Picture in picture" title="Picture in picture">
-                  <PipIcon />
-                </button>
+                  {formatTime(hoverTime.t)}
+                </div>
               )}
+            </div>
 
-              <button type="button" className="vp-btn" onClick={toggleFullscreen} aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}>
-                <FullscreenIcon exit={fullscreen} />
+            {/* Volume */}
+            <div className="vp-vol-group vp-hide-sm flex items-center">
+              <div className="vp-volume overflow-hidden flex items-center" style={{ height: 34 }}>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={effectiveVolume}
+                  onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
+                  aria-label="Volume"
+                  className="vp-range mx-1"
+                  style={{ width: 56, background: `linear-gradient(to right, #fff ${effectiveVolume * 100}%, rgba(255,255,255,.35) ${effectiveVolume * 100}%)` }}
+                />
+              </div>
+              <button type="button" className="vp-btn" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"}>
+                <VolumeIcon level={volumeLevel} size={17} />
               </button>
             </div>
+
+            {/* Settings (playback speed) */}
+            <div className="relative">
+              {showSettings && (
+                <div className="vp-menu absolute bottom-full right-0 mb-1 overflow-hidden z-50 min-w-[128px] py-1" role="menu" style={{ borderRadius: 2 }}>
+                  <div className="px-3 pt-1.5 pb-1 text-white/75 text-[10px] font-semibold uppercase tracking-wider">Speed</div>
+                  {SPEEDS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={s === speed}
+                      onClick={() => setPlaybackSpeed(s)}
+                      className="vp-menu-item flex items-center justify-between w-full text-left px-3 py-1.5 text-xs text-white"
+                      style={{ fontWeight: s === speed ? 700 : 500 }}
+                    >
+                      {s === 1 ? "Normal" : `${s}×`}
+                      {s === speed && <span aria-hidden>✓</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                className="vp-btn"
+                onClick={() => setShowSettings((p) => !p)}
+                aria-label="Settings"
+                aria-haspopup="menu"
+                aria-expanded={showSettings}
+              >
+                <SettingsIcon />
+              </button>
+            </div>
+
+            <button type="button" className="vp-btn" onClick={toggleFullscreen} aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}>
+              <FullscreenIcon exit={fullscreen} />
+            </button>
           </div>
         </>
       )}
@@ -710,29 +638,26 @@ export function VideoPlayerPreview({ playerColor, className = "" }: { playerColo
   const color = (playerColor && playerColor.trim()) || DEFAULT_PLAYER_COLOR;
   return (
     <div
-      className={`c360-vp relative w-full overflow-hidden rounded-lg ${className}`}
+      className={`c360-vp relative w-full overflow-hidden ${className}`}
       style={{ ["--vp-color" as any]: color, aspectRatio: "16 / 9", background: "linear-gradient(135deg, #1f2937 0%, #374151 50%, #111827 100%)" }}
       aria-label="Video player preview"
       role="img"
     >
-      <div className="absolute inset-0 flex items-center justify-center">
-        <div className="vp-big relative rounded-full flex items-center justify-center text-white" style={{ width: "22%", aspectRatio: "1 / 1", maxWidth: 72 }}>
-          <span className="relative flex items-center justify-center" style={{ width: "42%", height: "42%", marginLeft: "8%" }}>
+      <div className="absolute inset-0 flex items-center justify-center" style={{ paddingBottom: 26 }}>
+        <div className="vp-big flex items-center justify-center text-white" style={{ width: "24%", aspectRatio: "1.55 / 1", borderRadius: 2 }}>
+          <span className="flex items-center justify-center" style={{ height: "42%", aspectRatio: "1 / 1", marginLeft: "4%" }}>
             <PlayIcon size="100%" />
           </span>
         </div>
       </div>
-      <div className="absolute bottom-0 left-0 right-0 px-2.5 pb-2 pt-6" style={{ background: "linear-gradient(to top, rgba(0,0,0,.78), rgba(0,0,0,0))" }}>
-        <div className="relative h-1 rounded-full mb-2" style={{ background: "rgba(255,255,255,.25)" }}>
-          <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: "38%", background: color }} />
-          <div className="absolute top-1/2 rounded-full" style={{ left: "38%", width: 10, height: 10, transform: "translate(-50%,-50%)", background: color, boxShadow: "0 0 0 2px #fff" }} />
+      <div className="vp-bar absolute bottom-0 left-0 right-0 flex items-center gap-2 px-2 text-white" style={{ height: 26 }}>
+        <PlayIcon size={12} />
+        <span className="text-[10px] font-medium tabular-nums">4:30</span>
+        <div className="relative flex-1 h-[2px] rounded-full" style={{ background: "rgba(255,255,255,.35)" }}>
+          <div className="absolute top-1/2 left-0 rounded-full bg-white" style={{ width: 6, height: 6, transform: "translate(-50%,-50%)" }} />
         </div>
-        <div className="flex items-center gap-2 text-white">
-          <span className="flex items-center justify-center rounded-md" style={{ width: 22, height: 22, background: color }}><PauseIcon /></span>
-          <span className="text-[10px] font-medium tabular-nums">1:42 <span className="opacity-60">/ 4:30</span></span>
-          <span className="flex-1" />
-          <span className="text-[9px] font-bold px-1 py-0.5 rounded border border-white/70">1x</span>
-        </div>
+        <SettingsIcon size={13} />
+        <FullscreenIcon exit={false} size={13} />
       </div>
     </div>
   );
