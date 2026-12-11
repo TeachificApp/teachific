@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { eq, desc, and, sql, gte, count } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { getDb, getOrgMember, getUserById } from "./db";
+import { getDb, getOrgIdForUserWithFallback, getOrgMember, getUserById } from "./db";
 import { storagePut } from "./storage";
 import { resolveCourse360PlatformSenderName } from "./lib/course360PlatformSenderName";
 import {
@@ -26,7 +26,17 @@ export async function getActiveOrgIdForUser(userId: number): Promise<number | nu
 }
 
 export async function requireActiveMediaOrganization(userId: number, requestedOrgId?: number): Promise<number> {
-  const orgId = await getActiveOrgIdForUser(userId);
+  let orgId = await getActiveOrgIdForUser(userId);
+  if (!orgId) {
+    // No saved school selection (common for school admins, who never switch
+    // schools): use the same membership fallback as the rest of the admin
+    // screens. Platform admins still need an explicit selection.
+    const fallbackUser = await getUserById(userId);
+    if (fallbackUser && fallbackUser.role !== "site_owner" && fallbackUser.role !== "site_admin") {
+      // An explicit school from the page is still checked for admin membership below.
+      orgId = requestedOrgId ?? await getOrgIdForUserWithFallback(userId, fallbackUser.role ?? "user");
+    }
+  }
   if (!orgId) throw new TRPCError({ code: "FORBIDDEN", message: "Select an active organization before managing media." });
   if (requestedOrgId !== undefined && requestedOrgId !== orgId) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Switch to the requested organization before managing media." });
