@@ -12,6 +12,7 @@ import { getDb, getUserById, getOrCreateAccessToken, requireOrgAdmin, isPlatform
 import {
   digitalProducts,
   digitalProductFiles,
+  digitalProductPrices,
   digitalPurchases,
   digitalDownloadEvents,
   digitalBundles,
@@ -151,6 +152,32 @@ export const downloadsPublicRouter = router({
       return p?.slug ?? null;
     }),
 });
+
+/**
+ * Checkout charges the product's active row in digital_product_prices, while the
+ * Digital Downloads admin edits digitalProducts.price / isFree. Keep exactly one
+ * active one-time price row in step with them (none when the product is free).
+ */
+async function syncDownloadPrice(db: any, productId: number, isFree: boolean | null | undefined, price: number | null | undefined) {
+  const amount = Number(price ?? 0);
+  const rows = await db.select().from(digitalProductPrices).where(eq(digitalProductPrices.productId, productId));
+  if (isFree || !Number.isFinite(amount) || amount <= 0) {
+    if (rows.some((r: any) => r.isActive)) {
+      await db.update(digitalProductPrices).set({ isActive: false }).where(eq(digitalProductPrices.productId, productId));
+    }
+    return;
+  }
+  const value = amount.toFixed(2);
+  const [keep, ...others] = [...rows.filter((r: any) => r.isActive), ...rows.filter((r: any) => !r.isActive)];
+  if (keep) {
+    await db.update(digitalProductPrices).set({ amount: value, type: "one_time", isActive: true }).where(eq(digitalProductPrices.id, keep.id));
+  } else {
+    await db.insert(digitalProductPrices).values({ productId, label: "Full access", type: "one_time", amount: value, currency: "USD", isActive: true });
+  }
+  for (const other of others) {
+    if (other.isActive) await db.update(digitalProductPrices).set({ isActive: false }).where(eq(digitalProductPrices.id, other.id));
+  }
+}
 
 // ─── Learner Router (authenticated) ─────────────────────────────────────────
 export const downloadsLearnerRouter = router({
@@ -411,6 +438,8 @@ export const downloadsAdminRouter = router({
       const orgId = await assertAdmin(ctx);
       const [result] = await db.insert(digitalProducts).values({
         ...input,
+        price: String(input.price),
+        visibility: input.status,
         slug,
         orgId,
         // fileUrl/fileKey are NOT NULL with no default in MySQL. A new product
@@ -429,6 +458,7 @@ export const downloadsAdminRouter = router({
           cause: err,
         });
       });
+      await syncDownloadPrice(db, result.id, input.isFree, input.price);
       return { id: result.id, slug };
     }),
   /** Update a digital product */
@@ -459,9 +489,16 @@ export const downloadsAdminRouter = router({
       enrollmentClosed: z.boolean().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
-      const { db } = await assertProductAccess(ctx, input.id);
-      const { id, ...data } = input;
+      const { db, product } = await assertProductAccess(ctx, input.id);
+      const { id, price, ...rest } = input;
+      const data: Record<string, unknown> = { ...rest };
+      if (price !== undefined) data.price = String(price);
+      // Checkout and the public catalog read `visibility`; the admin edits `status`.
+      if (input.status) data.visibility = input.status;
       await db.update(digitalProducts).set(data).where(eq(digitalProducts.id, id));
+      if (price !== undefined || input.isFree !== undefined) {
+        await syncDownloadPrice(db, id, input.isFree ?? product.isFree, price ?? Number(product.price ?? 0));
+      }
       return { success: true };
     }),
 
@@ -765,6 +802,7 @@ export const downloadsAdminRouter = router({
         title: newTitle,
         slug: newSlug,
         status: "draft",
+        visibility: "draft",
         downloadCount: 0,
       }).$returningId();
 

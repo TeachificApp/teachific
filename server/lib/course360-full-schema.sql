@@ -1,5 +1,5 @@
--- Full Course360 schema generated from drizzle/schema.ts with drizzle-kit generate (2026-12-10).
--- Used only by the one-time Manus import page to create missing tables and columns.
+-- Full Course360 schema generated from drizzle/schema.ts with drizzle-kit generate (2026-12-11).
+-- Used to create missing tables and columns (additive only): on every server start, and by the import page.
 -- Regenerate rather than edit by hand.
 CREATE TABLE `accreditationChecklist` (
 	`id` int AUTO_INCREMENT NOT NULL,
@@ -1735,6 +1735,23 @@ CREATE TABLE `digital_products` (
 	`purchase_terms_link2_label` varchar(255),
 	`purchase_terms_link2_url` varchar(1024),
 	`enrollment_closed` boolean NOT NULL DEFAULT false,
+	`subtitle` varchar(500),
+	`price` decimal(10,2) DEFAULT '0',
+	`isFree` boolean NOT NULL DEFAULT false,
+	`bundleOnly` boolean NOT NULL DEFAULT false,
+	`status` enum('draft','published','hidden','private','archived') NOT NULL DEFAULT 'draft',
+	`showInLibrary` boolean NOT NULL DEFAULT true,
+	`libraryOrder` int NOT NULL DEFAULT 0,
+	`downloadCount` int NOT NULL DEFAULT 0,
+	`landingHeadline` varchar(500),
+	`landingBody` longtext,
+	`landingFeatures` longtext,
+	`landingBlocks` longtext,
+	`metaTitle` varchar(255),
+	`metaDescription` text,
+	`seoTitle` varchar(255),
+	`seoDescription` text,
+	`seoImage` text,
 	`createdAt` timestamp DEFAULT (now()),
 	`updatedAt` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `digital_products_id` PRIMARY KEY(`id`)
@@ -3155,16 +3172,6 @@ CREATE TABLE `lms_collections` (
 	CONSTRAINT `lms_collections_id` PRIMARY KEY(`id`)
 );
 --> statement-breakpoint
-CREATE TABLE `lms_course_internal_tags` (
-	`id` int AUTO_INCREMENT NOT NULL,
-	`orgId` int NOT NULL,
-	`courseId` int NOT NULL,
-	`tag` varchar(50) NOT NULL,
-	`createdAt` timestamp NOT NULL DEFAULT (now()),
-	CONSTRAINT `lms_course_internal_tags_id` PRIMARY KEY(`id`),
-	CONSTRAINT `lms_course_internal_tags_course_tag` UNIQUE(`courseId`,`tag`)
-);
---> statement-breakpoint
 CREATE TABLE `lms_course_instructors` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`orgId` int NOT NULL,
@@ -3173,6 +3180,16 @@ CREATE TABLE `lms_course_instructors` (
 	`role` enum('primary','secondary') NOT NULL DEFAULT 'primary',
 	`assigned_at` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `lms_course_instructors_id` PRIMARY KEY(`id`)
+);
+--> statement-breakpoint
+CREATE TABLE `lms_course_internal_tags` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`orgId` int NOT NULL,
+	`courseId` int NOT NULL,
+	`tag` varchar(50) NOT NULL,
+	`createdAt` timestamp NOT NULL DEFAULT (now()),
+	CONSTRAINT `lms_course_internal_tags_id` PRIMARY KEY(`id`),
+	CONSTRAINT `lms_course_internal_tags_course_tag` UNIQUE(`courseId`,`tag`)
 );
 --> statement-breakpoint
 CREATE TABLE `lms_courses` (
@@ -6079,6 +6096,7 @@ CREATE INDEX `email_workflows_org_trigger_idx` ON `email_workflows` (`org_id`,`t
 CREATE INDEX `embedded_snapshot_org` ON `embedded_checkout_snapshots` (`org_id`,`purchase_id`);--> statement-breakpoint
 CREATE INDEX `groups_invite_token_idx` ON `groups` (`inviteToken`);--> statement-breakpoint
 CREATE INDEX `lesson_templates_org_created_idx` ON `lesson_templates` (`orgId`,`created_at`);--> statement-breakpoint
+CREATE INDEX `lms_course_internal_tags_org_tag` ON `lms_course_internal_tags` (`orgId`,`tag`);--> statement-breakpoint
 CREATE INDEX `lms_inline_quiz_attempts_org_course_lesson_idx` ON `lms_inline_quiz_attempts` (`orgId`,`course_id`,`lesson_id`);--> statement-breakpoint
 CREATE INDEX `lms_inline_quiz_attempts_enrollment_block_idx` ON `lms_inline_quiz_attempts` (`enrollment_id`,`quiz_block_id`);--> statement-breakpoint
 CREATE INDEX `lms_inline_quiz_responses_org_attempt_idx` ON `lms_inline_quiz_responses` (`orgId`,`attempt_id`);--> statement-breakpoint
@@ -6105,5 +6123,4 @@ CREATE INDEX `c360_guest_job_retry_idx` ON `course360_guest_jobs` (`state`,`next
 CREATE INDEX `c360_guest_proof_purchase_idx` ON `course360_guest_proofs` (`purchase_id`);--> statement-breakpoint
 CREATE INDEX `c360_guest_school_state_idx` ON `course360_guest_purchases` (`org_id`,`state`);--> statement-breakpoint
 CREATE INDEX `c360_digital_bundle_buyer_idx` ON `course360_digital_bundle_reservations` (`org_id`,`user_id`,`bundle_id`);--> statement-breakpoint
-CREATE INDEX `c360_digital_bundle_coupon_idx` ON `course360_digital_bundle_reservations` (`org_id`,`coupon_id`);--> statement-breakpoint
-CREATE INDEX `lms_course_internal_tags_org_tag` ON `lms_course_internal_tags` (`orgId`,`tag`);
+CREATE INDEX `c360_digital_bundle_coupon_idx` ON `course360_digital_bundle_reservations` (`org_id`,`coupon_id`);

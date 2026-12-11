@@ -75,6 +75,7 @@ import CustomPagesPage from "./pages/admin/CustomPagesPage";
 import DigitalProductsPage from "./pages/admin/DigitalProductsPage";
 import DigitalProductEditorPage from "./pages/admin/DigitalProductEditorPage";
 import DigitalProductSalesPage from "./pages/DigitalProductSalesPage";
+import DownloadProductPage from "./pages/DownloadProductPage";
 import DigitalDownloadsReportsPage from "./pages/admin/DigitalDownloadsReportsPage";
 import DigitalDownloadsAdminPage from "./pages/lms/DigitalDownloadsAdminPage";
 import WebinarsPage from "./pages/admin/WebinarsPage";
@@ -251,6 +252,8 @@ function BareRouter() {
         <Route path="/webinar/:slug/watch" component={WebinarWatchPage} />
         <Route path="/product/:slug" component={PublicPhysicalProductSalesPage} />
         <Route path="/products/:slug" component={PublicPhysicalProductSalesPage} />
+        <Route path="/downloads/:slug/files" component={DownloadProductPage} />
+        <Route path="/downloads/:slug" component={DownloadProductPage} />
         <Route path="/shop/:slug" component={DigitalProductSalesPage} />
         <Route path="/checkout/complete" component={CheckoutCompletePage} />
         <Route path="/checkout/:contentType/:slug" component={HostedCheckoutPage} />
@@ -775,6 +778,8 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/webinar/:slug/watch" component={WebinarWatchPage} />
         <Route path="/product/:slug" component={PublicPhysicalProductSalesPage} />
         <Route path="/products/:slug" component={PublicPhysicalProductSalesPage} />
+        <Route path="/downloads/:slug/files" component={DownloadProductPage} />
+        <Route path="/downloads/:slug" component={DownloadProductPage} />
         <Route path="/shop/:slug" component={DigitalProductSalesPage} />
         <Route path="/checkout/complete" component={CheckoutCompletePage} />
         <Route path="/forms/:orgSlug/:slug" component={FormPlayerPage} />
@@ -881,6 +886,7 @@ function Router() {
     path.startsWith("/funnel/") ||
     path.startsWith("/webinar/") ||
     path.startsWith("/shop/") ||
+    path.startsWith("/downloads/") ||
     path.startsWith("/forms/") ||
     // window.location.pathname omits the query string. Nested auth routes such
     // as /magic-link/verify must remain outside DashboardLayout so they can
