@@ -11,6 +11,7 @@
  *  - Stripe redirect or free-access grant
  */
 import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
+import { getAffiliateRef } from "@/lib/affiliateRef";
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -336,6 +337,7 @@ export default function HostedCheckoutPage() {
       pricingOptionId: selectedOptionId,
       origin: window.location.origin,
       promoCode: promoCode.trim() || undefined,
+      affiliateCode: getAffiliateRef(),
       seatCount: isTeamTier ? seatCount : undefined,
       selectedBumpIds: selectedBumpIds.size > 0 ? Array.from(selectedBumpIds) : undefined,
       termsAccepted: termsRequired ? termsAccepted : undefined,

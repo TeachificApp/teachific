@@ -11,6 +11,7 @@ import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
  * Route: /courses/:slug
  */
 import { useState, useEffect, useRef } from "react";
+import { captureAffiliateRef } from "@/lib/affiliateRef";
 import PromoCodeInput from "@/components/PromoCodeInput";
 import { Link, useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -1009,6 +1010,8 @@ export function RenderBlock({ block, course, onEnroll, onEnrollWithOption, enrol
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function CourseLanding() {
+  // Remember an affiliate's ?ref= code so it still reaches checkout after sign-in.
+  useEffect(() => { captureAffiliateRef(); }, []);
   const { slug } = useParams<{ slug: string }>();
   const [, navigate] = useLocation();
   const { user } = useAuth();

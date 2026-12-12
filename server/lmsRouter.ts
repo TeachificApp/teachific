@@ -1813,16 +1813,30 @@ export const lmsRouter = router({
       .mutation(async ({ ctx, input }) => {
         const orgId = input.orgId ?? await requireOrgId(ctx.user.id);
         await requireOrgAdmin(ctx.user.id, ctx.user.role, orgId);
+        const { assertSchoolCanUseCourseSetting } = await import("./lib/courseSettingsPlanEntitlement");
+        await assertSchoolCanUseCourseSetting(await getDb(), orgId, ctx.user.role, "affiliates");
         const code = input.code ?? nanoid(8).toUpperCase();
         return createAffiliate({ orgId, userId: input.userId ?? null, name: input.name, email: input.email, code, commissionValue: input.commissionValue ?? 20 });
       }),
     update: protectedProcedure
-      .input(z.object({ affiliateId: z.number(), data: z.record(z.string(), z.unknown()) }))
+      .input(z.object({ affiliateId: z.number(), data: z.object({
+        name: z.string().trim().min(1).max(255).optional(),
+        email: z.string().trim().email().max(320).optional(),
+        commissionType: z.enum(["percentage", "fixed"]).optional(),
+        commissionValue: z.number().min(0).max(100000).optional(),
+        isActive: z.boolean().optional(),
+      }) }))
       .mutation(async ({ input, ctx }) => {
         const { getAffiliateById } = await import("./lmsDb");
         const affiliate = await getAffiliateById(input.affiliateId);
         if (!affiliate) throw new TRPCError({ code: "NOT_FOUND", message: "Affiliate not found" });
         await requireOrgAdmin(ctx.user.id, ctx.user.role, affiliate.orgId);
+        // Only these fields can change: never the school, code or running totals.
+        const onlyDeactivating = Object.keys(input.data).length === 1 && input.data.isActive === false;
+        if (!onlyDeactivating) {
+          const { assertSchoolCanUseCourseSetting } = await import("./lib/courseSettingsPlanEntitlement");
+          await assertSchoolCanUseCourseSetting(await getDb(), affiliate.orgId, ctx.user.role, "affiliates");
+        }
         return updateAffiliate(input.affiliateId, input.data as any);
       }),
     delete: protectedProcedure

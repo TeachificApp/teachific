@@ -1,3 +1,4 @@
+import { findSchoolAffiliate } from "../lib/schoolAffiliateReferrals";
 /**
  * lmsCheckoutRouter.ts
  * Platform-hosted checkout page backend — fully polymorphic across:
@@ -659,7 +660,9 @@ export const lmsCheckoutLearnerRouter = router({
       const feePercent = gateway.gateway === "connect" ? (PLAN_LIMITS[schoolPlan?.plan as keyof typeof PLAN_LIMITS] ?? PLAN_LIMITS.free).teachificPayFeePercent : 0;
       const successUrl = `${organizationBaseUrl}/checkout/complete?session_id={CHECKOUT_SESSION_ID}&content_type=${input.contentType}&slug=${encodeURIComponent(content.slug)}`;
       const cancelUrl = `${organizationBaseUrl}/checkout/${input.contentType}/${encodeURIComponent(content.slug)}`;
-      let commonMeta: Record<string, string> = input.affiliateCode ? { affiliate_code: input.affiliateCode } : {};
+      // Only a code that belongs to an active affiliate of this school is carried to Stripe.
+      const referringAffiliate = input.affiliateCode ? await findSchoolAffiliate(db, content.orgId, input.affiliateCode) : null;
+      let commonMeta: Record<string, string> = referringAffiliate ? { affiliate_code: referringAffiliate.code } : {};
       if (checkoutTerms.required) commonMeta.terms_accepted_at = new Date().toISOString();
       // Coupon codes are organization-owned. Global Stripe promotion codes are
       // intentionally not accepted here because they bypass content targeting.
