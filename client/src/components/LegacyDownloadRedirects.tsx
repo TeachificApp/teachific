@@ -18,13 +18,13 @@ export function ShopToDownloadRedirect() {
   return <Forward to={`/downloads/${encodeURIComponent(slug)}${search ? `?${search}` : ""}`} />;
 }
 
-/** /admin/downloads[/new|/:id] -> the LMS Admin Downloads tab. */
+/** /admin/downloads[/new|/:id] -> Course Builder > Digital Downloads. */
 export function AdminDownloadsRedirect() {
   const { id } = useParams<{ id?: string }>();
   if (id === "analytics") return <Forward to="/admin/downloads/reports" />;
   const numericId = Number(id);
   const to = Number.isInteger(numericId) && numericId > 0
-    ? `/admin/lms?tab=downloads&editDownload=${numericId}`
-    : "/admin/lms?tab=downloads";
+    ? `/lms/manage/downloads?editDownload=${numericId}`
+    : "/lms/manage/downloads";
   return <Forward to={to} />;
 }

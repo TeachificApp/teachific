@@ -9760,7 +9760,7 @@ function QuestionBankAdmin() {
   });
 
   const deleteQ = trpc.questionBank.deleteQuestion.useMutation({ onSuccess: () => { refetch(); setSelectedIds(new Set()); } });
-  const bulkDelete = trpc.questionBank.bulkDeleteQuestions.useMutation({ onSuccess: () => { refetch(); setSelectedIds(new Set()); } });
+  const bulkDelete = trpc.questionBank.bulkDelete.useMutation({ onSuccess: () => { refetch(); setSelectedIds(new Set()); } });
   const bulkOrganize = trpc.questionBank.bulkOrganizeQuestions.useMutation({
     onSuccess: () => {
       refetch();

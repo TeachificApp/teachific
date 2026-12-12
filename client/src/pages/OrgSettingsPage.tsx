@@ -1581,7 +1581,7 @@ function InstructorsTab({ orgId }: { orgId?: number }) {
   const handleSave = () => {
     if (!displayName.trim()) return toast.error("Display name is required");
     if (editingId) {
-      updateInstructor.mutate({ id: editingId, orgId: orgId!, displayName, title, bio, avatarUrl, socialLinks });
+      updateInstructor.mutate({ instructorId: editingId, data: { displayName, title, bio, avatarUrl, socialLinks } });
     } else {
       createInstructor.mutate({ orgId: orgId!, displayName, title, bio, avatarUrl, socialLinks });
     }
@@ -1632,7 +1632,7 @@ function InstructorsTab({ orgId }: { orgId?: number }) {
                     <Button
                       variant="ghost" size="icon"
                       className="text-destructive hover:text-destructive"
-                      onClick={() => { if (confirm(`Remove ${inst.displayName}?`)) deleteInstructor.mutate({ id: inst.id, orgId: orgId! }); }}
+                      onClick={() => { if (confirm(`Remove ${inst.displayName}?`)) deleteInstructor.mutate({ instructorId: inst.id }); }}
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>
