@@ -212,6 +212,7 @@ import {
   getLessonsByCourse,
   getLmsAnalyticsByOrg,
   getOrgAnalyticsByGroup,
+  getOrgQuizAnalytics,
   getOrgCourseAnalytics,
   insertActivityEvents,
   getActivityEventsByOrg,
@@ -3290,6 +3291,27 @@ export const lmsRouter = router({
       .query(async ({ ctx, input }) => {
         const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
         return getOrgCourseAnalytics(orgId, { dateFrom: input?.dateFrom, dateTo: input?.dateTo, groupBy: input?.groupBy });
+      }),
+    /** Totals for the Engagement Analytics page (same numbers as overview). */
+    summary: protectedProcedure
+      .input(z.object({ orgId: z.number().optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
+        return getLmsAnalyticsByOrg(orgId);
+      }),
+    /** Course enrollments over time, for the Org Analytics page. */
+    courseAnalytics: protectedProcedure
+      .input(z.object({ orgId: z.number().optional(), dateFrom: z.date().optional(), dateTo: z.date().optional(), groupBy: z.enum(["day", "week", "month"]).optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
+        return getOrgCourseAnalytics(orgId, { dateFrom: input?.dateFrom, dateTo: input?.dateTo, groupBy: input?.groupBy });
+      }),
+    /** Quiz attempts over time, for the Org Analytics page. */
+    quizAnalytics: protectedProcedure
+      .input(z.object({ orgId: z.number().optional(), dateFrom: z.date().optional(), dateTo: z.date().optional(), groupBy: z.enum(["day", "week", "month"]).optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
+        return getOrgQuizAnalytics(orgId, { dateFrom: input?.dateFrom, dateTo: input?.dateTo, groupBy: input?.groupBy });
       }),
   }),
 

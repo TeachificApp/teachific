@@ -142,7 +142,6 @@ const AdminUserDetailPage = lazy(() => import("./pages/admin/AdminUserDetailPage
 const BundleLandingPageBuilder = lazy(() => import("./pages/admin/BundleLandingPageBuilder"));
 const CheckoutPageEditorPage = lazy(() => import("./pages/admin/CheckoutPageEditorPage"));
 const ContactsAdminPage = lazy(() => import("./pages/admin/ContactsAdmin"));
-const FulfillmentAdminPage = lazy(() => import("./pages/admin/FulfillmentAdmin"));
 const GeneralFormAnalyticsDashboard = lazy(() => import("./pages/admin/GeneralFormAnalyticsDashboard"));
 const GeneralFormBuilderPage = lazy(() => import("./pages/admin/GeneralFormBuilder"));
 const LMSAdminPage = lazy(() => import("./pages/admin/LMSAdmin"));
@@ -520,7 +519,6 @@ function AdminRouter() {
           <Route path="/admin/lesson-comments">{() => <Suspense fallback={null}><AdminLessonComments /></Suspense>}</Route>
           <Route path="/admin/users/:userId">{() => <Suspense fallback={null}><AdminUserDetailPage /></Suspense>}</Route>
           <Route path="/admin/discount-codes" component={CouponsPage} />
-          <Route path="/admin/fulfillment">{() => <Suspense fallback={null}><FulfillmentAdminPage /></Suspense>}</Route>
           <Route path="/admin/product-analytics">{() => <Suspense fallback={null}><ProductAnalyticsPage /></Suspense>}</Route>
           <Route path="/admin/user-analytics">{() => <Suspense fallback={null}><UserAnalyticsPage /></Suspense>}</Route>
           <Route path="/admin/media-repository">{() => <Suspense fallback={null}><MediaRepositoryPage /></Suspense>}</Route>
@@ -721,7 +719,6 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/admin/lesson-comments">{() => <Suspense fallback={null}><AdminLessonComments /></Suspense>}</Route>
         <Route path="/admin/users/:userId">{() => <Suspense fallback={null}><AdminUserDetailPage /></Suspense>}</Route>
         <Route path="/admin/discount-codes">{() => <DashboardLayout><CouponsPage /></DashboardLayout>}</Route>
-        <Route path="/admin/fulfillment">{() => <Suspense fallback={null}><FulfillmentAdminPage /></Suspense>}</Route>
         <Route path="/admin/product-analytics">{() => <Suspense fallback={null}><ProductAnalyticsPage /></Suspense>}</Route>
         <Route path="/admin/user-analytics">{() => <Suspense fallback={null}><UserAnalyticsPage /></Suspense>}</Route>
         <Route path="/admin/media-repository">{() => <Suspense fallback={null}><MediaRepositoryPage /></Suspense>}</Route>

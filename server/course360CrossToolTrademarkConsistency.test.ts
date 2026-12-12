@@ -42,7 +42,7 @@ const NORMALIZED_TRADEMARK_SOURCE_HASHES: Readonly<Record<string, string>> = {
   "client/src/pages/PlatformPoliciesPage.tsx": "75bef5c831ec3cdad1504099108a15e9153377b46a24a1fee84fba6638deea49",
   "client/src/pages/PublicQuizPlayerPage.tsx": "22e6fd3e27f2f3e0d22f36c093f850c560f4b1283d56a73225c30f982dfa6863",
   "client/src/pages/QuestionBankImportPage.tsx": "7618edb3d3af589b60b1d114220a8b4e73a0ca88d8bf544adac6ca03c2671fd4",
-  "client/src/pages/QuizBuilderPage.tsx": "ec04a5ec1b868705a9d43dd0f93cc60d5e08063933cfc1353fc86e1edbf5032b",
+  "client/src/pages/QuizBuilderPage.tsx": "4c211b3a467a71e4680bf6711949768b61378cd5a3bd4f0110e5a9de7ac43cf8",
   "client/src/pages/QuizCreatorGate.tsx": "fedeff7190cedbc4acc5f1913bfc15df180091919e5456cead0cfa997290237d",
   "client/src/pages/QuizCreatorLandingPage.tsx": "edfc1b4b42a1d3cfae7012b086f54addc60416eee3b94e6b78dd1a369443e9a4",
   "client/src/pages/QuizCreatorPage.tsx": "0a60c76e3ce594ab986a340873599b9a9472da47837dce70793dd538a38bb318",

@@ -118,7 +118,7 @@ async function requireActiveEnrollmentOrg(userId: number, role: string) {
   return orgId;
 }
 
-async function requireAiCourseGeneratorPlan(ctx: { user: { id: number; role: string } }) {
+export async function requireAiCourseGeneratorPlan(ctx: { user: { id: number; role: string } }) {
   const orgId = await requireActiveEnrollmentOrg(ctx.user.id, ctx.user.role);
   if (isPlatformAdmin(ctx.user.role)) return orgId;
   const db = await getDb();

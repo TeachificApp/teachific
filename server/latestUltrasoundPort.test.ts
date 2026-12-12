@@ -4521,7 +4521,8 @@ describe("latest Ultrasound-App learning feature port", () => {
       routerSource.indexOf("coupons: router({"),
       routerSource.indexOf("// ── Notifications")
     );
-    expect((analyticsSource.match(/requireLegacyReportingOrg\(ctx, input\?\.orgId\)/g) ?? []).length).toBe(3);
+    // overview, byGroup, courses + summary, courseAnalytics, quizAnalytics (analytics pages)
+    expect((analyticsSource.match(/requireLegacyReportingOrg\(ctx, input\?\.orgId\)/g) ?? []).length).toBe(6);
     expect(analyticsSource).not.toContain("input?.orgId ?? await requireOrgId");
     expect(routerSource).toContain("async function requireActivityReportOrg");
     expect(activitySource).toContain("const orgId = await requireActivityReportOrg(ctx, input?.orgId);");

@@ -823,6 +823,53 @@ export const cmeActivityFormRouter = router({
       return { url };
     }),
 
+  /** Same form as the PDF download, as a Word document (.doc) the school can edit. */
+  downloadCmeActivityForm: protectedProcedure
+    .input(z.object({
+      orgId: z.number().int().positive().optional(),
+      courseId: z.number().int().positive(),
+      productType: z.string().max(50).optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const orgId = await resolveOrgId(ctx.user.id, ctx.user.role, input.orgId);
+      await assertCmeEnabled(orgId, ctx.user.role);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      const [org] = await db
+        .select({ name: organizations.name, cmeOrgName: organizations.cmeOrgName })
+        .from(organizations)
+        .where(eq(organizations.id, orgId))
+        .limit(1);
+
+      const [course] = await db
+        .select({ title: lmsCourses.title, creditHours: lmsCourses.creditHours })
+        .from(lmsCourses)
+        .where(and(eq(lmsCourses.id, input.courseId), eq(lmsCourses.orgId, orgId)))
+        .limit(1);
+      if (!course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
+
+      const [existing] = await db
+        .select()
+        .from(cmeActivityForms)
+        .where(and(
+          eq(cmeActivityForms.orgId, orgId),
+          eq(cmeActivityForms.courseId, input.courseId)
+        ))
+        .limit(1);
+
+      const orgName = org?.cmeOrgName ?? org?.name ?? "Organization";
+      const formData = existing ?? { activityTitle: course.title };
+      const htmlBuffer = await generateCmePdfBuffer(formData as any, orgName);
+
+      const safeTitle = (course.title ?? "cme-form").replace(/[^a-z0-9]/gi, "-").toLowerCase().slice(0, 60);
+      const key = `cme-forms/${orgId}/${safeTitle}-${Date.now()}.doc`;
+      // Word opens this HTML document directly as an editable .doc file.
+      const { url } = await storagePut(key, htmlBuffer, "application/msword");
+
+      return { url };
+    }),
+
   // ── Send form PDF to CME provider via email ─────────────────────────────────
   sendCmeForm: protectedProcedure
         .input(z.object({
