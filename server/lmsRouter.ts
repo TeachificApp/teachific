@@ -4580,7 +4580,8 @@ export const lmsRouter = router({
       .input(z.object({ id: z.number() }).passthrough())
       .mutation(async ({ input, ctx }) => {
         await requireLegacyWorkshopAccess(ctx, input.id);
-        const { id, ...data } = input;
+        // A workshop can't be moved to another school or re-dated by id fields.
+        const { id, orgId: _orgId, createdAt: _createdAt, updatedAt: _updatedAt, ...data } = input as any;
         const payload: any = { ...data };
         if (payload.startDate) payload.startDate = new Date(payload.startDate);
         if (payload.endDate) payload.endDate = new Date(payload.endDate);
@@ -4605,7 +4606,7 @@ export const lmsRouter = router({
         const registration = await getWorkshopRegistrationById(input.id);
         if (!registration) throw new TRPCError({ code: "NOT_FOUND", message: "Workshop registration not found" });
         await requireLegacyWorkshopAccess(ctx, registration.workshopId);
-        const { id, ...data } = input;
+        const { id, workshopId: _workshopId, userId: _userId, ...data } = input as any;
         await updateWorkshopRegistration(id, data as any);
         return { ok: true };
       }),

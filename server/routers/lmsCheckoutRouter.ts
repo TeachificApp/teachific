@@ -11,6 +11,7 @@
  *                              listCheckoutTemplates, saveCheckoutTemplate,
  *                              deleteCheckoutTemplate, importCheckoutTemplate
  */
+import { countWorkshopSeatsTaken, workshopSpotsLeft } from "./workshopPagesRouter";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, eq, desc, or, isNull, inArray } from "drizzle-orm";
@@ -546,6 +547,12 @@ export const lmsCheckoutLearnerRouter = router({
       }
       if (content.enrollmentClosed) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment is closed for this item." });
+      }
+      if (input.contentType === "workshop" && (content as any).maxAttendees) {
+        const taken = await countWorkshopSeatsTaken(db, content.id);
+        if (workshopSpotsLeft((content as any).maxAttendees, taken) === 0) {
+          throw new TRPCError({ code: "CONFLICT", message: "This workshop is full." });
+        }
       }
 
       const [organization] = await db

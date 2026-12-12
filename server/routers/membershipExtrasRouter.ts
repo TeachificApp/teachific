@@ -16,7 +16,7 @@
  */
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
 import { getDb, getOrgIdForUserWithFallback, getUserById, requireOrgAdmin } from "../db";
 import { membershipContent, membershipMembers, memberships } from "../../drizzle/schema";
@@ -24,63 +24,13 @@ import { course360RecurringBindings as bindings } from "../lib/course360HostedCh
 import { course360HostedCheckoutPurchases as purchases } from "../lib/course360HostedCheckout";
 import { resolveProtectedCourse360PurchaseGateway } from "../lib/course360SchoolStripeGateway";
 import { reconcileCourse360HostedRecurring } from "../lib/course360HostedCheckoutLifecycle";
+import { createProductPagesStore, parseProductBlocks } from "../lib/productPagesStore";
 
-const TABLE = "course360_membership_pages";
-
-let ensured: Promise<void> | null = null;
-export async function ensureMembershipPagesTable(db: any) {
-  if (!ensured) {
-    ensured = db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS \`${TABLE}\` (
-      \`membershipId\` int NOT NULL,
-      \`orgId\` int NOT NULL,
-      \`salesBlocks\` longtext,
-      \`memberBlocks\` longtext,
-      \`seoTitle\` varchar(255),
-      \`seoDescription\` text,
-      \`seoImage\` varchar(1024),
-      \`updatedAt\` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      CONSTRAINT \`${TABLE}_pk\` PRIMARY KEY(\`membershipId\`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)).then(() => undefined);
-    ensured!.catch(() => { ensured = null; });
-  }
-  return ensured;
-}
-
-function rowsOf(result: any): any[] {
-  if (Array.isArray(result) && Array.isArray(result[0])) return result[0];
-  if (Array.isArray(result)) return result;
-  return result?.rows ?? [];
-}
-
-/** Blocks are stored as JSON; anything malformed reads back as an empty page. */
-export function parseMembershipBlocks(value: unknown): Array<{ id: string; type: string; data: Record<string, unknown> }> {
-  if (!value) return [];
-  try {
-    const parsed = typeof value === "string" ? JSON.parse(value) : value;
-    return Array.isArray(parsed)
-      ? parsed.filter((b: any) => b && typeof b.id === "string" && typeof b.type === "string" && b.data && typeof b.data === "object")
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-type PageRow = { salesBlocks: string | null; memberBlocks: string | null; seoTitle: string | null; seoDescription: string | null; seoImage: string | null };
-
-async function readPage(db: any, membershipId: number, orgId: number): Promise<PageRow | null> {
-  await ensureMembershipPagesTable(db);
-  const result = await db.execute(sql`SELECT \`salesBlocks\`, \`memberBlocks\`, \`seoTitle\`, \`seoDescription\`, \`seoImage\` FROM \`course360_membership_pages\` WHERE \`membershipId\` = ${membershipId} AND \`orgId\` = ${orgId} LIMIT 1`);
-  return rowsOf(result)[0] ?? null;
-}
-
-async function writePage(db: any, membershipId: number, orgId: number, patch: Partial<PageRow>) {
-  await ensureMembershipPagesTable(db);
-  const current = (await readPage(db, membershipId, orgId)) ?? { salesBlocks: null, memberBlocks: null, seoTitle: null, seoDescription: null, seoImage: null };
-  const next = { ...current, ...patch };
-  await db.execute(sql`INSERT INTO \`course360_membership_pages\` (\`membershipId\`, \`orgId\`, \`salesBlocks\`, \`memberBlocks\`, \`seoTitle\`, \`seoDescription\`, \`seoImage\`)
-    VALUES (${membershipId}, ${orgId}, ${next.salesBlocks}, ${next.memberBlocks}, ${next.seoTitle}, ${next.seoDescription}, ${next.seoImage})
-    ON DUPLICATE KEY UPDATE \`salesBlocks\` = VALUES(\`salesBlocks\`), \`memberBlocks\` = VALUES(\`memberBlocks\`), \`seoTitle\` = VALUES(\`seoTitle\`), \`seoDescription\` = VALUES(\`seoDescription\`), \`seoImage\` = VALUES(\`seoImage\`)`);
-}
+const pageStore = createProductPagesStore("course360_membership_pages", "membershipId");
+export const ensureMembershipPagesTable = pageStore.ensure;
+export const parseMembershipBlocks = parseProductBlocks;
+const readPage = pageStore.read;
+const writePage = pageStore.write;
 
 async function requireDb() {
   const db = await getDb();
