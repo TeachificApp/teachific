@@ -958,6 +958,22 @@ export const downloadsAdminRouter = router({
     }),
 
   /** Admin: create a new user account (if needed) and grant them access to a bundle */
+  /**
+   * Exact-email account lookup for the "grant access" dialogs (bundles,
+   * downloads, physical products). Only school admins may call it, and it
+   * matches one full address, never a partial search.
+   */
+  findUserByEmail: protectedProcedure
+    .input(z.object({ email: z.string().trim().email() }))
+    .mutation(async ({ ctx, input }) => {
+      await assertAdmin(ctx);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [user] = await db.select({ id: users.id, name: users.name, email: users.email }).from(users)
+        .where(sql`LOWER(${users.email}) = LOWER(${input.email})`).limit(1);
+      return user ?? null;
+    }),
+
   createAndGrantBundleAccess: protectedProcedure
     .input(z.object({
       bundleId: z.number(),
@@ -968,7 +984,7 @@ export const downloadsAdminRouter = router({
       await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await assertProductAccess(ctx, input.productId);
+      await assertBundleAccess(ctx, input.bundleId);
       // Find or create user
       const [existing] = await db.select({ id: users.id }).from(users)
         .where(sql`LOWER(${users.email}) = LOWER(${input.email})`).limit(1);

@@ -30,7 +30,8 @@ import { CSS } from "@dnd-kit/utilities";
 import { Block, BlockType, BlockPreview } from "@/components/BlockPreview";
 import { BLOCK_CATALOG, BlockSettings, SortableBlock, uid } from "@/pages/admin/LandingPageBuilder";
 import DownloadAnalytics from "./DownloadAnalytics";
-import BundlesAdmin from "./BundlesAdmin";
+// Download bundles (digital products sold together), the same panel the course builder uses.
+import BundlesAdmin from "@/pages/lms/BundlesAdmin";
 import CmeFormTab from "@/components/CmeFormTab";
 // ─── Member Page Block Editor ─────────────────────────────────────────────────
 function DownloadMemberPageEditor({ productId, productSlug }: { productId: number; productSlug: string }) {

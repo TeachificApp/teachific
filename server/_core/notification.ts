@@ -4,6 +4,7 @@ import { users } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { ENV } from "./env";
 import { emailWrapper, sendEmail } from "./email";
+import { logAdminNotification } from "../lib/logAdminNotification";
 
 export type NotificationPayload = {
   title: string;
@@ -81,6 +82,9 @@ export async function notifyOwner(
   payload: NotificationPayload
 ): Promise<boolean> {
   const { title, content } = validatePayload(payload);
+  // Keep a copy in the platform admin notification list (header bell and
+  // /admin/notifications) even when no owner email is configured.
+  await logAdminNotification({ title, content, source: "system" });
   const to = await resolveOwnerEmail();
   if (!to) {
     console.warn("[Notification] No owner email configured (set OWNER_NOTIFICATION_EMAIL); skipping.");
