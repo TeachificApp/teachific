@@ -1934,7 +1934,7 @@ export function RichTextEditor({
             )}
             {ctaAction === "direct_checkout" && (
               <div className="bg-[color:color-mix(in_srgb,var(--org-primary)_8%,transparent)] border border-[color:color-mix(in_srgb,var(--org-primary)_35%,transparent)] rounded-lg p-3 space-y-2">
-                <p className="text-xs text-[var(--org-primary)] font-medium">Opens Stripe Checkout. After payment, user is sent to /my-dashboard.</p>
+                <p className="text-xs text-[var(--org-primary)] font-medium">Opens checkout for the product below, or this page's own product if none is picked. Paid items go to Stripe; free items get free access.</p>
                 <div>
                   <label className="text-xs text-gray-600 block mb-1">Product</label>
                   <select
@@ -1942,7 +1942,7 @@ export function RichTextEditor({
                     onChange={e => { const [type, id] = e.target.value.split(":"); setCtaCheckoutProductType(type || ""); setCtaCheckoutProductId(id ? Number(id) : null); }}
                     className="w-full h-8 text-sm rounded border border-gray-200 px-2"
                   >
-                    <option value="">-- Select product --</option>
+                    <option value="">This page's product (default)</option>
                     {(productCatalog ?? []).map(p => (
                       <option key={`${p.type}:${p.id}`} value={`${p.type}:${p.id}`}>{p.name} ({p.type}) — ${Number(p.price).toFixed(2)}</option>
                     ))}

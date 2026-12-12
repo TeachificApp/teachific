@@ -21,6 +21,7 @@ import stripeWebhookRouter from "../stripeWebhookRoutes";
 import { embeddedCheckoutWebhookRouter } from "../embeddedCheckoutWebhook";
 import blueprintPurchaseWebhookRouter from "../blueprintPurchaseWebhook";
 import { registerEmailTrackingRoutes } from "../routes/emailTrackingRoutes";
+import { registerCheckoutGoRoute } from "../routes/checkoutGoRoute";
 import processRichTextHtmlRouter from "../processRichTextHtmlRoute";
 import reconstructMathRouter from "../reconstructMathRoute";
 import rehostPastedImagesRouter from "../rehostPastedImagesRoute";
@@ -258,6 +259,9 @@ async function startServer() {
 
   // Email open/click tracking + one-click unsubscribe (GET /api/email/open, /api/email/click, /api/unsubscribe)
   registerEmailTrackingRoutes(app);
+
+  // Page buttons → the school's checkout for one item (paid → Stripe, free → free access)
+  registerCheckoutGoRoute(app);
 
   // Scheduled email delivery runs in-process (./scheduler.ts). These routes are an optional
   // external trigger for a cron service, protected by COURSE360_CRON_SECRET.

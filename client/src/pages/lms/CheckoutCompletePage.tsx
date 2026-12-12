@@ -10,8 +10,26 @@ import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Loader2, CheckCircle2, XCircle } from "lucide-react";
+import { isFramed } from "@/lib/inPageCheckout";
+
+/** After paying inside an in-page checkout frame, show the result in the whole tab. */
+function breakOutOfCheckoutFrame(): boolean {
+  if (!isFramed()) return false;
+  try {
+    window.top!.location.replace(window.location.href);
+    return true;
+  } catch {
+    return false; // cross-origin parent: confirm inside the frame instead
+  }
+}
 
 export default function CheckoutCompletePage() {
+  const [brokeOut] = useState(() => breakOutOfCheckoutFrame());
+  if (brokeOut) return null;
+  return <CheckoutCompleteContent />;
+}
+
+function CheckoutCompleteContent() {
   const [, navigate] = useLocation();
   const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
   const [message, setMessage] = useState("");

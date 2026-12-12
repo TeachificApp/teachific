@@ -388,6 +388,46 @@ async function fetchOrderBumps(db: any, contentType: ContentType, contentId: num
 // ─── Public Router ────────────────────────────────────────────────────────────
 
 export const lmsCheckoutPublicRouter = router({
+  /** Where an in-page checkout block should frame the school's checkout page. */
+  getInPageCheckoutTarget: publicProcedure
+    .input(z.union([
+      z.object({ contentType: z.enum(CONTENT_TYPES), slug: z.string().min(1).max(255) }),
+      // Pages that only know a database id (e.g. /learn/:courseId).
+      z.object({ pickerType: z.string().min(1).max(40), id: z.number().int().positive() }),
+    ]))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      let contentType: ContentType;
+      let slug: string;
+      if ("slug" in input) {
+        contentType = input.contentType;
+        slug = input.slug;
+      } else {
+        const { resolveCheckoutGoPath } = await import("../routes/checkoutGoRoute");
+        const resolved = await resolveCheckoutGoPath(input.pickerType, input.id);
+        const match = resolved ? /^\/checkout\/([a-z_]+)\/(.+)$/.exec(resolved) : null;
+        if (!match || !(CONTENT_TYPES as readonly string[]).includes(match[1])) throw new TRPCError({ code: "NOT_FOUND", message: "Content not found" });
+        contentType = match[1] as ContentType;
+        slug = decodeURIComponent(match[2]);
+      }
+      const content = await resolveContentBySlug(db, contentType, slug);
+      if (!content) throw new TRPCError({ code: "NOT_FOUND", message: "Content not found" });
+      const [org] = await db.select({
+        slug: organizations.slug, customDomain: organizations.customDomain,
+        domainVerificationStatus: organizations.domainVerificationStatus,
+      }).from(organizations).where(eq(organizations.id, content.orgId)).limit(1);
+      if (!org) throw new TRPCError({ code: "NOT_FOUND", message: "Organization not found" });
+      const path = `/checkout/${contentType}/${encodeURIComponent(content.slug)}`;
+      return {
+        path,
+        url: `${getOrgBaseUrl(org.slug, org.customDomain, org.domainVerificationStatus)}${path}`,
+        orgSlug: org.slug,
+        customDomain: org.domainVerificationStatus === "verified" ? org.customDomain ?? null : null,
+        title: content.title as string,
+        isAvailable: content.isAvailable === true,
+      };
+    }),
   /** Returns all data needed to render the hosted checkout page for any content type.
    *  Includes: pricing tiers (with team pricing fields), order bumps (with per-tier targeting),
    *  checkout page config, and org info.
@@ -503,6 +543,35 @@ export const lmsCheckoutPublicRouter = router({
     }),
 });
 
+/** Stripe mode ("test" | "live") encoded in a secret or publishable key. */
+function stripeKeyMode(key: string | null | undefined): "test" | "live" | null {
+  const match = /^(?:sk|rk|pk)_(test|live)_/.exec(key?.trim() ?? "");
+  return match ? (match[1] as "test" | "live") : null;
+}
+
+/**
+ * Publishable key that can mount an embedded Checkout Session created through
+ * this school's gateway, or null when there is none (the caller then falls back
+ * to Stripe's hosted page). Connect sessions use the platform key plus the
+ * school's account id; own-gateway schools use their own publishable key.
+ */
+export function embeddedCheckoutPublishableKey(
+  gateway: { gateway: string },
+  organization: { ownStripePublishableKey?: string | null },
+  platformSecretKey: string,
+  platformPublishableKey: string = ENV.stripePublishableKey,
+): string | null {
+  if (gateway.gateway === "connect") {
+    const mode = stripeKeyMode(platformPublishableKey);
+    return mode && mode === stripeKeyMode(platformSecretKey) ? platformPublishableKey.trim() : null;
+  }
+  if (gateway.gateway === "own_gateway") {
+    const key = organization.ownStripePublishableKey?.trim() ?? "";
+    return /^pk_(test|live)_/.test(key) ? key : null;
+  }
+  return null;
+}
+
 // ─── Learner Router ───────────────────────────────────────────────────────────
 
 export const lmsCheckoutLearnerRouter = router({
@@ -528,6 +597,9 @@ export const lmsCheckoutLearnerRouter = router({
       selectedBumpIds: z.array(z.number().int().positive()).max(20).optional(),
       // Buyer ticked the school's terms box on the checkout page
       termsAccepted: z.boolean().optional(),
+      // In-page checkout block: mount Stripe's embedded form inside the page
+      // instead of redirecting to Stripe's hosted page (which cannot be framed).
+      embedded: z.boolean().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -737,6 +809,17 @@ export const lmsCheckoutLearnerRouter = router({
 
       // ── Create Stripe session ─────────────────────────────────────────────
       let session: any;
+      // Embedded mode needs the publishable key of the same Stripe account the
+      // session is created on: the platform key for Connect schools (with the
+      // school's account id), or the school's own key for own-gateway schools.
+      const embeddedPublishableKey = input.embedded
+        ? embeddedCheckoutPublishableKey(gateway, organization, ENV.stripeSecretKey)
+        : null;
+      const sessionUrls = embeddedPublishableKey
+        // Requests are pinned to API version 2024-06-20, where the value is
+        // "embedded" (newer SDK typings call it "embedded_page").
+        ? { ui_mode: "embedded" as any, return_url: successUrl }
+        : { success_url: successUrl, cancel_url: cancelUrl };
 
       if (pricingType === "subscription") {
         // subscription_data.metadata is propagated to the Subscription object so webhooks
@@ -752,8 +835,7 @@ export const lmsCheckoutLearnerRouter = router({
           ...promoOpts,
           ...trialOpts,
           line_items: lineItems,
-          success_url: successUrl,
-          cancel_url: cancelUrl,
+          ...sessionUrls,
           client_reference_id: ctx.user.id.toString(),
           metadata: commonMeta,
         }, { ...requestOptions, idempotencyKey: `course360_hosted:${purchase.id}` });
@@ -764,8 +846,7 @@ export const lmsCheckoutLearnerRouter = router({
           customer_email: ctx.user.email ?? undefined,
           ...promoOpts,
           line_items: lineItems,
-          success_url: successUrl,
-          cancel_url: cancelUrl,
+          ...sessionUrls,
           client_reference_id: ctx.user.id.toString(),
           metadata: commonMeta,
         }, { ...requestOptions, idempotencyKey: `course360_hosted:${purchase.id}` });
@@ -774,6 +855,19 @@ export const lmsCheckoutLearnerRouter = router({
       if (session?.id) await db.update(course360HostedCheckoutPurchases).set({ stripeSessionId: session.id, stripeSubscriptionId: typeof session.subscription === "string" ? session.subscription : session.subscription?.id ?? null }).where(and(eq(course360HostedCheckoutPurchases.id, purchase.id), eq(course360HostedCheckoutPurchases.orgId, content.orgId)));
       if (!session) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to create checkout session" });
 
+      if (embeddedPublishableKey && session.client_secret) {
+        if (typeof session.livemode === "boolean" && session.livemode !== (stripeKeyMode(embeddedPublishableKey) === "live")) {
+          console.error("[Checkout] School publishable key mode does not match its Stripe account", content.orgId);
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The school's Stripe publishable key is in a different mode (test/live) from its secret key. Ask the school owner to fix their payment settings." });
+        }
+        return {
+          type: "embedded" as const,
+          clientSecret: session.client_secret as string,
+          publishableKey: embeddedPublishableKey,
+          stripeAccount: gateway.gateway === "connect" ? gateway.accountId : null,
+          sessionId: session.id as string,
+        };
+      }
       return { type: "redirect" as const, checkoutUrl: session.url!, sessionId: session.id };
     }),
 
@@ -881,6 +975,47 @@ const contentTypeInput = z.object({
 });
 
 export const lmsCheckoutAdminRouter = router({
+  /** Items in the active school that an in-page checkout block can sell. */
+  listInPageCheckoutItems: protectedProcedure
+    .query(async ({ ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const orgId = await requireHostedAdminSchool(ctx);
+      // One missing table must not empty the whole picker.
+      const safe = async <T,>(query: () => Promise<T[]>): Promise<T[]> => {
+        try { return await query(); } catch (error) {
+          console.warn("[listInPageCheckoutItems] skipped:", (error as Error)?.message ?? error);
+          return [];
+        }
+      };
+      type Item = { contentType: ContentType; slug: string; title: string; price: number; isLive: boolean };
+      const [courseRows, downloadRows, physicalRows, webinarRows, workshopRows, planRows, bundleRows] = await Promise.all([
+        safe(() => db.select({ slug: lmsCourses.slug, title: lmsCourses.title, price: lmsCourses.price, status: lmsCourses.status }).from(lmsCourses).where(eq(lmsCourses.orgId, orgId))),
+        safe(() => db.select({ slug: digitalProducts.slug, title: digitalProducts.title, price: digitalProducts.price, visibility: digitalProducts.visibility }).from(digitalProducts).where(eq(digitalProducts.orgId, orgId))),
+        safe(() => db.select({ slug: physicalProducts.slug, title: physicalProducts.title, price: physicalProducts.price, status: physicalProducts.status }).from(physicalProducts).where(eq(physicalProducts.orgId, orgId))),
+        safe(() => db.select({ slug: webinars.slug, title: webinars.title, price: webinars.price, isPublished: webinars.isPublished }).from(webinars).where(eq(webinars.orgId, orgId))),
+        safe(() => db.select({ slug: workshops.slug, title: workshops.title, price: workshops.price, status: workshops.status }).from(workshops).where(eq(workshops.orgId, orgId))),
+        safe(() => db.select({ id: membershipPlans.id, name: membershipPlans.name, price: membershipPlans.price }).from(membershipPlans).where(eq(membershipPlans.orgId, orgId))),
+        safe(() => db.select({ id: bundles.id, name: bundles.name, price: bundles.price, isActive: bundles.isActive }).from(bundles).where(eq(bundles.orgId, orgId))),
+      ]);
+      const items: Item[] = [
+        ...courseRows.filter((r: any) => r.slug).map((r: any) => ({ contentType: "course" as const, slug: r.slug, title: r.title, price: Number(r.price ?? 0), isLive: r.status !== "draft" && r.status !== "archived" })),
+        ...downloadRows.filter((r: any) => r.slug).map((r: any) => ({ contentType: "download" as const, slug: r.slug, title: r.title, price: Number(r.price ?? 0), isLive: r.visibility === "published" })),
+        ...physicalRows.filter((r: any) => r.slug).map((r: any) => ({ contentType: "physical_product" as const, slug: r.slug, title: r.title, price: Number(r.price ?? 0), isLive: r.status === "published" })),
+        ...webinarRows.filter((r: any) => r.slug).map((r: any) => ({ contentType: "webinar" as const, slug: r.slug, title: r.title, price: Number(r.price ?? 0), isLive: r.isPublished === true })),
+        ...workshopRows.filter((r: any) => r.slug).map((r: any) => ({ contentType: "workshop" as const, slug: r.slug, title: r.title, price: Number(r.price ?? 0), isLive: r.status === "published" })),
+        ...planRows.map((r: any) => ({ contentType: "membership_plan" as const, slug: String(r.id), title: r.name, price: Number(r.price ?? 0), isLive: true })),
+        ...bundleRows.map((r: any) => ({ contentType: "bundle" as const, slug: String(r.id), title: r.name, price: Number(r.price ?? 0), isLive: r.isActive === true })),
+      ];
+      const [org] = await db.select({ slug: organizations.slug, customDomain: organizations.customDomain, domainVerificationStatus: organizations.domainVerificationStatus })
+        .from(organizations).where(eq(organizations.id, orgId)).limit(1);
+      const baseUrl = org ? getOrgBaseUrl(org.slug, org.customDomain, org.domainVerificationStatus) : "";
+      // url: the school's public checkout page (used by email, which can't run a form).
+      return items
+        .map(item => ({ ...item, url: `${baseUrl}/checkout/${item.contentType}/${encodeURIComponent(item.slug)}` }))
+        .sort((a, b) => a.title.localeCompare(b.title));
+    }),
+
   /** Get checkout page config for any content entity */
   getCheckoutPageConfig: protectedProcedure
     .input(contentTypeInput)

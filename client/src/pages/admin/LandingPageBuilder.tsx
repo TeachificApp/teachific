@@ -51,6 +51,8 @@ import { toast } from "sonner";
 import RichTextEditor from "@/components/RichTextEditor";
 import { FunnelWorkflowBlock, InlineOrderBumpBlock, ProductOfferStackBlock } from "@/components/FunnelBlocks";
 import { FUNNEL_TEMPLATES, getFunnelTemplateBlocks } from "@/lib/funnelTemplates";
+import { InPageCheckoutSettings } from "@/components/InPageCheckoutBlock";
+import { IN_PAGE_CHECKOUT_DEFAULT_DATA } from "@/lib/inPageCheckout";
 import { BlockPreview } from "@/components/BlockPreview";
 import { Course360BlockVisibilityEditor, Course360BlockVisibilityEditorContext } from "@/components/Course360BlockVisibility";
 import { CatalogComparisonModuleSettings } from "@/components/CatalogComparisonModuleSettings";
@@ -94,7 +96,7 @@ export const BLOCK_CATALOG: { type: BlockType; label: string; icon: React.ReactN
       headlineColor: "", headline2Color: "",
       align: "left", inlineMediaUrl: "", inlineMediaType: "image", inlineMediaPlacement: "right",
       hideButtons: true,
-      buttons: [{ text: "Enroll Now", color: "#ffffff", textColor: "#179ca3", link: "", style: "filled", behavior: "url" }],
+      buttons: [{ text: "Enroll Now", color: "#ffffff", textColor: "#179ca3", link: "", style: "filled", behavior: "direct_checkout" }],
     },
   },
   { type: "two_column", label: "Two Columns", icon: <Columns size={14} />, category: "Layout",
@@ -247,6 +249,8 @@ export const BLOCK_CATALOG: { type: BlockType; label: string; icon: React.ReactN
       countdownHeadline: "LIMITED TIME OFFER!",
       bgColor: "#ffffff", textColor: "#0e1e2e", accentColor: "#179ca3", showBorder: true,
     } },
+  { type: "in_page_checkout", label: "In-Page Checkout", icon: <ShoppingCart size={14} />, category: "Funnel",
+    defaultData: { ...IN_PAGE_CHECKOUT_DEFAULT_DATA } },
   { type: "inline_checkout", label: "Inline Checkout (Stripe)", icon: <CreditCard size={14} />, category: "Funnel",
     defaultData: {
       headerText: "🔒 Lock in your seat now!",
@@ -1025,7 +1029,7 @@ function CTAActionPicker({
             behavior === "free_preview" ? "text-blue-700" :
             "text-teal-700"
           }`}>
-            {behavior === "direct_checkout" && "Opens Stripe Checkout. After payment, user is sent to /my-dashboard."}
+            {behavior === "direct_checkout" && "Opens checkout for the product below — or this page's own product if none is picked. Paid items go to the school's Stripe checkout; free items get free access."}
             {behavior === "free_preview" && "Opens Stripe Checkout with a 100% discount (free preview). Product must support free enrollment."}
             {behavior === "group_purchase" && "Opens Stripe Checkout for group/team purchase. Buyer can specify number of seats."}
           </p>
@@ -1036,7 +1040,7 @@ function CTAActionPicker({
               onChange={e => { const [type, id] = e.target.value.split(":"); onCheckoutProductChange?.(type || "", id ? Number(id) : null); }}
               className="w-full h-7 text-xs rounded border border-gray-200 px-2"
             >
-              <option value="">-- Select product --</option>
+              <option value="">This page's product (default)</option>
               {(productCatalog ?? []).map(p => (
                 <option key={`${p.type}:${p.id}`} value={`${p.type}:${p.id}`}>{p.name} ({p.type}{(p as any).status && !["published", "public"].includes((p as any).status) ? `, ${(p as any).status}` : ""}) — ${Number(p.price).toFixed(2)}</option>
               ))}
@@ -2786,7 +2790,7 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
                   <div><label className="text-xs text-gray-400 block mb-0.5">Label</label><DebouncedInput value={btn.text} onChange={v => setBtn(idx, "text", v)} className="h-7 text-xs" /></div>
                   <CTAActionPicker
                     label="Button Action"
-                    behaviorValue={btn.behavior ?? "url"}
+                    behaviorValue={btn.behavior ?? "direct_checkout"}
                     onBehaviorChange={v => setBtn(idx, "behavior", v)}
                     linkValue={btn.link ?? ""}
                     onLinkChange={v => setBtn(idx, "link", v)}
@@ -2812,7 +2816,7 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
                     pricingOptionCourseIdValue={(btn as any).pricingOptionCourseId ?? null}
                     onPricingOptionChange={(cid, oid) => setBtnMulti(idx, { pricingOptionCourseId: cid, pricingOptionId: oid })}
                   />
-                  {(btn.behavior ?? "url") === "send_email" && (
+                  {(btn.behavior ?? "direct_checkout") === "send_email" && (
                     <HeroSendEmailSettings btn={btn} idx={idx} setBtn={setBtn} setBtnMulti={setBtnMulti} />
                   )}
                   <div><label className="text-xs text-gray-400 block mb-0.5">Style</label><div className="flex gap-1">{(["filled", "outline"] as const).map(s => <button key={s} onClick={() => setBtn(idx, "style", s)} className={`flex-1 py-1 text-xs rounded border capitalize ${btn.style === s ? "bg-[#189aa1] text-white border-[#189aa1]" : "border-gray-200 text-gray-600"}`}>{s}</button>)}</div></div>
@@ -3377,7 +3381,7 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
           <BSTextField data={d} onSet={set} label="CTA Button Text" field="ctaText" />
           <CTAActionPicker
             label="Button Action"
-            behaviorValue={d.ctaBehavior ?? "url"}
+            behaviorValue={d.ctaBehavior ?? (d.ctaUrl?.startsWith?.("http") ? "url" : "direct_checkout")}
             onBehaviorChange={v => set("ctaBehavior", v)}
             linkValue={d.ctaLink ?? ""}
             onLinkChange={v => set("ctaLink", v)}
@@ -3462,7 +3466,7 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
     case "cta_standalone":
       return (<div className="space-y-3"><BSTextField data={d} onSet={set} label="Headline" field="headline" /><div className="border border-gray-200 rounded-lg p-3 space-y-2"><p className="text-xs font-semibold text-gray-600">Price Display</p><div className="flex items-center gap-2"><input type="checkbox" checked={d.showStrikethrough ?? false} onChange={e => set("showStrikethrough", e.target.checked)} className="rounded" /><label className="text-xs text-gray-600">Show strikethrough price</label></div>{(d.showStrikethrough ?? false) && <DebouncedInput value={d.strikethroughPrice ?? ""} onChange={v => set("strikethroughPrice", v)} className="h-7 text-xs" placeholder="e.g. $497" />}<BSTextField data={d} onSet={set} label="Current Price (display only)" field="displayPrice" placeholder="e.g. $197" /></div><BSTextField data={d} onSet={set} label="Subtext" field="subtext" multiline /><BSTextField data={d} onSet={set} label="Button Text" field="ctaText" /><CTAActionPicker
             label="Button Action"
-            behaviorValue={d.ctaBehavior ?? "url"}
+            behaviorValue={d.ctaBehavior ?? (d.ctaLink?.startsWith?.("http") ? "url" : "direct_checkout")}
             onBehaviorChange={v => set("ctaBehavior", v)}
             linkValue={d.ctaLink ?? ""}
             onLinkChange={v => set("ctaLink", v)}
@@ -3664,7 +3668,7 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
           <BSTextField data={d} onSet={set} label="CTA Button Text" field="ctaText" />
           <CTAActionPicker
             label="CTA Action"
-            behaviorValue={d.ctaBehavior ?? "url"}
+            behaviorValue={d.ctaBehavior ?? "direct_checkout"}
             onBehaviorChange={v => set("ctaBehavior", v)}
             linkValue={d.ctaLink ?? ""}
             onLinkChange={v => set("ctaLink", v)}
@@ -3716,7 +3720,7 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
           </div>
           <CTAActionPicker
             label="CTA Action"
-            behaviorValue={d.ctaBehavior ?? "url"}
+            behaviorValue={d.ctaBehavior ?? "direct_checkout"}
             onBehaviorChange={v => set("ctaBehavior", v)}
             linkValue={d.ctaLink ?? ""}
             onLinkChange={v => set("ctaLink", v)}
@@ -3749,6 +3753,8 @@ export function BlockSettings({ block, onChange, lessonId, courseId }: { block: 
           <OptOutSettings d={d} set={set} />
         </div>
       );
+    case "in_page_checkout":
+      return <InPageCheckoutSettings data={d} onChange={patch => onChange({ ...d, ...patch })} />;
     case "inline_checkout": {
       const icProds: Array<{ name: string; description: string; price: number; imageUrl: string; type: string; strikethroughPrice?: string; productId?: number }> = d.products ?? [];
       const icBumps: Array<{ title: string; headline: string; description: string; price: number; imageUrl: string; ctaText: string; ctaEmoji: string; animation: string }> = d.orderBumps ?? [];

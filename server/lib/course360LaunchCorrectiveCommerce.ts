@@ -13,7 +13,11 @@ type HostedInput = {
   pricingOptionId?: number; promoCode?: string; affiliateCode?: string;
   seatCount?: number; selectedBumpIds?: number[];
 };
-type HostedResult = { type: "free"; slug: string; contentType: string } | { type: "redirect"; checkoutUrl: string; sessionId: string };
+type HostedResult =
+  | { type: "free"; slug: string; contentType: string }
+  | { type: "redirect"; checkoutUrl: string; sessionId: string }
+  // Only produced for in-page checkout (embedded: true), which these retained APIs never request.
+  | { type: "embedded"; clientSecret: string; publishableKey: string; stripeAccount: string | null; sessionId: string };
 type HostedProducer = (input: HostedInput) => Promise<HostedResult>;
 async function connection() {
   const db = await getDb();
@@ -52,6 +56,7 @@ export async function course360LaunchCorrectiveCourseCheckout(ctx: Context, inpu
     throw error;
   }
   if (hosted.type === "free") return { ...hosted, checkoutUrl: null, alreadyEnrolled: false as const, enrolled: true as const, courseSlug: course.slug, url: undefined };
+  if (hosted.type !== "redirect") throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Unexpected checkout mode." });
   return { ...hosted, url: hosted.checkoutUrl, alreadyEnrolled: false as const };
 }
 
@@ -85,7 +90,9 @@ export async function course360LaunchCorrectiveDownloadCheckout(ctx: Context, in
     if (!input.orderBumpId && error instanceof TRPCError && error.code === "CONFLICT" && await hasCourse360SourceEntitlement(db, { orgId: product.orgId, userId: ctx.user.id, family: "download", resourceId: product.id })) return free ? { checkoutUrl: null, free: true as const } : { checkoutUrl: null, free: false as const, alreadyPurchased: true as const };
     throw error;
   }
-  return hosted.type === "free" ? { checkoutUrl: null, free: true as const } : { checkoutUrl: hosted.checkoutUrl, free: false as const };
+  if (hosted.type === "free") return { checkoutUrl: null, free: true as const };
+  if (hosted.type !== "redirect") throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Unexpected checkout mode." });
+  return { checkoutUrl: hosted.checkoutUrl, free: false as const };
 }
 
 /** Digital-download bundles are not course bundles. No ID/price/merchant substitution is authorized. */

@@ -17,6 +17,7 @@ import { trpc } from "@/lib/trpc";
 import { FunnelWorkflowBlock, InlineOrderBumpBlock, ProductOfferStackBlock } from "@/components/FunnelBlocks";
 import { ButtonSubtext } from "@/lib/ctaSubtext";
 import { handleCtaBtnClick } from "@/pages/lms/CourseLanding";
+import { InPageCheckoutBlock } from "@/components/InPageCheckoutBlock";
 import { applyVideoTrim } from "@/lib/videoTrim";
 import { MediaEmbedIframe } from "@/components/MediaEmbedIframe";
 import { RemainingSeatsBlock } from "@/components/RemainingSeatsBlock";
@@ -78,7 +79,7 @@ export type BlockType =
   | "funnel_workflow" | "product_offer_stack" | "order_bump_checkout"
   | "price_stack" | "urgency_offer" | "checkout_form"
   | "footer" | "logo_strip" | "three_column"
-  | "related_products" | "embedded_checkout" | "inline_checkout"
+  | "related_products" | "embedded_checkout" | "inline_checkout" | "in_page_checkout"
   | "lesson_quiz" | "lesson_flashcard" | "lesson_certificate"
   | "file_download" | "scorm_embed" | "url_embed"
   | "column_layout" | "carousel" | "ticker" | "countdown_v2"
@@ -186,7 +187,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         <div
           className="relative px-4 sm:px-8 py-10 sm:py-16 overflow-hidden w-full box-border"
           style={{ ...heroBg, ...heroTopBorderStyle, ...heroBottomBorderStyle, color: d.textColor ?? "#fff", textAlign: hasInlineMedia && isHorizontal ? "left" as const : (d.align ?? "left"), cursor: heroClickHandler ? "pointer" : undefined, minHeight: `${heroMinHeight}px`, ...(heroMaxHeight ? { maxHeight: heroMaxHeight, overflow: "hidden" } : {}) }}
-          onClick={e => { handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined); if (!( e.target as HTMLElement).closest('[data-cta-btn]')) heroClickHandler?.(); }}
+          onClick={e => { handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d); if (!( e.target as HTMLElement).closest('[data-cta-btn]')) heroClickHandler?.(); }}
         >
           {bgType === "video" && d.videoUrl && (
             <video autoPlay muted loop playsInline className="absolute inset-0 w-full h-full object-cover opacity-60"><source src={d.videoUrl} /></video>
@@ -217,6 +218,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
                       data-soldout-override={(btn as any).soldOutOverrideUrl || undefined}
                       data-product-type={(btn as any).behavior === "free_enrollment" ? ((btn as any).freeEnrollProductType ?? "membership") : undefined}
                       data-product-id={(btn as any).behavior === "free_enrollment" ? ((btn as any).freeEnrollProductId ?? "") : undefined}
+                      data-checkout-type={(btn as any).checkoutProductId ? (btn as any).checkoutProductType : undefined}
+                      data-checkout-id={(btn as any).checkoutProductId ? String((btn as any).checkoutProductId) : undefined}
                       className={`px-5 sm:px-8 py-2.5 sm:py-3 rounded-lg font-semibold text-base sm:text-lg shadow-lg w-full sm:w-auto cursor-pointer ${btn.animation && btn.animation !== "none" ? `animate-${btn.animation}-btn` : ""}`}
                       style={btn.style === "outline" ? { backgroundColor: "transparent", color: btn.color, border: `2px solid ${btn.color}` } : { backgroundColor: btn.color, color: btn.textColor }}>
                       {btn.text}
@@ -248,7 +251,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "text":
       return (
         <div className="py-6 sm:py-8" style={{ backgroundColor: d.bgColor ?? "#fff", color: d.textColor ?? "#1a1a1a" }}
-          onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}>
+          onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)}>
           <CC style={{ textAlign: d.align ?? "left" }}><div className="prose" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.html ?? "") }} /></CC>
         </div>
       );
@@ -634,7 +637,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         </button>
       );
       return (
-        <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#fff" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC className="text-center">
+        <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#fff" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)}><CC className="text-center">
           {d.headline && <h2 className="text-3xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           {d.subtext && <p className="text-gray-600 mb-6 max-w-xl mx-auto" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           {priceAbove && priceBlock}
@@ -648,7 +651,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "cta_standalone": {
       const standaloneCtaBeh = d.ctaBehavior ?? (d.ctaLink && d.ctaLink.startsWith("http") ? "url" : "direct_checkout");
       return (
-        <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#f0fafa" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC style={{ textAlign: d.align ?? "center" }}>
+        <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#f0fafa" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)}><CC style={{ textAlign: d.align ?? "center" }}>
           {d.headline && <h2 className="text-2xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           {d.subtext && <p className="text-gray-600 mb-6" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           {(d.showStrikethrough && d.strikethroughPrice) && (
@@ -700,7 +703,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "cta_optin": {
       const optinCtaBeh = d.ctaBehavior ?? "direct_checkout";
       return (
-        <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#f0fafa" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC style={{ textAlign: d.align ?? "center" }}>
+        <div className="py-8 sm:py-12" style={{ backgroundColor: d.bgColor ?? "#f0fafa" }} onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)}><CC style={{ textAlign: d.align ?? "center" }}>
           {d.headline && <h2 className="text-2xl font-bold text-gray-900 mb-3" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           {d.subtext && <p className="text-gray-600 mb-6" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.subtext) }} />}
           {(d.showStrikethrough && d.strikethroughPrice) && (
@@ -732,7 +735,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
     case "price_stack": {
       const items: Array<{ text: string; price: string }> = d.items ?? [];
       return (
-        <div className={`px-8 py-10 text-center ${d.showBorder ? "border-2 rounded-2xl mx-4 my-4" : ""}`} style={{ backgroundColor: d.bgColor ?? "#ffffff", color: d.textColor ?? "#0e1e2e", borderColor: d.showBorder ? (d.borderColor ?? "#1a5f7a") : undefined }}>
+        <div onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)} className={`px-8 py-10 text-center ${d.showBorder ? "border-2 rounded-2xl mx-4 my-4" : ""}`} style={{ backgroundColor: d.bgColor ?? "#ffffff", color: d.textColor ?? "#0e1e2e", borderColor: d.showBorder ? (d.borderColor ?? "#1a5f7a") : undefined }}>
           {d.imageUrl && <img src={d.imageUrl} alt="" className="w-full max-w-lg mx-auto rounded-lg mb-6 object-cover" />}
           {d.headline && <h2 className="text-2xl md:text-3xl font-black uppercase mb-6 whitespace-pre-line" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.headline) }} />}
           {items.length > 0 && (
@@ -763,7 +766,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const cUnits = cMode === "event" ? ["Days", "Hours", "Minutes", "Seconds"] : ["Hours", "Minutes", "Seconds"];
       const cPlaceholders = cMode === "event" ? ["00", "00", "00", "00"] : [String(Math.floor((d.countdownMinutes ?? 90) / 60)).padStart(2, "0"), String((d.countdownMinutes ?? 90) % 60).padStart(2, "0"), "00"];
       return (
-        <div className={`px-8 py-10 ${d.showBorder ? "border-2 rounded-2xl mx-4 my-4" : ""}`} style={{ backgroundColor: d.bgColor ?? "#ffffff", color: d.textColor ?? "#0e1e2e", borderColor: d.showBorder ? (d.accentColor ?? "#179ca3") : undefined }}>
+        <div onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)} className={`px-8 py-10 ${d.showBorder ? "border-2 rounded-2xl mx-4 my-4" : ""}`} style={{ backgroundColor: d.bgColor ?? "#ffffff", color: d.textColor ?? "#0e1e2e", borderColor: d.showBorder ? (d.accentColor ?? "#179ca3") : undefined }}>
           {/* Countdown section */}
           <div className="text-center mb-8">
             {d.countdownHeadline && <h3 className="text-lg font-bold uppercase tracking-wide mb-3" style={{ color: d.accentColor ?? "#179ca3" }}>{d.countdownHeadline}</h3>}
@@ -1012,7 +1015,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       };
       return (
         <div className="py-6 sm:py-8" style={{ backgroundColor: d.bgColor ?? "#fff" }}
-          onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC>
+          onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)}><CC>
           <div className="flex flex-col md:flex-row gap-8 items-center">
             <div className="min-w-0" style={{ flex: `${d.leftRatio ?? 50} 1 0%` }}>{renderCol("left")}</div>
             <div className="min-w-0" style={{ flex: `${100 - (d.leftRatio ?? 50)} 1 0%` }}>{renderCol("right")}</div>
@@ -1024,7 +1027,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const cols = d.columns ?? [{ html: "" }, { html: "" }];
       return (
         <div className="py-6 sm:py-8" style={{ backgroundColor: d.bgColor ?? "#fff" }}
-          onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC>
+          onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)}><CC>
           <div className="grid" style={{ gridTemplateColumns: `repeat(${cols.length}, 1fr)`, gap: `${d.gap ?? 32}px` }}>
             {cols.map((col: any, i: number) => (
               <div key={i} className="prose" dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(col.html ?? "") }} />
@@ -1037,7 +1040,7 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
       const divStyle = d.showDividers ? { borderRightWidth: `${d.dividerWidth ?? 1}px`, borderRightStyle: d.dividerStyle ?? "solid", borderRightColor: d.dividerColor ?? "#e5e7eb", borderRadius: d.dividerRadius ? `${d.dividerRadius}px` : undefined } : {};
       return (
         <div className="py-6 sm:py-8" style={{ backgroundColor: d.bgColor ?? "#fff" }}
-          onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined)}><CC>
+          onClick={e => handleCtaBtnClick(e as React.MouseEvent<HTMLElement>, onEnroll, undefined, d)}><CC>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 items-stretch">
             <div className="prose prose-sm pr-4" style={divStyle} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.col1Html ?? "") }} />
             <div className="prose prose-sm px-4" style={divStyle} dangerouslySetInnerHTML={{ __html: normalizeAuthoredHtmlLinks(d.col2Html ?? "") }} />
@@ -1128,6 +1131,8 @@ export function BlockPreview({ block, coursePrice, courseTitle, courseId, onEnro
         </CC></div>
       );
     }
+    case "in_page_checkout":
+      return <InPageCheckoutBlock data={d} />;
     case "embedded_checkout":
     case "inline_checkout": {
       return (
