@@ -538,7 +538,19 @@ export const lmsPublicRouter = router({
         }).filter(Boolean);
       }
 
-      const storedLandingPage = landingPageRow[0] ?? null;
+      const storedLandingPageRow = landingPageRow[0] ?? null;
+      // The landing page editor saves blocks as a JSON string. Parse it here:
+      // the helpers below expect an array, and a string used to come out as
+      // "no blocks", so the public page fell back to the course-settings layout
+      // (settings cover image, description) instead of the editor's page.
+      const parseStoredBlocks = (raw: unknown): unknown[] => {
+        if (Array.isArray(raw)) return raw;
+        if (typeof raw !== "string" || !raw.trim()) return [];
+        try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+      };
+      const storedLandingPage = storedLandingPageRow
+        ? { ...storedLandingPageRow, blocks: parseStoredBlocks(storedLandingPageRow.blocks) }
+        : null;
       const [publicOrganization] = await db.select({
         slug: organizations.slug,
         customDomain: organizations.customDomain,

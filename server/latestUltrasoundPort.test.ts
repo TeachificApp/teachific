@@ -2921,16 +2921,10 @@ describe("latest Ultrasound-App learning feature port", () => {
     expect(navigation).not.toMatch(/teal|violet|purple/i);
   });
 
-  it("uses active organization theming throughout LMS community administration controls", () => {
+  it("manages communities in LMS Admin through the Products community page", () => {
     const lmsAdminSource = readFileSync(new URL("../client/src/pages/admin/LMSAdmin.tsx", import.meta.url), "utf8");
-    const communityAdministration = lmsAdminSource.slice(
-      lmsAdminSource.indexOf("function CommunityFormInline"),
-      lmsAdminSource.indexOf("// ─── Coming Soon Placeholder Tab")
-    );
-    expect(communityAdministration).toContain("bg-[var(--org-primary)] hover:brightness-90 text-white");
-    expect(communityAdministration).toContain("border-[var(--org-primary)] text-[var(--org-primary)]");
-    expect(communityAdministration).toContain("bg-[color:color-mix(in_srgb,var(--org-primary)_5%,transparent)]");
-    expect(communityAdministration).not.toMatch(/teal|violet|purple/i);
+    expect(lmsAdminSource).toContain('{activeTab === "communities" && <CommunityPage />}');
+    expect(lmsAdminSource).not.toContain("function CommunitiesTab");
   });
 
   it("uses active organization theming throughout LMS free-preview enrollment controls", () => {
@@ -4337,7 +4331,8 @@ describe("latest Ultrasound-App learning feature port", () => {
 
   it("resolves digital download analytics and bundle creation from the active organization", () => {
     const downloadsRouterSource = readFileSync(new URL("./routers/downloadsRouter.ts", import.meta.url), "utf8");
-    expect(downloadsRouterSource).toContain('const orgId = isPlatformAdmin(ctx.user.role) ? null : activeOrgId;');
+    expect(downloadsRouterSource).toContain('const orgId = activeOrgId;');
+    expect(downloadsRouterSource).not.toContain('isPlatformAdmin(ctx.user.role) ? null : activeOrgId');
     expect(downloadsRouterSource).toContain('await Promise.all(productIds.map((productId) => assertProductAccess(ctx, productId)));');
     expect(downloadsRouterSource).toContain('values({ ...bundleData, slug, orgId })');
   });

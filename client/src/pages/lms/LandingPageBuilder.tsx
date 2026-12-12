@@ -344,22 +344,8 @@ export const BLOCK_CATALOG: { type: BlockType; label: string; icon: React.ReactN
       textColor: "#111827",
       excludeCurrentSlug: true,
     } },
-  // ── Form Embed
-  { type: "form_embed", label: "Form Embed", icon: <FileText size={14} />, category: "Conversion",
-    defaultData: {
-      formId: null,
-      formSlug: "",
-      formName: "",
-      displayMode: "inline",       // "inline" | "popup_enter" | "popup_exit" | "popup_click"
-      headline: "",
-      subtext: "",
-      submitText: "Submit",
-      triggerButtonText: "Open Form",
-      enterDelayMs: 2000,
-      accentColor: "#179ca3",
-      bgColor: "#ffffff",
-      textColor: "#111827",
-    } },
+  // Form Embed was removed from the picker: schools have no form builder. Old
+  // pages that already hold a form_embed block still render it.
   // ── File Downloads
   { type: "file_download", label: "File Download", icon: <Upload size={14} />, category: "Content",
     defaultData: {
@@ -1105,7 +1091,7 @@ function CTAActionPicker({
             >
               <option value="">-- Select product --</option>
               {(productCatalog ?? []).map(p => (
-                <option key={`${p.type}:${p.id}`} value={`${p.type}:${p.id}`}>{p.name} ({p.type}) — ${Number(p.price).toFixed(2)}</option>
+                <option key={`${p.type}:${p.id}`} value={`${p.type}:${p.id}`}>{p.name} ({p.type}{(p as any).status && !["published", "public"].includes((p as any).status) ? `, ${(p as any).status}` : ""}) — ${Number(p.price).toFixed(2)}</option>
               ))}
             </select>
           </div>

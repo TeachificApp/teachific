@@ -415,7 +415,7 @@ function GrantAccessDialog({ open, productId, onClose }: { open: boolean; produc
   const [name, setName] = useState("");
   const [searchResult, setSearchResult] = useState<{ id: number; name: string | null; email: string | null } | null | undefined>(undefined);
   const utils = trpc.useUtils();
-  const findUser = trpc.platformAdmin.findUserByEmail.useMutation({
+  const findUser = trpc.downloadsAdmin.findUserByEmail.useMutation({
     onSuccess: (data) => setSearchResult(data as any ?? null),
     onError: () => setSearchResult(null),
   });

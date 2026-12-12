@@ -29,7 +29,7 @@ function assertKeyMode(key: string, live: boolean) { if (!new RegExp(`^(sk|rk)_$
 /** Administrative provisioning helper, intentionally NOT exposed as an RPC or HTTP route.
  * Parent must authenticate school admin and verify merchant account before supplying trusted identities.
  */
-export async function provisionCourse360SchoolStripeEndpoint(db: any, input: { orgId: number; gateway: "own_gateway" | "connect"; accountId: string; livemode: boolean; signingSecret: string; merchantApiKey?: string }): Promise<{ endpointId: string }> {
+export async function provisionCourse360SchoolStripeEndpoint(db: any, input: { orgId: number; gateway: "own_gateway" | "connect"; accountId: string; livemode: boolean; signingSecret: string; merchantApiKey?: string; endpointId?: string }): Promise<{ endpointId: string }> {
   if (!Number.isSafeInteger(input.orgId) || input.orgId <= 0 || !/^acct_[A-Za-z0-9]+$/.test(input.accountId) || !/^whsec_[A-Za-z0-9]+$/.test(input.signingSecret)) throw new Error("Invalid school endpoint provisioning contract");
   if (input.gateway !== "own_gateway" && input.gateway !== "connect") throw new Error("Unsupported school gateway");
   const key = input.gateway === "own_gateway" ? input.merchantApiKey : configured().connectApiKey;
@@ -40,7 +40,8 @@ export async function provisionCourse360SchoolStripeEndpoint(db: any, input: { o
     if (open(prior[0].signingSecretCiphertext, prior[0], "webhook") !== input.signingSecret || input.gateway === "own_gateway" && open(prior[0].merchantKeyCiphertext, prior[0], "merchant") !== key) throw new Error("Endpoint or merchant rotation requires reviewed continuity; existing bindings were preserved");
     return { endpointId: prior[0].id };
   }
-  const row = { id: randomUUID(), orgId: input.orgId, gateway: input.gateway, accountId: input.accountId, livemode: Number(input.livemode), active: 1 };
+  if (input.endpointId !== undefined && !/^[A-Za-z0-9-]{1,64}$/.test(input.endpointId)) throw new Error("Invalid school endpoint identifier");
+  const row = { id: input.endpointId ?? randomUUID(), orgId: input.orgId, gateway: input.gateway, accountId: input.accountId, livemode: Number(input.livemode), active: 1 };
   await db.insert(endpoints).values({ ...row, signingSecretCiphertext: seal(input.signingSecret, row, "webhook"), merchantKeyCiphertext: input.gateway === "own_gateway" ? seal(key, row, "merchant") : null });
   return { endpointId: row.id };
 }
@@ -71,7 +72,16 @@ export async function resolveProtectedCourse360CheckoutGateway(db: any, org: any
   if (!gateway) return null;
   const clauses = [eq(endpoints.orgId, org.id), eq(endpoints.gateway, gateway), eq(endpoints.active, 1)];
   if (gateway === "connect") clauses.push(eq(endpoints.accountId, org.stripeConnectAccountId ?? ""));
-  const rows = await db.select().from(endpoints).where(and(...clauses));
+  let rows = await db.select().from(endpoints).where(and(...clauses));
+  if (!rows.length && gateway === "connect") {
+    // Stripe Connect schools share the platform's single Connect webhook, so the
+    // school's registry row can be created automatically once the account is live.
+    const made = await ensureCourse360ConnectSchoolEndpoint(db, org).catch((error: any) => {
+      console.warn("[SchoolPayments] Could not register Connect school endpoint", org.id, error?.message ?? error);
+      return null;
+    });
+    if (made) rows = await db.select().from(endpoints).where(and(...clauses));
+  }
   if (!rows.length) return null;
   if (rows.length !== 1) throw new Error("School checkout requires one explicit protected account/mode endpoint");
   if (gateway === "own_gateway" && org.ownStripeSecretKeyEncrypted) {
@@ -86,4 +96,51 @@ export async function resolveProtectedCourse360PurchaseGateway(db: any, purchase
   if (!rows.length) return null;
   if (rows.length !== 1) throw new Error("Historical purchase requires an explicit protected account/mode binding");
   return (await resolveCourse360SchoolStripeEndpoint(db, rows[0].id)).gateway;
+}
+
+/** Platform-level Stripe Connect webhook secret ("Events on connected accounts"), shared by every Connect school. */
+export function course360ConnectWebhookSecret(env: Record<string, string | undefined> = process.env): string | null {
+  const value = env.COURSE360_CONNECT_WEBHOOK_SECRET?.trim();
+  return value && /^whsec_[A-Za-z0-9]+$/.test(value) ? value : null;
+}
+/** Mode of the platform key used for Connect charges; null when the gateway bootstrap is not ready. */
+export function course360ConnectLivemode(): boolean | null {
+  const key = bootstrap?.connectApiKey;
+  if (!key) return null;
+  if (/^(sk|rk)_live_/.test(key)) return true;
+  if (/^(sk|rk)_test_/.test(key)) return false;
+  return null;
+}
+export function course360ConnectEndpointId(orgId: number, accountId: string, livemode: boolean): string {
+  return `connect-${orgId}-${accountId.replace(/^acct_/, "")}-${livemode ? "live" : "test"}`.slice(0, 64);
+}
+/**
+ * Registers the school's Connect account in the protected registry using the shared
+ * platform Connect webhook. Needs COURSE360_SCHOOL_GATEWAY_ENCRYPTION_KEY and
+ * COURSE360_CONNECT_WEBHOOK_SECRET. Only an active account that Stripe reports as able
+ * to take charges is registered; anything else returns null and checkout stays closed.
+ */
+export async function ensureCourse360ConnectSchoolEndpoint(db: any, org: any): Promise<{ endpointId: string } | null> {
+  if (!bootstrap?.connectApiKey) return null;
+  if (!org || !Number.isSafeInteger(org.id) || org.id <= 0 || org.isActive === false) return null;
+  if (org.paymentGateway !== "teachific_pay" || org.stripeConnectStatus !== "active" || !/^acct_[A-Za-z0-9]+$/.test(org.stripeConnectAccountId ?? "")) return null;
+  const signingSecret = course360ConnectWebhookSecret();
+  const livemode = course360ConnectLivemode();
+  if (!signingSecret || livemode == null) return null;
+  const accountId: string = org.stripeConnectAccountId;
+  const existing = await db.select().from(endpoints).where(and(eq(endpoints.orgId, org.id), eq(endpoints.gateway, "connect"), eq(endpoints.accountId, accountId), eq(endpoints.livemode, Number(livemode)), eq(endpoints.active, 1)));
+  if (existing.length === 1) return { endpointId: existing[0].id };
+  if (existing.length > 1) return null;
+  const stripe = new Stripe(bootstrap.connectApiKey, { apiVersion: "2024-06-20" as any });
+  const account: any = await stripe.accounts.retrieve(accountId);
+  if (!account || account.id !== accountId || !account.charges_enabled) return null;
+  const endpointId = course360ConnectEndpointId(org.id, accountId, livemode);
+  try {
+    return await provisionCourse360SchoolStripeEndpoint(db, { orgId: org.id, gateway: "connect", accountId, livemode, signingSecret, endpointId });
+  } catch (error) {
+    // A concurrent request may have inserted the same deterministic row first.
+    const [row] = await db.select().from(endpoints).where(and(eq(endpoints.id, endpointId), eq(endpoints.orgId, org.id), eq(endpoints.active, 1))).limit(1);
+    if (row) return { endpointId: row.id };
+    throw error;
+  }
 }

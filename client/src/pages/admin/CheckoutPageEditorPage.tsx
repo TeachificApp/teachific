@@ -960,8 +960,8 @@ export default function CheckoutPageEditorPage() {
     : entityType === "download" ? `/admin/lms?tab=downloads&editDownload=${entityId}`
     : entityType === "product" ? `/admin/lms?tab=products&editProduct=${entityId}`
     : entityType === "webinar" ? `/admin/lms?tab=webinars&editWebinar=${entityId}`
-    : entityType === "bundle" ? `/admin/lms?tab=bundles&editBundle=${entityId}`
-    : entityType === "membership" ? `/admin/lms?tab=memberships&editMembership=${entityId}`
+    : entityType === "bundle" ? `/products/bundles/${entityId}/edit`
+    : entityType === "membership" ? `/products/memberships/${entityId}/edit`
     : `/admin/lms`;
 
   const selectedSection = config && selectedIdx !== null ? config.sections[selectedIdx] : null;

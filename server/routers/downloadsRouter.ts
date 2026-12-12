@@ -374,9 +374,8 @@ export const downloadsAdminRouter = router({
     await assertAdmin(ctx);
     const db = await getDb();
     if (!db) return [];
-    if (isPlatformAdmin(ctx.user.role)) {
-      return db.select().from(digitalProducts).orderBy(asc(digitalProducts.libraryOrder), desc(digitalProducts.createdAt));
-    }
+    // Everyone, platform admins included, sees only the school they are working in.
+    // A platform admin reaches another school's products by switching into that school.
     const orgId = await assertAdmin(ctx);
     return db.select().from(digitalProducts).where(eq(digitalProducts.orgId, orgId)).orderBy(asc(digitalProducts.libraryOrder), desc(digitalProducts.createdAt));
   }),
@@ -639,12 +638,12 @@ export const downloadsAdminRouter = router({
       return { success: true };
     }),
 
-  /** Get download analytics for all products (admin) — scoped to caller's org unless platform admin */
+  /** Get download analytics for the active school's products (admin) */
   getAnalytics: protectedProcedure.query(async ({ ctx }) => {
     const activeOrgId = await assertAdmin(ctx);
     const db = await getDb();
     if (!db) return { products: [], recentDownloads: [] };
-    const orgId = isPlatformAdmin(ctx.user.role) ? null : activeOrgId;
+    const orgId = activeOrgId;
 
     // Per-product stats
     const products = await db.select({
@@ -653,7 +652,7 @@ export const downloadsAdminRouter = router({
       downloadCount: digitalProducts.downloadCount,
       slug: digitalProducts.slug,
     }).from(digitalProducts)
-      .where(orgId !== null ? eq(digitalProducts.orgId, orgId) : undefined)
+      .where(eq(digitalProducts.orgId, orgId))
       .orderBy(desc(digitalProducts.downloadCount));
 
     // Recent 50 download events
@@ -666,7 +665,7 @@ export const downloadsAdminRouter = router({
       productTitle: digitalProducts.title,
       fileName: digitalProductFiles.fileName,
     }).from(digitalDownloadEvents)
-      .leftJoin(digitalProducts, eq(digitalDownloadEvents.productId, digitalProducts.id))
+      .innerJoin(digitalProducts, and(eq(digitalDownloadEvents.productId, digitalProducts.id), eq(digitalProducts.orgId, orgId)))
       .leftJoin(digitalProductFiles, eq(digitalDownloadEvents.fileId, digitalProductFiles.id))
       .orderBy(desc(digitalDownloadEvents.downloadedAt))
       .limit(50);
@@ -675,14 +674,14 @@ export const downloadsAdminRouter = router({
   }),
 
   // ─── Bundle Admin CRUD ─────────────────────────────────────────────────────
-  /** List all bundles (admin) — scoped to caller's org unless platform admin */
+  /** List the active school's bundles (admin) */
   listBundles: protectedProcedure.query(async ({ ctx }) => {
     const activeOrgId = await assertAdmin(ctx);
     const db = await getDb();
     if (!db) return [];
-    const orgId = isPlatformAdmin(ctx.user.role) ? null : activeOrgId;
+    const orgId = activeOrgId;
     const bundles = await db.select().from(digitalBundles)
-      .where(orgId !== null ? eq(digitalBundles.orgId, orgId) : undefined)
+      .where(eq(digitalBundles.orgId, orgId))
       .orderBy(desc(digitalBundles.createdAt));
     const result = await Promise.all(bundles.map(async (bundle) => {
       const items = await db.select({
@@ -959,6 +958,22 @@ export const downloadsAdminRouter = router({
     }),
 
   /** Admin: create a new user account (if needed) and grant them access to a bundle */
+  /**
+   * Exact-email account lookup for the "grant access" dialogs (bundles,
+   * downloads, physical products). Only school admins may call it, and it
+   * matches one full address, never a partial search.
+   */
+  findUserByEmail: protectedProcedure
+    .input(z.object({ email: z.string().trim().email() }))
+    .mutation(async ({ ctx, input }) => {
+      await assertAdmin(ctx);
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [user] = await db.select({ id: users.id, name: users.name, email: users.email }).from(users)
+        .where(sql`LOWER(${users.email}) = LOWER(${input.email})`).limit(1);
+      return user ?? null;
+    }),
+
   createAndGrantBundleAccess: protectedProcedure
     .input(z.object({
       bundleId: z.number(),
@@ -969,7 +984,7 @@ export const downloadsAdminRouter = router({
       await assertAdmin(ctx);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await assertProductAccess(ctx, input.productId);
+      await assertBundleAccess(ctx, input.bundleId);
       // Find or create user
       const [existing] = await db.select({ id: users.id }).from(users)
         .where(sql`LOWER(${users.email}) = LOWER(${input.email})`).limit(1);

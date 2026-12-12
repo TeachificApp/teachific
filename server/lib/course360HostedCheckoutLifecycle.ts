@@ -46,6 +46,13 @@ export async function reconcileCourse360HostedRecurring(input: { db: any; subscr
     const [binding] = await tx.select().from(bindings).where(eq(bindings.id, matches[0].id)).for("update").limit(1);
     if (!binding || binding.orgId !== input.verifiedOrgId || binding.gateway !== gateway.gateway) throw new Error("Recurring school/gateway binding mismatch");
     const [purchase] = await tx.select().from(purchases).where(and(eq(purchases.id, binding.purchaseId), eq(purchases.orgId, binding.orgId))).limit(1);
+    if (purchase && ["refunded", "disputed"].includes(purchase.status) && purchase.stripeSubscriptionId === binding.subscriptionId && purchase.userId === binding.userId) {
+      // Refunded or disputed: record the renewal state, but a renewal never re-grants reversed access.
+      const subscription = await gateway.stripe.subscriptions.retrieve(binding.subscriptionId, {}, gateway.requestOptions);
+      const state = course360RecurringState(subscription);
+      await tx.update(bindings).set({ rawStatus: state.rawStatus, periodEnd: state.cutoff, cancelAtPeriodEnd: state.cancelAtPeriodEnd, updatedAt: new Date() }).where(eq(bindings.id, binding.id));
+      return { handled: true, status: state.rawStatus, active: false, purchaseId: purchase.id, reversed: purchase.status };
+    }
     if (!purchase || purchase.status !== "completed" || purchase.userId !== binding.userId || purchase.contentType !== binding.contentType || purchase.contentId !== binding.contentId || purchase.accountId !== binding.accountId || purchase.gateway !== binding.gateway || purchase.stripeSubscriptionId !== binding.subscriptionId) throw new Error("Recurring immutable ledger identity mismatch");
     const subscription = await gateway.stripe.subscriptions.retrieve(binding.subscriptionId, {}, gateway.requestOptions);
     assertHostedSubscriptionIdentity(subscription, purchase, binding.customerId, input.livemode);
@@ -54,6 +61,7 @@ export async function reconcileCourse360HostedRecurring(input: { db: any; subscr
     const affected = await tx.select().from(sources).where(and(eq(sources.purchaseId, purchase.id), eq(sources.subscriptionId, binding.subscriptionId), eq(sources.orgId, binding.orgId), eq(sources.userId, binding.userId)));
     affected.sort((a: any, b: any) => a.targetId.localeCompare(b.targetId) || a.id.localeCompare(b.id));
     for (const source of affected) {
+      if (["refunded", "disputed"].includes(source.status)) continue;
       const [target] = await tx.select().from(targets).where(eq(targets.id, source.targetId)).for("update").limit(1);
       if (!target || target.orgId !== binding.orgId || target.userId !== binding.userId || target.family !== source.family || target.resourceId !== source.resourceId) throw new Error("Recurring source target identity mismatch");
       await tx.update(sources).set({ status: state.active ? "active" : "expired", cutoff: state.cutoff, updatedAt: new Date() }).where(and(eq(sources.id, source.id), eq(sources.purchaseId, purchase.id), eq(sources.subscriptionId, binding.subscriptionId)));
