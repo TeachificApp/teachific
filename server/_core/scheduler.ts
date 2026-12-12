@@ -17,6 +17,8 @@ import { getDb } from "../db";
 const TICK_MS = 60_000;
 const BATCH = 25;
 let running = false;
+const GROUP_SEAT_SYNC_MS = 15 * 60_000;
+let lastGroupSeatSync = 0;
 let timer: NodeJS.Timeout | undefined;
 
 export async function runSchedulerTick(now = new Date()) {
@@ -32,6 +34,17 @@ export async function runSchedulerTick(now = new Date()) {
       await backfillActiveOrganizations();
     } catch (error) {
       console.error("[ActiveOrg] Backfill failed:", error instanceof Error ? error.message : error);
+    }
+
+    // Team-purchase groups follow the buyer's purchase (refunds, renewals).
+    if (now.getTime() - lastGroupSeatSync >= GROUP_SEAT_SYNC_MS) {
+      lastGroupSeatSync = now.getTime();
+      try {
+        const { syncTeamPurchaseGroups } = await import("../lib/groupSeats/service");
+        await syncTeamPurchaseGroups(db);
+      } catch (error) {
+        console.error("[GroupSeats] Sync failed:", error instanceof Error ? error.message : error);
+      }
     }
 
     const dueCampaigns = await db

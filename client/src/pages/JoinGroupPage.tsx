@@ -9,7 +9,7 @@ import { Loader2, Users, CheckCircle, AlertCircle } from "lucide-react";
 
 export default function JoinGroupPage() {
   const [, setLocation] = useLocation();
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [token, setToken] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "joining" | "success" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");

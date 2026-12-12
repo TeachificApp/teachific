@@ -148,6 +148,7 @@ import { funnel360NativeRouter } from "./routers/funnel360NativeRouter";
 import { funnel360PublicRouter } from "./routers/funnel360PublicRouter";
 import { lmsAdminRouter } from "./routers/lmsAdminRouter";
 import { lmsPublicRouter, lmsLearnerRouter, lmsGroupRouter } from "./routers/lmsRouter";
+import { groupSeatsRouter } from "./routers/groupSeatsRouter";
 import { lmsEnrollmentAdminRouter } from "./routers/lmsEnrollmentAdminRouter";
 import { lmsCheckoutPublicRouter, lmsCheckoutLearnerRouter, lmsCheckoutAdminRouter } from "./routers/lmsCheckoutRouter";
 import { checkoutTermsRouter } from "./routers/checkoutTermsRouter";
@@ -304,6 +305,7 @@ export const appRouter = router({
   funnel360Public: funnel360PublicRouter,
   lmsAdmin: lmsAdminRouter,
   lmsGroup: lmsGroupRouter,
+  groupSeats: groupSeatsRouter,
   lmsLearner: lmsLearnerRouter,
   lmsEnrollmentAdmin: lmsEnrollmentAdminRouter,
   lmsCheckout: lmsCheckoutPublicRouter,

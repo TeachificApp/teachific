@@ -2804,31 +2804,16 @@ describe("latest Ultrasound-App learning feature port", () => {
     expect(copyAndMoveDialogs).not.toMatch(/teal|violet|purple/i);
   });
 
-  it("uses active organization theming throughout LMS group-order seat assignment controls", () => {
+  it("uses active organization theming throughout LMS group seat and team administration controls", () => {
+    // LMS Admin → Teams shows the school-wide Groups page; its seat and group-admin
+    // controls use the theme's primary color, which OrgThemeContext sets from the school.
     const lmsAdminSource = readFileSync(new URL("../client/src/pages/admin/LMSAdmin.tsx", import.meta.url), "utf8");
-    const groupSeatPanel = lmsAdminSource.slice(
-      lmsAdminSource.indexOf("function GroupSeatAssignPanel"),
-      lmsAdminSource.indexOf("function GroupsTab")
-    );
-    expect(groupSeatPanel).toContain("bg-[var(--org-primary)] text-white");
-    expect(groupSeatPanel).toContain("bg-[color:color-mix(in_srgb,var(--org-primary)_8%,transparent)]");
-    expect(groupSeatPanel).toContain("border-[color:color-mix(in_srgb,var(--org-primary)_25%,transparent)]");
-    expect(groupSeatPanel).toContain("bg-[var(--org-primary)] hover:brightness-90 text-white");
-    expect(groupSeatPanel).not.toMatch(/teal|violet|purple/i);
-  });
-
-  it("uses active organization theming throughout LMS team administration controls", () => {
-    const lmsAdminSource = readFileSync(new URL("../client/src/pages/admin/LMSAdmin.tsx", import.meta.url), "utf8");
-    const teamAdministration = lmsAdminSource.slice(
-      lmsAdminSource.indexOf("function GroupsTab"),
-      lmsAdminSource.indexOf("// ─── Instructor Analytics Permissions Dialog")
-    );
-    expect(teamAdministration).toContain("bg-[var(--org-primary)] hover:brightness-90 text-white");
-    expect(teamAdministration).toContain("bg-[color:color-mix(in_srgb,var(--org-primary)_8%,transparent)]");
-    expect(teamAdministration).toContain("text-[var(--org-primary)] hover:underline");
-    expect(teamAdministration).toContain("focus:ring-2 focus:ring-[var(--org-primary)]");
-    expect(teamAdministration).toContain("accent-[var(--org-primary)]");
-    expect(teamAdministration).not.toMatch(/teal|violet|purple/i);
+    expect(lmsAdminSource).toContain("return <GroupsPage embedded />;");
+    for (const file of ["../client/src/pages/members/GroupsPage.tsx", "../client/src/components/groups/GroupDetailPanel.tsx", "../client/src/pages/MyTeamPage.tsx"]) {
+      const source = readFileSync(new URL(file, import.meta.url), "utf8");
+      expect(source).toContain("text-primary");
+      expect(source).not.toMatch(/teal|violet|purple|#189aa1/i);
+    }
   });
 
   it("uses active organization theming throughout LMS landing-page builder controls", () => {
