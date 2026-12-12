@@ -30,7 +30,7 @@ export default function CheckoutCompletePage() {
           const target = data.contentType === "course"
             ? `/courses/${data.slug}/player`
             : data.contentType === "download"
-            ? `/downloads`
+            ? (data.slug ? `/downloads/${encodeURIComponent(data.slug)}/files` : `/downloads`)
             : "/dashboard";
           navigate(target);
         }, 2000);
@@ -85,7 +85,7 @@ export default function CheckoutCompletePage() {
                 const target = contentType === "course"
                   ? `/courses/${slug}/player`
                   : contentType === "download"
-                  ? `/downloads`
+                  ? (slug ? `/downloads/${encodeURIComponent(slug)}/files` : `/downloads`)
                   : "/dashboard";
                 navigate(target);
               }}
