@@ -345,7 +345,7 @@ function GrantBundleAccessDialog({ open, bundleId, onClose }: { open: boolean; b
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [searchResult, setSearchResult] = useState<{ id: number; name: string | null; email: string | null } | null | undefined>(undefined);
-  const findUser = trpc.platformAdmin.findUserByEmail.useMutation({
+  const findUser = trpc.downloadsAdmin.findUserByEmail.useMutation({
     onSuccess: (data) => setSearchResult(data as any ?? null),
     onError: () => setSearchResult(null),
   });
