@@ -26,6 +26,13 @@ export async function runSchedulerTick(now = new Date()) {
   try {
     const db = await getDb();
     if (!db) return result;
+    // New members (signups, invites) get a saved school selection within a minute.
+    try {
+      const { backfillActiveOrganizations } = await import("../lib/activeOrgBackfill");
+      await backfillActiveOrganizations();
+    } catch (error) {
+      console.error("[ActiveOrg] Backfill failed:", error instanceof Error ? error.message : error);
+    }
 
     const dueCampaigns = await db
       .select({ id: emailCampaigns.id })

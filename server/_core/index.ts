@@ -307,6 +307,15 @@ async function startServer() {
     }
   }
 
+  // Give school members without a saved school selection their own school.
+  try {
+    const { backfillActiveOrganizations } = await import("../lib/activeOrgBackfill");
+    const added = await backfillActiveOrganizations();
+    if (added) console.log(`[ActiveOrg] Saved a school selection for ${added} user(s)`);
+  } catch (err: any) {
+    console.error("[ActiveOrg] Backfill failed:", err?.message ?? err);
+  }
+
   // Scheduled email campaigns and workflow steps (replaces the Manus heartbeat service).
   const { startScheduler } = await import("./scheduler");
   startScheduler();
