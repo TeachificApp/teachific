@@ -171,10 +171,10 @@ describe("Course360 legacy Category and Group active-school scope", () => {
     const categoryPage = readFileSync(new URL("../client/src/pages/products/CategoriesPage.tsx", import.meta.url), "utf8");
     const groupsPage = readFileSync(new URL("../client/src/pages/members/GroupsPage.tsx", import.meta.url), "utf8");
     expect(categoryPage).toContain("data: {");
-    expect(groupsPage).toContain("groupId: editId");
-    expect(groupsPage).toContain("deleteMut.mutate({ groupId: deleteConfirmId })");
-    expect(groupsPage).toContain("csvImportMut.mutate({ groupId: csvImportGroupId, rows })");
-    expect(groupsPage).toContain("setInviteLink(res.inviteUrl)");
+    // Members → Groups now runs on the school-scoped group seats router (server/routers/groupSeatsRouter.ts).
+    expect(groupsPage).toContain("trpc.groupSeats.admin.overview.useQuery()");
+    expect(groupsPage).toContain("remove.mutate({ groupId: group.id })");
+    expect(groupsPage).not.toContain("trpc.lms.groups.");
   });
 
   it("keeps Group invite links on legacy group records with expiry, owner-domain URLs, and tenant-bound redemption", () => {

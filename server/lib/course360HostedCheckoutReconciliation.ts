@@ -225,7 +225,7 @@ export async function reconcileCourse360HostedSignedSession(input: Course360Host
 
 export async function commitHostedGrant(db: any, purchase: HostedPurchase, content: any, periodEnd: Date | null, recurring?: { subscription: any; customerId: string; livemode: boolean; gateway: HostedGateway; requireTrial?: boolean }): Promise<Course360HostedReconciliationResult> {
   if (typeof db.transaction !== "function") throw new Error("Hosted fulfillment requires a transactional database");
-  return db.transaction(async (tx: any) => {
+  const result: Course360HostedReconciliationResult = await db.transaction(async (tx: any) => {
     const [locked] = await tx.select().from(purchases).where(and(eq(purchases.id, purchase.id), eq(purchases.orgId, purchase.orgId))).for("update").limit(1);
     if (!locked) throw new Error("Hosted purchase disappeared");
     if (locked.status === "completed" && recurring) {
@@ -253,6 +253,18 @@ export async function commitHostedGrant(db: any, purchase: HostedPurchase, conte
     await tx.update(purchases).set({ amount: purchase.amount, stripeSessionId: purchase.stripeSessionId, stripeSubscriptionId: purchase.stripeSubscriptionId, stripePaymentIntentId: purchase.stripePaymentIntentId, status: "completed", completedAt: new Date() }).where(and(eq(purchases.id, purchase.id), eq(purchases.orgId, purchase.orgId)));
     return { handled: true, success: true, alreadyGranted: false, purchaseId: purchase.id, orgId: purchase.orgId, userId: purchase.userId, contentType: purchase.contentType, slug: purchase.contentSlug };
   });
+  // Team pricing: the extra seats become a group the buyer manages. Runs after
+  // the grant commits (table setup can't run inside a transaction); My Team
+  // catches up any purchase this misses.
+  if (purchase.contentType === "course" && purchase.seats > 1) {
+    try {
+      const { provisionTeamPurchaseGroup } = await import("./groupSeats/service");
+      await provisionTeamPurchaseGroup(db, purchase);
+    } catch (error) {
+      console.error("[GroupSeats] Team purchase group setup failed:", error instanceof Error ? error.message : error);
+    }
+  }
+  return result;
 }
 
 export async function fulfillCourse360HostedFreePurchase(db: any, purchase: HostedPurchase, content: any) {

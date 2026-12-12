@@ -94,7 +94,9 @@ import PublicPagePage from "./pages/PublicPagePage";
 import PublicFunnelPage from "./pages/PublicFunnelPage";
 
 import GroupsPage from "./pages/members/GroupsPage";
-import GroupManagerPortalPage from "./pages/members/GroupManagerPortalPage";
+import MyTeamPage from "./pages/MyTeamPage";
+import GroupSignupPage from "./pages/GroupSignupPage";
+import GroupInvitePage from "./pages/GroupInvitePage";
 import MemberCertificatesPage from "./pages/members/MemberCertificatesPage";
 import OrganizationAccountsPage from "./pages/members/OrganizationAccountsPage";
 import DiscussionsPage from "./pages/members/DiscussionsPage";
@@ -306,6 +308,9 @@ function BareRouter() {
         <Route path="/verify-email" component={VerifyEmailPage} />
         <Route path="/magic-link/verify" component={MagicLinkVerifyPage} />
         <Route path="/join-group" component={JoinGroupPage} />
+        <Route path="/group-signup" component={GroupSignupPage} />
+        <Route path="/group-invite" component={GroupInvitePage} />
+        <Route path="/my-team">{() => <MyTeamPage />}</Route>
         {/* Marketing landing page — shown to logged-out visitors at root */}
         <Route path="/" component={LandingPage} />
         {/* Support page — publicly accessible */}
@@ -355,8 +360,8 @@ function AdminRouter() {
           {/* ── Members ── */}
           <Route path="/members/users" component={MembersPage} />
           <Route path="/members/organization-accounts" component={OrganizationAccountsPage} />
-          <Route path="/members/groups" component={GroupsPage} />
-          <Route path="/members/group-manager" component={GroupManagerPortalPage} />
+          <Route path="/members/groups">{() => <GroupsPage />}</Route>
+          <Route path="/members/group-manager">{() => <div className="p-4 sm:p-6 max-w-5xl mx-auto"><MyTeamPage embedded /></div>}</Route>
           <Route path="/members/certificates" component={MemberCertificatesPage} />
           <Route path="/members/discussions" component={DiscussionsPage} />
           <Route path="/members/assignments" component={AssignmentsPage} />
@@ -742,7 +747,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/products/bundles/:id/edit">{() => <BundleEditorPage />}</Route>
         <Route path="/products/physical">{() => <DashboardLayout><PhysicalProductsAdmin /></DashboardLayout>}</Route>
         <Route path="/products/workshops">{() => <DashboardLayout><WorkshopsPage /></DashboardLayout>}</Route>
-        <Route path="/members/group-manager">{() => <DashboardLayout><GroupManagerPortalPage /></DashboardLayout>}</Route>
+        <Route path="/members/group-manager">{() => <DashboardLayout><div className="p-4 sm:p-6 max-w-5xl mx-auto"><MyTeamPage embedded /></div></DashboardLayout>}</Route>
         <Route path="/sales/group-orders">{() => <DashboardLayout><GroupOrdersPage /></DashboardLayout>}</Route>
         <Route path="/sales/order-bumps/:id" component={OrderBumpEditorPage} />
         <Route path="/sales/order-bumps">{() => <DashboardLayout><OrderBumpsPage /></DashboardLayout>}</Route>
@@ -797,6 +802,10 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/memberships/:id" component={MembershipPublicPage} />
         <Route path="/shop/:slug" component={DigitalProductSalesPage} />
         <Route path="/checkout/complete" component={CheckoutCompletePage} />
+        <Route path="/checkout/:contentType/:slug" component={HostedCheckoutPage} />
+        <Route path="/group-signup" component={GroupSignupPage} />
+        <Route path="/group-invite" component={GroupInvitePage} />
+        <Route path="/my-team">{() => <MyTeamPage />}</Route>
         <Route path="/forms/:orgSlug/:slug" component={FormPlayerPage} />
         <Route path="/forms/:slug" component={FormPlayerPage} />
         <Route path="/quiz/:shareToken" component={PublicQuizPlayerPage} />
@@ -898,6 +907,7 @@ function Router() {
     path.startsWith("/widget/") ||
     path.startsWith("/learn/") ||
     path.startsWith("/teach-games/join/") ||
+    path === "/group-signup" || path === "/group-invite" || path === "/my-team" ||
     path.startsWith("/school") ||
     path.startsWith("/p/") ||
     path.startsWith("/funnel/") ||
