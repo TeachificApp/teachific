@@ -58,7 +58,7 @@ export function getBrandNavConfig(_brand?: Brand): BrandNavConfig {
   return {
     navGroups: PLATFORM_NAV_GROUPS,
     hiddenNavItems: PLATFORM_HIDDEN_NAV,
-    logoUrl: "/manus-storage/LOGO_d33d81b9.png",
+    logoUrl: "/brand/course360-logo.svg",
     logoAlt: "Course360™ — Create. Teach. Grow.",
     title: "Course360™",
     subtitle: "SCORM & LMS Hosting Platform",

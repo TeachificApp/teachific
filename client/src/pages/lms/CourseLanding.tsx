@@ -1,3 +1,4 @@
+import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
 import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
@@ -1543,6 +1544,9 @@ export default function CourseLanding() {
             )}
           </div>
         )}
+        <div className="py-6 text-center text-gray-500">
+          <PoweredByCourse360 orgId={(course as any)?.orgId ?? organization?.id ?? null} />
+        </div>
         {enrollmentDialogs}
       </div>
     );
@@ -1801,6 +1805,9 @@ export default function CourseLanding() {
             </ul>
           </div>
         </div>
+      </div>
+      <div className="py-6 text-center text-gray-500">
+        <PoweredByCourse360 orgId={(course as any)?.orgId ?? organization?.id ?? null} />
       </div>
     </div>
 

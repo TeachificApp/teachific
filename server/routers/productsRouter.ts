@@ -191,6 +191,7 @@ export const productsPublicRouter = router({
         ))
         .orderBy(asc(physicalProductPricingOptions.sortOrder));
       const [organization] = await db.select({
+        id: organizations.id,
         name: organizations.name,
         logoUrl: organizations.logoUrl,
         primaryColor: orgThemes.studentPrimaryColor,

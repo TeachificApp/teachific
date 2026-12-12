@@ -1,3 +1,4 @@
+import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
 import { useMemo, useRef, useState } from "react";
 import { useParams, useSearch } from "wouter";
 import { CheckCircle2, Loader2, Package, ShieldCheck } from "lucide-react";
@@ -261,7 +262,8 @@ export default function PublicPhysicalProductSalesPage() {
       {landingBlocks.length > 0 && <div className="border-t bg-white">{landingBlocks.map(renderLandingBlock)}</div>}
 
       <footer className="border-t bg-white px-5 py-8 text-center text-sm text-slate-500">
-        {organization?.name ? `${organization.name} · ` : ""}Powered by Course360™
+        {organization?.name ? <div className="mb-2">{organization.name}</div> : null}
+        <PoweredByCourse360 orgId={(organization as any)?.id ?? null} />
       </footer>
     </main>
   );

@@ -10,6 +10,7 @@
  *  - Promo code input
  *  - Stripe redirect or free-access grant
  */
+import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -750,6 +751,9 @@ export default function HostedCheckoutPage() {
           {(checkoutConfig?.footer as any).text}
         </div>
       )}
+      <div className="py-4 text-center text-muted-foreground">
+        <PoweredByCourse360 orgId={org?.id ?? null} />
+      </div>
     </div>
   );
 }

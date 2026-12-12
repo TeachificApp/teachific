@@ -1,3 +1,4 @@
+import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
 /**
  * WidgetRenderer — public iframe page served at /widget/:token
  *
@@ -389,16 +390,9 @@ export default function WidgetRenderer() {
         </div>
       )}
 
-      {/* Powered by footer */}
+      {/* Powered by footer — hidden only for Pro+ schools with white-label on */}
       <div style={{ marginTop: 20, textAlign: "center" }}>
-        <a
-          href="https://course360.app"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ fontSize: 11, color: t.subtext, textDecoration: "none", opacity: 0.6 }}
-        >
-          Powered by Course360™
-        </a>
+        <PoweredByCourse360 orgId={(widget as any)?.orgId ?? null} color={t.subtext} />
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { Clapperboard } from "lucide-react";
-import { COURSE360_PLATFORM_LOGO_ALT, COURSE360_PLATFORM_LOGO_URL } from "@/config/platformBrand";
+import { COURSE360_PLATFORM_LOGO_ALT, COURSE360_PLATFORM_ICON_URL } from "@/config/platformBrand";
 
 /**
  * Full-page branded loading screen shown while auth state resolves.
@@ -21,7 +21,7 @@ export default function LoadingScreen() {
         </span>
       </div>
 
-      <img src={COURSE360_PLATFORM_LOGO_URL} alt={COURSE360_PLATFORM_LOGO_ALT} className="h-24 w-24 object-contain" />
+      <img src={COURSE360_PLATFORM_ICON_URL} alt={COURSE360_PLATFORM_LOGO_ALT} className="h-24 w-24 object-contain" />
 
       {/* Tagline */}
       <p

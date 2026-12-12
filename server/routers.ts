@@ -9,6 +9,7 @@ import { getOrgBaseUrl } from "./lib/orgUrl";
 import { isValidOrganizationTimeZone } from "../shared/emailCampaignSchedule";
 import { getEffectiveSubscriptionPlan } from "../shared/subscriptionEntitlement";
 import { getLimits } from "../shared/tierLimits";
+import { schoolShowsCourse360Branding } from "./lib/course360BrandingEntitlement";
 import https from "node:https";
 import { TRPCError } from "@trpc/server";
 import { requireCourse360AppCapability, requireCourse360AppOrganization, getCourse360AppCapabilityStatus } from "./lib/course360AppCapabilities";
@@ -1827,6 +1828,17 @@ export const appRouter = router({
         return { termsOfService: org.termsOfService ?? '', privacyPolicy: org.privacyPolicy ?? '', requireTermsAgreement: org.requireTermsAgreement ?? false, orgId: org.id, orgName: org.name, footerLinks: org.footerLinks ?? '' };
       }),
     // Public endpoint: fetch school/org info by slug (for storefront, no auth required)
+    /** Public: whether a school's pages must show "Powered by Course360™" (white-label is Pro+ only). */
+    publicBranding: publicProcedure
+      .input(z.object({ orgId: z.number().int().positive().optional(), slug: z.string().max(100).optional() }))
+      .query(async ({ input }) => {
+        const db = await getDb();
+        if (!db) return { showCourse360Branding: true };
+        let orgId = input.orgId ?? null;
+        if (!orgId && input.slug) orgId = (await getOrgBySlug(input.slug))?.id ?? null;
+        if (!orgId) return { showCourse360Branding: true };
+        return { showCourse360Branding: await schoolShowsCourse360Branding(db, orgId) };
+      }),
     publicSchoolBySlug: publicProcedure
       .input(z.object({ slug: z.string() }))
       .query(async ({ input }) => {
