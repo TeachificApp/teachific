@@ -1986,6 +1986,15 @@ export const lmsLearnerRouter = router({
         );
       };
 
+      // When the school asks buyers to accept terms, send them to its own checkout page
+      // (which shows the terms) instead of straight to Stripe. The discount code travels along.
+      const termsHandoffRequired = async (contentType: string, contentId: number, orgId: number) => {
+        const { resolveCheckoutTermsForItem } = await import("../lib/checkoutTermsSettings");
+        return (await resolveCheckoutTermsForItem(db, contentType, contentId, orgId)).required;
+      };
+      const termsHandoffUrl = (baseUrl: string, path: string) =>
+        `${baseUrl}${path}${input.promoCode?.trim() ? `?promo=${encodeURIComponent(input.promoCode.trim())}` : ""}`;
+
       const createScopedDiscount = async (target: {
         orgId: number;
         contentType: CouponTargetContentType;
@@ -2023,6 +2032,9 @@ export const lmsLearnerRouter = router({
           return { checkoutUrl: null, alreadyEnrolled: false, free: true };
         }
         const organizationBaseUrl = await resolveOrganizationBaseUrl(course.orgId);
+        if (await termsHandoffRequired("course", course.id, course.orgId)) {
+          return { checkoutUrl: termsHandoffUrl(organizationBaseUrl, `/checkout/course/${encodeURIComponent(course.slug)}`), alreadyEnrolled: false };
+        }
         const discounts = await createScopedDiscount({
           orgId: course.orgId,
           contentType: "course",
@@ -2055,6 +2067,9 @@ export const lmsLearnerRouter = router({
           return { checkoutUrl: null, alreadyEnrolled: false, free: true };
         }
         const organizationBaseUrl = await resolveOrganizationBaseUrl(product.orgId);
+        if (await termsHandoffRequired("download", product.id, product.orgId)) {
+          return { checkoutUrl: termsHandoffUrl(organizationBaseUrl, `/checkout/download/${encodeURIComponent(product.slug)}`), alreadyEnrolled: false };
+        }
         const discounts = await createScopedDiscount({
           orgId: product.orgId,
           contentType: "download",
@@ -2084,6 +2099,9 @@ export const lmsLearnerRouter = router({
         if (product.isFree || !product.price) return { checkoutUrl: null, alreadyEnrolled: false, free: true };
         const allowedCountries = product.shippingCountries ? (JSON.parse(product.shippingCountries) as string[]) : ["US", "CA", "GB", "AU", "NZ"];
         const organizationBaseUrl = await resolveOrganizationBaseUrl(product.orgId);
+        if (product.orgId != null && await termsHandoffRequired("physical_product", product.id, product.orgId)) {
+          return { checkoutUrl: termsHandoffUrl(organizationBaseUrl, `/product/${encodeURIComponent(product.slug)}`), alreadyEnrolled: false };
+        }
         const discounts = await createScopedDiscount({
           orgId: product.orgId,
           contentType: "physical_product",

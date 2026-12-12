@@ -10,6 +10,8 @@
  *  - Success state with confetti-style animation
  */
 import { useState, useMemo, useEffect, useRef } from "react";
+import CheckoutTermsAgreement from "@/components/CheckoutTermsAgreement";
+import { embeddedProductTypeToCheckoutContentType } from "@shared/checkoutTerms";
 import { loadStripe } from "@stripe/stripe-js";
 import {
   Elements,
@@ -288,6 +290,7 @@ function DetailsStep({
     addedBumps: Set<number>;
     totalAmount: number;
     promoCode?: string;
+    schoolTermsAccepted?: boolean;
   }) => void;
 }) {
   const [firstName, setFirstName] = useState("");
@@ -297,6 +300,8 @@ function DetailsStep({
   const [selectedProductIdx, setSelectedProductIdx] = useState(0);
   const [addedBumps, setAddedBumps] = useState<Set<number>>(new Set());
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [schoolTermsAccepted, setSchoolTermsAccepted] = useState(false);
+  const [schoolTermsRequired, setSchoolTermsRequired] = useState(false);
   const [showShipping, setShowShipping] = useState(false);
   const [shippingName, setShippingName] = useState("");
   const [shippingLine1, setShippingLine1] = useState("");
@@ -334,9 +339,11 @@ function DetailsStep({
     e.preventDefault();
     if (!email) return toast.error("Please enter your email address.");
     if (d.termsText && !termsAccepted) return toast.error("Please accept the terms to continue.");
+    if (schoolTermsRequired && !schoolTermsAccepted) return toast.error("Please accept the terms to continue.");
     if (shouldCollectShipping && !shippingLine1) return toast.error("Please enter your shipping address.");
 
     onProceed({
+      schoolTermsAccepted,
       firstName,
       lastName,
       email,
@@ -536,6 +543,16 @@ function DetailsStep({
       <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
         Discount codes are available through the organization checkout for this item.
       </p>
+
+      {/* School's own checkout terms (Settings → Site Policies, or this item's override) */}
+      <CheckoutTermsAgreement
+        contentType={embeddedProductTypeToCheckoutContentType(selectedProduct?.type)}
+        contentId={(selectedProduct as any)?.productId}
+        orgSlug={d.orgSlug}
+        accepted={schoolTermsAccepted}
+        onAcceptedChange={setSchoolTermsAccepted}
+        onRequiredChange={setSchoolTermsRequired}
+      />
 
       {/* Terms */}
       {d.termsText && (
@@ -750,6 +767,7 @@ function EmbeddedCheckoutInner({
     addedBumps: Set<number>;
     totalAmount: number;
     promoCode?: string;
+    schoolTermsAccepted?: boolean;
   }) => {
     if (previewMode) {
       toast.info("Preview mode — payments are disabled.");
@@ -772,6 +790,7 @@ function EmbeddedCheckoutInner({
       try {
         const result = await processFreeOrder.mutateAsync({
           orgSlug: d.orgSlug,
+          termsAccepted: formData.schoolTermsAccepted === true,
           checkoutBlockId: d.checkoutBlockId,
           selectedProductIndex: formData.selectedProductIdx,
           addedBumpIndexes: Array.from(formData.addedBumps),
@@ -813,6 +832,7 @@ function EmbeddedCheckoutInner({
     try {
       const result = await createPaymentIntent.mutateAsync({
         orgSlug: d.orgSlug,
+        termsAccepted: formData.schoolTermsAccepted === true,
         checkoutBlockId: d.checkoutBlockId,
         selectedProductIndex: formData.selectedProductIdx,
         addedBumpIndexes: Array.from(formData.addedBumps),

@@ -3,6 +3,7 @@ import {
   DEFAULT_ITEM_CHECKOUT_TERMS,
   DEFAULT_SCHOOL_CHECKOUT_TERMS,
   checkoutAdditionalTermsCategory,
+  embeddedProductTypeToCheckoutContentType,
   parseItemCheckoutTerms,
   parseSchoolCheckoutTerms,
   resolveCheckoutTerms,
@@ -91,5 +92,14 @@ describe("parsers", () => {
     expect(checkoutAdditionalTermsCategory("download")).toBe("download");
     expect(checkoutAdditionalTermsCategory("membership_plan")).toBe("product");
     expect(checkoutAdditionalTermsCategory("webinar")).toBeNull();
+    expect(checkoutAdditionalTermsCategory("digital_bundle")).toBe("download");
+  });
+
+  it("maps page-builder checkout product types", () => {
+    expect(embeddedProductTypeToCheckoutContentType("quiz")).toBe("course");
+    expect(embeddedProductTypeToCheckoutContentType("bundle")).toBe("digital_bundle");
+    expect(embeddedProductTypeToCheckoutContentType("physical")).toBe("physical_product");
+    expect(embeddedProductTypeToCheckoutContentType("other")).toBe("other");
+    expect(embeddedProductTypeToCheckoutContentType(undefined)).toBe("other");
   });
 });

@@ -1050,6 +1050,7 @@ export const stripeRouter = router({
         priceId: z.number(),
         buyerEmail: z.string().email(),
         buyerName: z.string().optional(),
+        termsAccepted: z.boolean().optional(),
       })
     )
     .mutation(async ({ input }) => {
@@ -1097,6 +1098,10 @@ export const stripeRouter = router({
       const planTier = (orgSub?.plan ?? "free") as PlanTier;
       const planLimits = PLAN_LIMITS[planTier];
       const feePercent = planLimits.transactionFeePercent; // 0, 1, or 3
+
+      // The school's checkout terms (Settings → Site Policies or this download's override)
+      const { assertCheckoutTermsAccepted } = await import("./lib/checkoutTermsSettings");
+      await assertCheckoutTermsAccepted(db, "download", product.id, product.orgId, input.termsAccepted);
 
       const prices = await listProductPrices(input.productId);
       const price = prices.find(p => p.id === input.priceId);

@@ -20,11 +20,12 @@ import {
 } from "@shared/checkoutTerms";
 
 export type CheckoutTermsItemType =
-  | "course" | "download" | "physical_product" | "webinar" | "membership" | "membership_plan" | "workshop" | "bundle";
+  | "course" | "download" | "physical_product" | "webinar" | "membership" | "membership_plan" | "workshop" | "bundle" | "digital_bundle";
 
 const ITEM_NOUN: Record<CheckoutTermsItemType, string> = {
   course: "course", download: "download", physical_product: "product", webinar: "webinar",
   membership: "membership", membership_plan: "membership plan", workshop: "workshop", bundle: "bundle",
+  digital_bundle: "download bundle",
 };
 
 export default function CheckoutTermsOverrideCard({ contentType, contentId }: { contentType: CheckoutTermsItemType; contentId: number }) {

@@ -11,6 +11,8 @@
  * All purchases are recorded to funnelPurchases via embeddedCheckout.createPaymentIntent.
  */
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import CheckoutTermsAgreement from "@/components/CheckoutTermsAgreement";
+import { embeddedProductTypeToCheckoutContentType } from "@shared/checkoutTerms";
 import { loadStripe } from "@stripe/stripe-js";
 import {
   Elements,
@@ -189,6 +191,8 @@ function InlineCheckoutInner({ data, onSuccess, publishableKey }: InnerFormProps
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [addedBumps,  setAddedBumps]  = useState<Set<number>>(new Set());
   const [termsOk,     setTermsOk]     = useState(false);
+  const [schoolTermsAccepted, setSchoolTermsAccepted] = useState(false);
+  const [schoolTermsRequired, setSchoolTermsRequired] = useState(false);
   const [promoCode,   setPromoCode]   = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [submitting,  setSubmitting]  = useState(false);
@@ -230,7 +234,7 @@ function InlineCheckoutInner({ data, onSuccess, publishableKey }: InnerFormProps
     e.preventDefault();
     if (totalAmount > 0 && (!stripe || !elements)) return;
 
-    if (data.termsText && !termsOk) {
+    if ((data.termsText && !termsOk) || (schoolTermsRequired && !schoolTermsAccepted)) {
       toast.error("Please accept the terms to continue.");
       return;
     }
@@ -251,6 +255,7 @@ function InlineCheckoutInner({ data, onSuccess, publishableKey }: InnerFormProps
       try {
         const result = await processFreeOrder.mutateAsync({
           orgSlug: data.orgSlug,
+          termsAccepted: schoolTermsAccepted,
           checkoutBlockId: data.checkoutBlockId,
           selectedProductIndex: selectedIdx,
           addedBumpIndexes: Array.from(addedBumps),
@@ -286,6 +291,7 @@ function InlineCheckoutInner({ data, onSuccess, publishableKey }: InnerFormProps
       // 1. Create PaymentIntent on server
       const intentResult = await createPaymentIntent.mutateAsync({
         orgSlug: data.orgSlug,
+        termsAccepted: schoolTermsAccepted,
         checkoutBlockId: data.checkoutBlockId,
         selectedProductIndex: selectedIdx,
         addedBumpIndexes: Array.from(addedBumps),
@@ -709,6 +715,16 @@ function InlineCheckoutInner({ data, onSuccess, publishableKey }: InnerFormProps
           <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
             Discount codes are available through the organization checkout for this item.
           </p>
+
+          {/* ── School's own checkout terms ─────────────────────────────── */}
+          <CheckoutTermsAgreement
+            contentType={embeddedProductTypeToCheckoutContentType(selectedProduct?.type)}
+            contentId={(selectedProduct as any)?.productId}
+            orgSlug={data.orgSlug}
+            accepted={schoolTermsAccepted}
+            onAcceptedChange={setSchoolTermsAccepted}
+            onRequiredChange={setSchoolTermsRequired}
+          />
 
           {/* ── Terms ───────────────────────────────────────────────────── */}
           {data.termsText && (

@@ -46,7 +46,7 @@ export type CheckoutAdditionalTermsCategory = "download" | "product";
 
 /** Which school-wide "additional terms" apply to a checkout content type, if any. */
 export function checkoutAdditionalTermsCategory(contentType: string): CheckoutAdditionalTermsCategory | null {
-  if (contentType === "download") return "download";
+  if (contentType === "download" || contentType === "digital_bundle") return "download";
   if (["physical_product", "bundle", "membership", "membership_plan"].includes(contentType)) return "product";
   return null;
 }
@@ -180,6 +180,18 @@ export function resolveCheckoutTerms(input: ResolveCheckoutTermsInput): Resolved
     links,
     additionalTerms,
   };
+}
+
+/** Page-builder checkout blocks name products loosely; map them to checkout content types. */
+export function embeddedProductTypeToCheckoutContentType(productType: string | null | undefined): string {
+  switch (productType) {
+    case "course": case "quiz": return "course";
+    case "download": return "download";
+    case "bundle": return "digital_bundle";
+    case "physical": return "physical_product";
+    case "membership": return "membership";
+    default: return "other";
+  }
 }
 
 /** Where a school's own policy page lives (works on the main domain and on school subdomains). */

@@ -2,6 +2,7 @@
  * BundlesAdmin.tsx — Admin CRUD for digital product bundles
  */
 import { useState } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -328,6 +329,8 @@ function BundleEditor({ bundleId, onBack }: { bundleId: number; onBack: () => vo
           )}
         </CardContent>
       </Card>
+
+      <CheckoutTermsOverrideCard contentType="digital_bundle" contentId={bundleId} />
     </div>
   );
 }

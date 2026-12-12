@@ -1,4 +1,5 @@
 import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
+import CheckoutTermsAgreement from "@/components/CheckoutTermsAgreement";
 import { CHECKOUT_TERMS_REQUIRED_MESSAGE } from "@shared/checkoutTerms";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
@@ -1460,6 +1461,7 @@ export default function CourseLanding() {
           <p role="status" className="text-xs text-teal-700">
             Your email alone never signs you in or changes an existing account. Guest purchase needs a secure payment-to-email-proof link; if checkout is not ready, contact the school owner. Already have an account? <Link href={getLoginUrl(`/courses/${slug}?checkout=1${guestPricingOptionId ? `&pricingOptionId=${guestPricingOptionId}` : ""}`)} className="underline">Sign in to continue</Link>.
           </p>
+          {course?.id ? <CheckoutTermsAgreement contentType="course" contentId={course.id} showCheckbox={false} /> : null}
           <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={guestTermsAccepted} onChange={event=>setGuestTermsAccepted(event.target.checked)} />I reviewed the selected school price and terms and agree to mailbox verification and explicit recipient acceptance. This does not sign me in or change an existing account.</label>
           <Button
             type="submit"

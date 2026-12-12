@@ -5,6 +5,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 const api = vi.hoisted(() => ({ configuration: { data: { ready: true, publishableKey: "pk_live_mock" }, isLoading: false } as any, create: vi.fn(), confirm: vi.fn(), free: vi.fn(), card: vi.fn(), load: vi.fn() }));
 vi.mock("@/lib/trpc", () => ({ trpc: {
   billing: { getPaymentConfiguration: { useQuery: () => api.configuration } },
+  checkoutTerms: { forItem: { useQuery: () => ({ data: undefined }) } },
   embeddedCheckout: {
     createPaymentIntent: { useMutation: () => ({ mutateAsync: api.create }) },
     confirmPayment: { useMutation: () => ({ mutateAsync: api.confirm }) },

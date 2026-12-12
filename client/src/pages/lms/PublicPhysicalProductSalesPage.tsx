@@ -64,7 +64,7 @@ export default function PublicPhysicalProductSalesPage() {
   const orgSlug = getSubdomain() ?? undefined;
   const preview = new URLSearchParams(search).get("preview") === "admin";
   const [selectedOptionId, setSelectedOptionId] = useState<number | undefined>();
-  const [promoCode, setPromoCode] = useState("");
+  const [promoCode, setPromoCode] = useState(() => new URLSearchParams(window.location.search).get("promo") ?? "");
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [termsRequired, setTermsRequired] = useState(false);
   const checkoutRef = useRef<HTMLElement>(null);

@@ -197,7 +197,7 @@ export default function HostedCheckoutPage() {
   const [seatCount, setSeatCount] = useState(2);
   const [selectedBumpIds, setSelectedBumpIds] = useState<Set<number>>(new Set());
   const [termsAccepted, setTermsAccepted] = useState(false);
-  const [promoCode, setPromoCode] = useState("");
+  const [promoCode, setPromoCode] = useState(() => (new URLSearchParams(window.location.search).get("promo") ?? "").toUpperCase());
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [policyDialog, setPolicyDialog] = useState<"terms" | "privacy" | null>(null);
 
