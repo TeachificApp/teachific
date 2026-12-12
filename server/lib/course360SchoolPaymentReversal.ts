@@ -1,3 +1,4 @@
+import { voidAffiliateReferralForPurchase } from "./schoolAffiliateReferrals";
 /**
  * Refunds and disputes on a school's own Stripe account (Connect or own gateway).
  *
@@ -114,9 +115,11 @@ export async function applyCourse360SchoolPaymentReversal(input: { db: any; even
       if (purchase.contentType === "download" && refs.length) {
         for (const ref of refs) await tx.update(digitalOrders).set({ status: tokenStatus }).where(and(eq(digitalOrders.orgId, purchase.orgId), eq(digitalOrders.productId, purchase.contentId), eq(digitalOrders.paymentRef, ref)));
       }
-      return { purchase, restored: action === "restore" };
+      return { purchase, restored: action === "restore", refunded: purchaseStatus === "refunded" };
     });
     if (outcome?.restored) restored.push(outcome.purchase);
+    // A refunded sale earns no affiliate commission.
+    if (outcome?.refunded) await voidAffiliateReferralForPurchase(db, `hosted:${outcome.purchase.id}`);
   }
   return { handled: true as const, action, purchaseIds: matched.map((row: any) => row.id), restored };
 }

@@ -6,6 +6,7 @@ import { sendEmailViaOrg } from "./_core/email";
 import { orgAccountsRouter } from "./routers/orgAccountsRouter";
 import { resetPasswordHtml } from "./emailTemplates";
 import { getOrgBaseUrl } from "./lib/orgUrl";
+import { schoolAffiliatesRouter } from "./routers/schoolAffiliatesRouter";
 import { isValidOrganizationTimeZone } from "../shared/emailCampaignSchedule";
 import { getEffectiveSubscriptionPlan } from "../shared/subscriptionEntitlement";
 import { getLimits } from "../shared/tierLimits";
@@ -281,6 +282,7 @@ async function requireActiveAnalyticsAdmin(userId: number, userRole: string) {
 
 export const appRouter = router({
   system: systemRouter,
+  schoolAffiliates: schoolAffiliatesRouter,
   lms: lmsRouter,
   lmsPublic: lmsPublicRouter,
   emailCampaigns: emailCampaignsRouter,

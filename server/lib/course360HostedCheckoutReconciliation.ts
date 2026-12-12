@@ -19,6 +19,7 @@ import {
 import { course360RecurringBindings } from "./course360HostedCheckoutTables";
 import { resolveProtectedCourse360PurchaseGateway } from "./course360SchoolStripeGateway";
 import { recordHostedEntitlement } from "./course360HostedCheckoutEntitlements";
+import { recordAffiliateReferral } from "./schoolAffiliateReferrals";
 import { assertHostedSubscriptionIdentity, course360RecurringState, persistCourse360RecurringBinding } from "./course360HostedCheckoutLifecycle";
 
 const tables = { course: lmsCourses, download: digitalProducts, physical_product: physicalProducts, webinar: webinars, membership: memberships, membership_plan: membershipPlans, workshop: workshops, bundle: bundles };
@@ -220,7 +221,13 @@ export async function reconcileCourse360HostedSignedSession(input: Course360Host
   if (purchase.stripeSubscriptionId && purchase.stripeSubscriptionId !== subscriptionId) throw new Error("Hosted subscription replacement mismatch");
   const customerId = providerId(session.customer);
   if (currentSubscription && (!customerId || providerId(currentSubscription.customer) !== customerId || currentSubscription.livemode !== session.livemode)) throw new Error("Hosted checkout subscription/customer/mode mismatch");
-  return commitHostedGrant(db, settled, content, periodEnd, currentSubscription ? { subscription: currentSubscription, customerId: customerId!, livemode: session.livemode, gateway, requireTrial: session.payment_status === "no_payment_required" && purchase.zeroPaymentEligible !== 1 } : undefined);
+  const result = await commitHostedGrant(db, settled, content, periodEnd, currentSubscription ? { subscription: currentSubscription, customerId: customerId!, livemode: session.livemode, gateway, requireTrial: session.payment_status === "no_payment_required" && purchase.zeroPaymentEligible !== 1 } : undefined);
+  // Credit the school's affiliate when the buyer came through a ?ref= link (never blocks access).
+  const affiliateCode = session.metadata?.affiliate_code ?? signedSession.metadata?.affiliate_code;
+  if (result.success && affiliateCode) {
+    await recordAffiliateReferral(db, { orgId: purchase.orgId, contentType: purchase.contentType, contentId: purchase.contentId, affiliateCode, saleAmount: Number(amount), purchaseRef: `hosted:${purchase.id}`, buyerUserId: purchase.userId ?? null });
+  }
+  return result;
 }
 
 export async function commitHostedGrant(db: any, purchase: HostedPurchase, content: any, periodEnd: Date | null, recurring?: { subscription: any; customerId: string; livemode: boolean; gateway: HostedGateway; requireTrial?: boolean }): Promise<Course360HostedReconciliationResult> {
