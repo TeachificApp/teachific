@@ -66,6 +66,15 @@ async function startServer() {
   // production billing/webhook traffic. Development must explicitly opt in;
   // watch-mode edits never initiate repeated live verification by default.
   if (process.env.NODE_ENV === "production" || process.env.COURSE360_VERIFY_PAYMENT_BOOTSTRAP === "1") {
+    // Databases built from the generated schema lack the binary collation the
+    // payment ledger checks for; fix those tables first.
+    try {
+      const { repairBinaryCollationTables } = await import("../lib/binaryCollationRepair");
+      const changed = await repairBinaryCollationTables();
+      if (changed.length) console.log(`[PaymentSchema] Set binary collation on ${changed.length} table(s): ${changed.join(", ")}`);
+    } catch (err: any) {
+      console.error("[PaymentSchema] Collation repair failed:", err?.message ?? err);
+    }
     await bootstrapConfiguredCourse360PaymentLedger();
   }
 

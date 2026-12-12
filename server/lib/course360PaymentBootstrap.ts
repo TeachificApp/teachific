@@ -5,7 +5,10 @@ import { sql } from "drizzle-orm";
 // requires a separate reviewed verification; never infer it from Checkout metadata.
 export const COURSE360_VERIFIED_PAYMENT_IDENTITY = Object.freeze({
   accountId: "acct_1TPy411uhi9xlcrH",
-  endpointId: "we_1Ufmig1uhi9xlcrHvAcphk8h",
+  // The Manus-era endpoint (we_1Ufmig1uhi9xlcrHvAcphk8h) no longer exists; the live
+  // destination created for Railway on 2026-12-12 replaces it. Override with
+  // COURSE360_STRIPE_WEBHOOK_ENDPOINT_ID if the destination is ever recreated.
+  endpointId: process.env.COURSE360_STRIPE_WEBHOOK_ENDPOINT_ID?.trim() || "we_1Ulf4H1uhi9xlcrHVZvIJ71z",
   endpointUrl: "https://course360.app/api/stripe/webhook",
   livemode: true,
 });
