@@ -2156,8 +2156,11 @@ describe("latest Ultrasound-App learning feature port", () => {
 
   it("uses active organization context for membership checkout editing", () => {
     const membershipEditorSource = readFileSync(new URL("../client/src/pages/products/MembershipEditorPage.tsx", import.meta.url), "utf8");
-    expect(membershipEditorSource).toContain('{activeTab === "checkout_page" && currentMembership && orgId && (');
-    expect(membershipEditorSource).toContain("orgId={orgId}");
+    // The membership checkout tab no longer embeds CheckoutPageEditor (its membership
+    // branch called a server router that never existed); it links to the hosted
+    // checkout and edits per-membership terms instead.
+    expect(membershipEditorSource).toContain('{activeTab === "checkout_page" && currentMembership && (');
+    expect(membershipEditorSource).toContain('<CheckoutTermsOverrideCard contentType="membership" contentId={currentMembership.id} />');
     expect(membershipEditorSource).not.toContain("orgId={currentMembership.orgId ?? orgId ?? 1}");
   });
 
