@@ -275,7 +275,11 @@ export async function issueCertificateIfEnabled(
   let pdfBuffer: Buffer;
   if (template?.pdfTemplateUrl) {
     // Fetch the pre-uploaded custom PDF from S3
-    const res = await fetch(template.pdfTemplateUrl);
+    // Stored uploads can be app paths (/storage/<key>); read those through a signed URL.
+    const { storageKeyFromAppPath, storageGet } = await import("../storage");
+    const storedKey = storageKeyFromAppPath(template.pdfTemplateUrl);
+    const pdfUrl = storedKey ? (await storageGet(storedKey)).url : template.pdfTemplateUrl;
+    const res = await fetch(pdfUrl);
     if (!res.ok) throw new Error(`Failed to fetch custom PDF template: ${res.status}`);
     const rawBuffer = Buffer.from(await res.arrayBuffer());
     // Replace placeholder strings with real learner data

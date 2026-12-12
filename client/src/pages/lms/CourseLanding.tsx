@@ -1094,7 +1094,7 @@ export default function CourseLanding() {
       toast.error(`Checkout failed: ${e.message}`);
     },
   });
-  const registerFreePreview = trpc.lms.registerFreePreview.useMutation();
+  const registerFreePreview = trpc.lmsPublic.registerFreePreview.useMutation();
   const enrollFreePreviewMut = trpc.lmsLearner.enrollFreePreview.useMutation({
     onSuccess: () => {
       toast.success("You've been enrolled in the free preview!");

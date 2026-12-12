@@ -1248,7 +1248,9 @@ function OrgCmePanel({ orgId, orgName }: { orgId: number; orgName: string }) {
           <div className="flex items-center gap-2 mb-1">
             <GraduationCap className="w-4 h-4 text-sky-600" />
             <span className="font-semibold text-slate-800 text-sm">CME Processing</span>
-            {org?.cmeEnabled ? (
+            {org?.cmeEnabled && (org as any)?.cmePlanAllowed === false ? (
+              <Badge className="bg-amber-100 text-amber-700 border-amber-200 text-xs">On, but plan is below Pro</Badge>
+            ) : org?.cmeEnabled ? (
               <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 text-xs">Enabled</Badge>
             ) : (
               <Badge className="bg-slate-100 text-slate-500 border-slate-200 text-xs">Disabled</Badge>
@@ -1257,11 +1259,14 @@ function OrgCmePanel({ orgId, orgName }: { orgId: number; orgName: string }) {
           <p className="text-xs text-slate-500 max-w-sm">
             When enabled, org admins can submit CME Activity Planning Forms to the CME provider for credit approval on their courses, webinars, workshops, downloads, and products.
           </p>
+          <p className="text-xs text-slate-500 max-w-sm mt-1">
+            Only available for schools on Pro or Enterprise. CME stays hidden in the school while this is off.
+          </p>
         </div>
         <Switch
           checked={!!org?.cmeEnabled}
           onCheckedChange={(checked) => toggleCme.mutate({ orgId, enabled: checked })}
-          disabled={toggleCme.isPending}
+          disabled={toggleCme.isPending || (!org?.cmeEnabled && (org as any)?.cmePlanAllowed === false)}
           className="mt-1 shrink-0"
         />
       </div>
@@ -1791,8 +1796,7 @@ function PageCreatorTab() {
   const deletePage = trpc.lms.pages.delete.useMutation({onSuccess:()=>{refetch();toast.success("Page deleted");},onError:(e)=>toast.error(e.message)});
   const handleSavePage = () => {
     if (!editingPage?.id) return;
-    updatePage.mutate({
-      id: editingPage.id,
+    updatePage.mutate({ pageId: editingPage.id, data: {
       title: editingPage.title,
       slug: editingPage.slug,
       blocksJson: editingPage.blocksJson,
@@ -1802,7 +1806,7 @@ function PageCreatorTab() {
       metaTitle: editingPage.metaTitle ?? "",
       metaDescription: editingPage.metaDescription ?? "",
       customCss: editingPage.customCss ?? "",
-    });
+    } });
   };
   return (
     <div className="space-y-4">
@@ -1832,7 +1836,7 @@ function PageCreatorTab() {
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-teal-600 hover:text-teal-700" onClick={()=>navigate(`/lms/page-builder/${page.id}`)} title="Edit page in full-screen builder"><Edit className="w-3.5 h-3.5"/></Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-400 hover:text-red-300" onClick={()=>{if(confirm("Delete this page?"))deletePage.mutate({id:page.id});}}><Trash2 className="w-3.5 h-3.5"/></Button>
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-400 hover:text-red-300" onClick={()=>{if(confirm("Delete this page?"))deletePage.mutate({pageId:page.id});}}><Trash2 className="w-3.5 h-3.5"/></Button>
                     </div>
                   </TableCell>
                 </TableRow>

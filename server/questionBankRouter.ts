@@ -147,19 +147,41 @@ export const questionBankRouter = router({
       search: z.string().optional(),
       limit: z.number().min(1).max(100).optional(),
       offset: z.number().min(0).optional(),
+      // The question-bank pickers page with page/pageSize and filter by tag.
+      page: z.number().int().min(1).optional(),
+      pageSize: z.number().int().min(1).max(100).optional(),
+      tagIds: z.array(z.number().int()).optional(),
     }))
     .query(async ({ ctx, input }) => {
       const orgId = await requireActiveOrgAdmin(ctx.user.id, input.orgId, ctx.user.role);
       await requireQuestionBankFolderInOrg(input.folderId, orgId);
+      const limit = input.limit ?? input.pageSize;
+      const offset = input.offset ?? (input.page && limit ? (input.page - 1) * limit : undefined);
+      let ids: number[] | undefined;
+      if (input.tagIds && input.tagIds.length > 0) {
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const rows = await db.select({ questionId: questionBankTagMap.questionId })
+          .from(questionBankTagMap)
+          .innerJoin(questionBankTags, eq(questionBankTagMap.tagId, questionBankTags.id))
+          .where(and(inArray(questionBankTagMap.tagId, input.tagIds), eq(questionBankTags.orgId, orgId)));
+        ids = Array.from(new Set(rows.map((r) => r.questionId)));
+      }
       const questions = await getQuestionsByOrg(orgId, {
         folderId: input.folderId,
         questionType: input.questionType,
         difficulty: input.difficulty,
         search: input.search,
-        limit: input.limit,
-        offset: input.offset,
+        limit,
+        offset,
+        ids,
       });
-      const total = await getQuestionCountByOrg(orgId, input.folderId);
+      const total = await getQuestionCountByOrg(orgId, input.folderId, {
+        ids,
+        questionType: input.questionType,
+        difficulty: input.difficulty,
+        search: input.search,
+      });
       return { questions, total };
     }),
 

@@ -283,7 +283,7 @@ export default function CmeFormTab({ courseId, productType = "course", orgId, pr
   });
 
   const handleSave = () => {
-    saveForm.mutate({ courseId, productType, orgId, formData: form });
+    saveForm.mutate({ courseId, orgId, data: form });
   };
 
   const handleGenerate = async () => {
@@ -291,7 +291,6 @@ export default function CmeFormTab({ courseId, productType = "course", orgId, pr
     try {
       await generateContent.mutateAsync({
         courseId,
-        productType,
         orgId,
         courseTitle: form.activityTitle ?? productTitle ?? "",
         creditHours: form.cmeCreditsRequested ?? creditHours ?? null,
@@ -302,11 +301,11 @@ export default function CmeFormTab({ courseId, productType = "course", orgId, pr
   };
 
   const handleDownloadDocx = () => {
-    downloadDocx.mutate({ courseId, productType, orgId, formData: form });
+    saveForm.mutate({ courseId, orgId, data: form }, { onSuccess: () => downloadDocx.mutate({ courseId, productType, orgId }) });
   };
 
   const handleDownloadPdf = () => {
-    downloadPdf.mutate({ courseId, productType, orgId, formData: form });
+    saveForm.mutate({ courseId, orgId, data: form }, { onSuccess: () => downloadPdf.mutate({ courseId, orgId }) });
   };
 
   const handleSend = () => {

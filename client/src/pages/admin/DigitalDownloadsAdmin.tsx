@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import { useSchoolCme } from "@/hooks/useSchoolCme";
 import { UserSearchCombobox, type SelectedUser } from "@/components/UserSearchCombobox";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -528,6 +529,7 @@ function CreateProductDialog({ open, onClose, onCreated }: { open: boolean; onCl
 
 // ─── Product Editor ─────────────────────────────────────────────────────────
 function ProductEditor({ productId, onBack }: { productId: number; onBack: () => void }) {
+  const schoolCmeEnabled = useSchoolCme();
   const { data: product, isLoading } = trpc.downloadsAdmin.get.useQuery({ id: productId });
   const [, navigate] = useLocation();
   const utils = trpc.useUtils();
@@ -677,9 +679,9 @@ function ProductEditor({ productId, onBack }: { productId: number; onBack: () =>
           <TabsTrigger value="embed" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
             <Code2 className="w-3.5 h-3.5 mr-1.5" /> Embed
           </TabsTrigger>
-          <TabsTrigger value="cme" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
+          {schoolCmeEnabled && <TabsTrigger value="cme" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
             <FileText className="w-3.5 h-3.5 mr-1.5" /> CME
-          </TabsTrigger>
+          </TabsTrigger>}
         </TabsList>
 
         {/* Settings Tab */}

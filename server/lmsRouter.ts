@@ -1371,6 +1371,17 @@ export function pickOrgThemeFields(input: Record<string, unknown>): Record<strin
   return out;
 }
 
+/** Editable affiliate columns; anything else in an update is ignored. */
+export function pickAffiliateFields(raw: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  if (typeof raw.name === "string" && raw.name.trim()) out.name = raw.name.trim();
+  if (typeof raw.email === "string" && raw.email.trim()) out.email = raw.email.trim();
+  if (raw.commissionType === "percentage" || raw.commissionType === "fixed") out.commissionType = raw.commissionType;
+  if (typeof raw.commissionValue === "number" && Number.isFinite(raw.commissionValue) && raw.commissionValue >= 0) out.commissionValue = raw.commissionValue;
+  if (typeof raw.isActive === "boolean") out.isActive = raw.isActive;
+  return out;
+}
+
 export const lmsRouter = router({
 
   // ── Courses ────────────────────────────────────────────────────────────────
@@ -1750,7 +1761,9 @@ export const lmsRouter = router({
         const page = await getPageById(input.pageId);
         if (!page) throw new TRPCError({ code: "NOT_FOUND", message: "Page not found" });
         await requireOrgAdmin(ctx.user.id, ctx.user.role, page.orgId);
-        return updatePage(input.pageId, input.data as any);
+        // A page stays in its school: never let an update move it or rewrite its keys.
+        const { id: _id, orgId: _orgId, createdAt: _createdAt, updatedAt: _updatedAt, ...pageData } = input.data as Record<string, unknown>;
+        return updatePage(input.pageId, pageData as any);
       }),
     delete: protectedProcedure
       .input(z.object({ pageId: z.number() }))
@@ -1862,30 +1875,38 @@ export const lmsRouter = router({
         return getAffiliatesByOrg(orgId);
       }),
     create: protectedProcedure
-      .input(z.object({ orgId: z.number().optional(), userId: z.number().optional(), name: z.string(), email: z.string(), code: z.string().optional(), commissionValue: z.number().optional() }))
+      .input(z.object({ orgId: z.number().optional(), userId: z.number().optional(), name: z.string(), email: z.string(), code: z.string().optional(), commissionType: z.enum(["percentage", "fixed"]).optional(), commissionValue: z.number().optional() }))
       .mutation(async ({ ctx, input }) => {
         const orgId = input.orgId ?? await requireOrgId(ctx.user.id);
         await requireOrgAdmin(ctx.user.id, ctx.user.role, orgId);
         const code = input.code ?? nanoid(8).toUpperCase();
-        return createAffiliate({ orgId, userId: input.userId ?? null, name: input.name, email: input.email, code, commissionValue: input.commissionValue ?? 20 });
+        return createAffiliate({ orgId, userId: input.userId ?? null, name: input.name, email: input.email, code, commissionType: input.commissionType ?? "percentage", commissionValue: input.commissionValue ?? 20 });
       }),
+    // Accepts { affiliateId, data } or the flat { id, ...fields } shape the Affiliates page sends.
+    // Only the editable columns are written, so a school can't move an affiliate or reset its earnings.
     update: protectedProcedure
-      .input(z.object({ affiliateId: z.number(), data: z.record(z.string(), z.unknown()) }))
+      .input(z.object({ affiliateId: z.number().optional(), id: z.number().optional(), data: z.record(z.string(), z.unknown()).optional() }).passthrough())
       .mutation(async ({ input, ctx }) => {
+        const affiliateId = input.affiliateId ?? input.id;
+        if (!affiliateId) throw new TRPCError({ code: "BAD_REQUEST", message: "affiliateId is required" });
         const { getAffiliateById } = await import("./lmsDb");
-        const affiliate = await getAffiliateById(input.affiliateId);
+        const affiliate = await getAffiliateById(affiliateId);
         if (!affiliate) throw new TRPCError({ code: "NOT_FOUND", message: "Affiliate not found" });
         await requireOrgAdmin(ctx.user.id, ctx.user.role, affiliate.orgId);
-        return updateAffiliate(input.affiliateId, input.data as any);
+        const fields = pickAffiliateFields({ ...(input as Record<string, unknown>), ...(input.data ?? {}) });
+        if (Object.keys(fields).length === 0) return affiliate;
+        return updateAffiliate(affiliateId, fields as any);
       }),
     delete: protectedProcedure
-      .input(z.object({ affiliateId: z.number() }))
+      .input(z.object({ affiliateId: z.number().optional(), id: z.number().optional() }))
       .mutation(async ({ input, ctx }) => {
+        const affiliateId = input.affiliateId ?? input.id;
+        if (!affiliateId) throw new TRPCError({ code: "BAD_REQUEST", message: "affiliateId is required" });
         const { getAffiliateById } = await import("./lmsDb");
-        const affiliate = await getAffiliateById(input.affiliateId);
+        const affiliate = await getAffiliateById(affiliateId);
         if (!affiliate) throw new TRPCError({ code: "NOT_FOUND", message: "Affiliate not found" });
         await requireOrgAdmin(ctx.user.id, ctx.user.role, affiliate.orgId);
-        await deleteAffiliate(input.affiliateId);
+        await deleteAffiliate(affiliateId);
         return { ok: true };
       }),
   }),

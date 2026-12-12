@@ -291,7 +291,14 @@ export default function EmailListsTab() {
             <Button
               onClick={() => {
                 if (importListId) {
-                  importMutation.mutate({ listId: importListId, csvData: csvText });
+                  // Server takes parsed rows: "email,name" per line, header row optional.
+                  const rows = csvText
+                    .split(/\r?\n/)
+                    .map((line) => line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, "")))
+                    .filter(([email]) => !!email && email.includes("@"))
+                    .map(([email, ...rest]) => ({ email, name: rest.join(",").trim() || undefined }));
+                  if (rows.length === 0) { toast.error("No email addresses found"); return; }
+                  importMutation.mutate({ listId: importListId, rows });
                 }
               }}
               disabled={!csvText.trim() || importMutation.isPending}

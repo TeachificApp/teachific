@@ -2959,6 +2959,7 @@ CREATE TABLE `lms_certificate_templates` (
 	`layout` enum('classic','modern','minimal') DEFAULT 'classic',
 	`is_default` boolean DEFAULT false,
 	`show_platform_attribution` boolean NOT NULL DEFAULT true,
+	`pdf_template_url` text,
 	`created_at` timestamp NOT NULL DEFAULT (now()),
 	`updated_at` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `lms_certificate_templates_id` PRIMARY KEY(`id`)

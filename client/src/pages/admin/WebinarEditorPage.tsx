@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useSchoolCme } from "@/hooks/useSchoolCme";
 import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -88,6 +89,7 @@ export default function WebinarEditorPage() {
   const { id } = useParams<{ id: string }>();
   const [, navigate] = useLocation();
   const webinarId = Number(id);
+  const schoolCmeEnabled = useSchoolCme();
   const [activeTab, setActiveTab] = useState<TabId>("details");
 
   const { orgId, orgs } = useOrgScope();
@@ -332,7 +334,7 @@ export default function WebinarEditorPage() {
 
       {/* Tab bar */}
       <div className="flex items-center gap-0 px-2 sm:px-6 border-b border-border bg-background overflow-x-auto scrollbar-none">
-        {tabs.map((tab) => (
+        {tabs.filter((tab) => tab.id !== "cme" || schoolCmeEnabled).map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
@@ -968,7 +970,7 @@ export default function WebinarEditorPage() {
             />
           </div>
         )}
-        {activeTab === "cme" && webinar && (
+        {activeTab === "cme" && schoolCmeEnabled && webinar && (
           <div className="max-w-3xl mx-auto">
             <CmeFormTab
               courseId={webinar.id}
