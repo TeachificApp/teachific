@@ -100,10 +100,7 @@ export default function MembershipEditorPage() {
     { orgId: orgId! },
     { enabled: !!orgId }
   );
-  const { data: products } = trpc.lms.downloads.listProducts.useQuery(
-    { orgId: orgId! },
-    { enabled: !!orgId }
-  );
+  const { data: products } = trpc.downloadsAdmin.list.useQuery(undefined, { enabled: !!orgId });
   const { data: webinars } = trpc.lms.webinars.list.useQuery(
     { orgId: orgId! },
     { enabled: !!orgId }
@@ -205,7 +202,7 @@ export default function MembershipEditorPage() {
       case "course":
         return (courses ?? []).map((c: any) => ({ id: c.id, name: c.title }));
       case "digital_product":
-        return (products ?? []).map((p: any) => ({ id: p.id, name: p.name }));
+        return (products ?? []).map((p: any) => ({ id: p.id, name: p.title }));
       case "webinar":
         return (webinars ?? []).map((w: any) => ({ id: w.id, name: w.title }));
       case "community":
@@ -220,7 +217,7 @@ export default function MembershipEditorPage() {
       case "course_purchase":
         return (courses ?? []).map((c: any) => ({ id: c.id, name: c.title }));
       case "product_purchase":
-        return (products ?? []).map((p: any) => ({ id: p.id, name: p.name }));
+        return (products ?? []).map((p: any) => ({ id: p.id, name: p.title }));
       case "webinar_registration":
         return (webinars ?? []).map((w: any) => ({ id: w.id, name: w.title }));
       default:
