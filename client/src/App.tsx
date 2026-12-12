@@ -72,7 +72,7 @@ import TeachGameHostPage from "./pages/lms/TeachGameHostPage";
 import TeachGamePlayPage from "./pages/TeachGamePlayPage";
 import OrgPoliciesPage from "./pages/OrgPoliciesPage";
 import CustomPagesPage from "./pages/admin/CustomPagesPage";
-import { AdminDownloadsRedirect, ShopToDownloadRedirect } from "./components/LegacyDownloadRedirects";
+import { AdminDownloadsRedirect, LmsAdminRedirect, ShopToDownloadRedirect } from "./components/LegacyDownloadRedirects";
 import DownloadProductPage from "./pages/DownloadProductPage";
 import DigitalDownloadsReportsPage from "./pages/admin/DigitalDownloadsReportsPage";
 import DigitalDownloadsAdminPage from "./pages/lms/DigitalDownloadsAdminPage";
@@ -93,7 +93,6 @@ import PublicFunnelPage from "./pages/PublicFunnelPage";
 
 import GroupsPage from "./pages/members/GroupsPage";
 import GroupManagerPortalPage from "./pages/members/GroupManagerPortalPage";
-import MemberCertificatesPage from "./pages/members/MemberCertificatesPage";
 import OrganizationAccountsPage from "./pages/members/OrganizationAccountsPage";
 import DiscussionsPage from "./pages/members/DiscussionsPage";
 import AssignmentsPage from "./pages/members/AssignmentsPage";
@@ -144,7 +143,6 @@ const CheckoutPageEditorPage = lazy(() => import("./pages/admin/CheckoutPageEdit
 const ContactsAdminPage = lazy(() => import("./pages/admin/ContactsAdmin"));
 const GeneralFormAnalyticsDashboard = lazy(() => import("./pages/admin/GeneralFormAnalyticsDashboard"));
 const GeneralFormBuilderPage = lazy(() => import("./pages/admin/GeneralFormBuilder"));
-const LMSAdminPage = lazy(() => import("./pages/admin/LMSAdmin"));
 const MediaRepositoryPage = lazy(() => import("./pages/admin/MediaRepository"));
 const PrintfulAdminPage = lazy(() => import("./pages/admin/PrintfulAdmin"));
 const PrintifyAdminPage = lazy(() => import("./pages/admin/PrintifyAdmin"));
@@ -354,7 +352,8 @@ function AdminRouter() {
           <Route path="/members/organization-accounts" component={OrganizationAccountsPage} />
           <Route path="/members/groups" component={GroupsPage} />
           <Route path="/members/group-manager" component={GroupManagerPortalPage} />
-          <Route path="/members/certificates" component={MemberCertificatesPage} />
+          {/* Certificates are managed in Course Builder (designs, PDF uploads, issued list). */}
+          <Route path="/members/certificates">{() => { window.location.replace("/lms/manage/certificates"); return null; }}</Route>
           <Route path="/members/discussions" component={DiscussionsPage} />
           <Route path="/members/assignments" component={AssignmentsPage} />
           {/* Legacy /lms/members redirect */}
@@ -514,7 +513,7 @@ function AdminRouter() {
           <Route path="/learn/:courseId/lesson/:lessonId" component={CoursePlayerPage} />
 
           {/* ── Platform Admin routes ── */}
-          <Route path="/admin/lms">{() => <Suspense fallback={null}><LMSAdminPage /></Suspense>}</Route>
+          <Route path="/admin/lms">{() => <LmsAdminRedirect />}</Route>
           <Route path="/admin/notifications">{() => <Suspense fallback={null}><AdminNotificationsPage /></Suspense>}</Route>
           <Route path="/admin/lesson-comments">{() => <Suspense fallback={null}><AdminLessonComments /></Suspense>}</Route>
           <Route path="/admin/users/:userId">{() => <Suspense fallback={null}><AdminUserDetailPage /></Suspense>}</Route>
@@ -619,7 +618,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/members/users">{() => <DashboardLayout><MembersPage /></DashboardLayout>}</Route>
         <Route path="/members/organization-accounts">{() => <DashboardLayout><OrganizationAccountsPage /></DashboardLayout>}</Route>
         <Route path="/members/groups">{() => <DashboardLayout><GroupsPage /></DashboardLayout>}</Route>
-        <Route path="/members/certificates">{() => <DashboardLayout><MemberCertificatesPage /></DashboardLayout>}</Route>
+        <Route path="/members/certificates">{() => { window.location.replace("/lms/manage/certificates"); return null; }}</Route>
         <Route path="/members/discussions">{() => <DashboardLayout><DiscussionsPage /></DashboardLayout>}</Route>
         <Route path="/members/assignments">{() => <DashboardLayout><AssignmentsPage /></DashboardLayout>}</Route>
         <Route path="/members">{() => { window.location.replace("/members/users"); return null; }}</Route>
@@ -714,7 +713,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/admin/community">{() => { window.location.replace("/products/community"); return null; }}</Route>
         <Route path="/admin/widgets">{() => { window.location.replace("/marketing/widgets"); return null; }}</Route>
         {/* ── New admin routes ── */}
-        <Route path="/admin/lms">{() => <Suspense fallback={null}><LMSAdminPage /></Suspense>}</Route>
+        <Route path="/admin/lms">{() => <LmsAdminRedirect />}</Route>
         <Route path="/admin/notifications">{() => <Suspense fallback={null}><AdminNotificationsPage /></Suspense>}</Route>
         <Route path="/admin/lesson-comments">{() => <Suspense fallback={null}><AdminLessonComments /></Suspense>}</Route>
         <Route path="/admin/users/:userId">{() => <Suspense fallback={null}><AdminUserDetailPage /></Suspense>}</Route>

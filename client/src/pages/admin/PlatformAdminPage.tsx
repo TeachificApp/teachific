@@ -1791,8 +1791,7 @@ function PageCreatorTab() {
   const deletePage = trpc.lms.pages.delete.useMutation({onSuccess:()=>{refetch();toast.success("Page deleted");},onError:(e)=>toast.error(e.message)});
   const handleSavePage = () => {
     if (!editingPage?.id) return;
-    updatePage.mutate({
-      id: editingPage.id,
+    updatePage.mutate({ pageId: editingPage.id, data: {
       title: editingPage.title,
       slug: editingPage.slug,
       blocksJson: editingPage.blocksJson,
@@ -1802,7 +1801,7 @@ function PageCreatorTab() {
       metaTitle: editingPage.metaTitle ?? "",
       metaDescription: editingPage.metaDescription ?? "",
       customCss: editingPage.customCss ?? "",
-    });
+    } });
   };
   return (
     <div className="space-y-4">
@@ -1832,7 +1831,7 @@ function PageCreatorTab() {
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-teal-600 hover:text-teal-700" onClick={()=>navigate(`/lms/page-builder/${page.id}`)} title="Edit page in full-screen builder"><Edit className="w-3.5 h-3.5"/></Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-400 hover:text-red-300" onClick={()=>{if(confirm("Delete this page?"))deletePage.mutate({id:page.id});}}><Trash2 className="w-3.5 h-3.5"/></Button>
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-400 hover:text-red-300" onClick={()=>{if(confirm("Delete this page?"))deletePage.mutate({pageId:page.id});}}><Trash2 className="w-3.5 h-3.5"/></Button>
                     </div>
                   </TableCell>
                 </TableRow>

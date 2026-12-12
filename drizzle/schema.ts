@@ -3315,6 +3315,8 @@ export const lmsCertificateTemplates = mysqlTable("lms_certificate_templates", {
   // Existing templates retain platform attribution unless a Pro or Enterprise
   // organization deliberately opts out through the protected admin route.
   showPlatformAttribution: boolean("show_platform_attribution").default(true).notNull(),
+  // Uploaded PDF certificate design (AcroForm fields are filled with the learner data on issue).
+  pdfTemplateUrl: text("pdf_template_url"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
 });

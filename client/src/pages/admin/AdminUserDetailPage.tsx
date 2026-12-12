@@ -688,7 +688,7 @@ function ContentTab({ userId, data, refetch }: { userId: number; data: any; refe
                         className="h-7 text-xs w-36"
                       />
                       <button
-                        onClick={() => updateExpiry.mutate({ enrollmentId: e.enrollmentId, accessExpiresAt: expiryEditValue || null })}
+                        onClick={() => updateExpiry.mutate({ enrollmentId: e.enrollmentId, expiresAt: expiryEditValue || null })}
                         disabled={updateExpiry.isPending}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50"
                       >
@@ -702,7 +702,7 @@ function ContentTab({ userId, data, refetch }: { userId: number; data: any; refe
                       </button>
                       {e.accessExpiresAt && (
                         <button
-                          onClick={() => updateExpiry.mutate({ enrollmentId: e.enrollmentId, accessExpiresAt: null })}
+                          onClick={() => updateExpiry.mutate({ enrollmentId: e.enrollmentId, expiresAt: null })}
                           disabled={updateExpiry.isPending}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-100 text-gray-500 hover:bg-gray-200"
                         >
@@ -723,7 +723,7 @@ function ContentTab({ userId, data, refetch }: { userId: number; data: any; refe
                       <Calendar className="w-3 h-3" /> Edit Expiry
                     </button>
                     <button
-                      onClick={() => resendEnrollmentEmail.mutate({ enrollmentId: e.enrollmentId })}
+                      onClick={() => resendEnrollmentEmail.mutate({ userId, courseId: e.courseId })}
                       disabled={resendEnrollmentEmail.isPending}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 disabled:opacity-50"
                     >
@@ -928,7 +928,7 @@ function ContentTab({ userId, data, refetch }: { userId: number; data: any; refe
                         className="h-7 text-xs w-36"
                       />
                       <button
-                        onClick={() => updateExpiry.mutate({ enrollmentId: e.enrollmentId, accessExpiresAt: expiryEditValue || null })}
+                        onClick={() => updateExpiry.mutate({ enrollmentId: e.enrollmentId, expiresAt: expiryEditValue || null })}
                         disabled={updateExpiry.isPending}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50"
                       >
@@ -942,7 +942,7 @@ function ContentTab({ userId, data, refetch }: { userId: number; data: any; refe
                       </button>
                       {e.accessExpiresAt && (
                         <button
-                          onClick={() => updateExpiry.mutate({ enrollmentId: e.enrollmentId, accessExpiresAt: null })}
+                          onClick={() => updateExpiry.mutate({ enrollmentId: e.enrollmentId, expiresAt: null })}
                           disabled={updateExpiry.isPending}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-100 text-gray-500 hover:bg-gray-200"
                         >
@@ -963,7 +963,7 @@ function ContentTab({ userId, data, refetch }: { userId: number; data: any; refe
                       <Calendar className="w-3 h-3" /> Edit Expiry
                     </button>
                     <button
-                      onClick={() => resendEnrollmentEmail.mutate({ enrollmentId: e.enrollmentId })}
+                      onClick={() => resendEnrollmentEmail.mutate({ userId, courseId: e.courseId })}
                       disabled={resendEnrollmentEmail.isPending}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 disabled:opacity-50"
                     >
@@ -1069,7 +1069,7 @@ function ContentTab({ userId, data, refetch }: { userId: number; data: any; refe
                           defaultValue=""
                           onChange={ev => {
                             if (ev.target.value) {
-                              assignWorkshopInstance.mutate({ enrollmentId: we.id, instanceId: Number(ev.target.value) });
+                              assignWorkshopInstance.mutate({ userId, workshopId: we.workshopId, instanceId: Number(ev.target.value) });
                             }
                           }}
                         >
@@ -1597,7 +1597,7 @@ function SubscriptionsTab({ userId, data, refetch }: { userId: number; data: any
   const [grantTier, setGrantTier] = useState<"free" | "premium">("premium");
   const [grantExpiry, setGrantExpiry] = useState("");
   const [cancelConfirm, setCancelConfirm] = useState<{ membershipId: number; stripeSubId: string } | null>(null);
-  const [revokeConfirm, setRevokeConfirm] = useState<number | null>(null);
+  const [revokeConfirm, setRevokeConfirm] = useState<{ id: number; brand: string } | null>(null);
   const [cancelNativeSubConfirm, setCancelNativeSubConfirm] = useState<{ id: number; stripeSubId: string | null } | null>(null);
   const [revokeNativeSubConfirm, setRevokeNativeSubConfirm] = useState<number | null>(null);
   const [cancelLmsOrderConfirm, setCancelLmsOrderConfirm] = useState<{ id: number; stripeSubId: string | null } | null>(null);
@@ -1729,7 +1729,7 @@ function SubscriptionsTab({ userId, data, refetch }: { userId: number; data: any
                         )}
                         {m.status !== "cancelled" && (
                           <button
-                            onClick={() => setRevokeConfirm(m.id)}
+                            onClick={() => setRevokeConfirm({ id: m.id, brand })}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-gray-50 text-gray-600 hover:bg-gray-100 border border-gray-200"
                           >
                             <ShieldOff className="w-3 h-3" /> Revoke
@@ -2043,7 +2043,7 @@ function SubscriptionsTab({ userId, data, refetch }: { userId: number; data: any
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => revokeConfirm !== null && revokeMembership.mutate({ membershipId: revokeConfirm, sendNotification: revokeSubNotify })}
+              onClick={() => revokeConfirm !== null && revokeMembership.mutate({ userId, brand: revokeConfirm.brand })}
               className="bg-red-600 hover:bg-red-700 text-white"
             >
               Revoke
@@ -3475,7 +3475,7 @@ function MergeUsersDialog({ userId, userName, onClose }: { userId: number; userN
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => merge.mutate({ targetUserId: userId, sourceUserId: selectedUser.id })}
+              onClick={() => merge.mutate({ primaryUserId: userId, secondaryUserId: selectedUser.id })}
               className="bg-amber-600 hover:bg-amber-700 text-white"
             >
               {merge.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null} Yes, Merge Accounts

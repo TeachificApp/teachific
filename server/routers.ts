@@ -104,6 +104,7 @@ import {
 } from "./lmsDb";
 import {
   getQuizById,
+  getQuizQuestionById,
   getQuizzesByOrg,
   createQuiz,
   updateQuiz,
@@ -280,6 +281,38 @@ async function requireActiveAnalyticsAdmin(userId: number, userRole: string) {
 }
 
 // ─── App Router ────────────────────────────────────────────────────────────
+
+// ─── Standalone quiz access (quizzes.* router) ───────────────────────────────
+type QuizCtx = { user: { id: number; role: string } };
+
+/** The quiz's school admins (and platform admins) may edit it and see its answers. */
+async function requireQuizAdmin(ctx: QuizCtx, quizId: number) {
+  const quiz = await getQuizById(quizId);
+  if (!quiz) throw new TRPCError({ code: "NOT_FOUND" });
+  await requireOrgAdmin(ctx.user.id, ctx.user.role, quiz.orgId);
+  return quiz;
+}
+
+/** Admins, or members of the quiz's school taking a published quiz. */
+async function requireQuizReader(ctx: QuizCtx, quizId: number) {
+  const quiz = await getQuizById(quizId);
+  if (!quiz) throw new TRPCError({ code: "NOT_FOUND" });
+  try {
+    await requireOrgAdmin(ctx.user.id, ctx.user.role, quiz.orgId);
+    return { quiz, isAdmin: true };
+  } catch {
+    const member = await getOrgMember(quiz.orgId, ctx.user.id);
+    if (!member || !quiz.isPublished) throw new TRPCError({ code: "NOT_FOUND" });
+    return { quiz, isAdmin: false };
+  }
+}
+
+/** A learner can only write to their own attempt. */
+async function requireOwnAttempt(ctx: QuizCtx, attemptId: number) {
+  const attempt = await getAttemptById(attemptId);
+  if (!attempt || attempt.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+  return attempt;
+}
 
 export const appRouter = router({
   system: systemRouter,
@@ -3277,16 +3310,22 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
   quizzes: router({
     list: protectedProcedure
       .input(z.object({ orgId: z.number() }))
-      .query(({ input }) => getQuizzesByOrg(input.orgId)),
+      .query(async ({ input, ctx }) => {
+        await requireOrgAdmin(ctx.user.id, ctx.user.role, input.orgId);
+        return getQuizzesByOrg(input.orgId);
+      }),
 
     get: protectedProcedure
       .input(z.object({ id: z.number() }))
-      .query(async ({ input }) => {
-        const quiz = await getQuizById(input.id);
-        if (!quiz) throw new TRPCError({ code: "NOT_FOUND" });
+      .query(async ({ input, ctx }) => {
+        const { quiz, isAdmin } = await requireQuizReader(ctx, input.id);
         const questions = await getQuestionsByQuiz(input.id);
         const questionsWithChoices = await Promise.all(
-          questions.map(async (q) => ({ ...q, choices: await getChoicesByQuestion(q.id) }))
+          questions.map(async (q) => {
+            const choices = await getChoicesByQuestion(q.id);
+            // Learners never receive the answer key; attempts are scored on the server.
+            return { ...q, choices: isAdmin ? choices : choices.map(({ isCorrect: _c, ...rest }) => rest) };
+          })
         );
         return { ...quiz, questions: questionsWithChoices };
       }),
@@ -3306,7 +3345,10 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
         showFeedbackImmediately: z.boolean().optional(),
         showCorrectAnswers: z.boolean().optional(),
       }))
-      .mutation(({ input, ctx }) => createQuiz({ ...input, createdBy: ctx.user.id })),
+      .mutation(async ({ input, ctx }) => {
+        await requireOrgAdmin(ctx.user.id, ctx.user.role, input.orgId);
+        return createQuiz({ ...input, createdBy: ctx.user.id });
+      }),
 
     update: protectedProcedure
       .input(z.object({
@@ -3323,19 +3365,24 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
         showCorrectAnswers: z.boolean().optional(),
         isPublished: z.boolean().optional(),
       }))
-      .mutation(({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         const { id, ...data } = input;
+        await requireQuizAdmin(ctx, id);
         return updateQuiz(id, data);
       }),
 
-    delete: adminProcedure
+    delete: protectedProcedure
       .input(z.object({ id: z.number() }))
-      .mutation(({ input }) => deleteQuiz(input.id)),
+      .mutation(async ({ input, ctx }) => {
+        await requireQuizAdmin(ctx, input.id);
+        return deleteQuiz(input.id);
+      }),
 
     questions: router({
       list: protectedProcedure
         .input(z.object({ quizId: z.number() }))
-        .query(async ({ input }) => {
+        .query(async ({ input, ctx }) => {
+          await requireQuizAdmin(ctx, input.quizId);
           const questions = await getQuestionsByQuiz(input.quizId);
           return Promise.all(questions.map(async (q) => ({ ...q, choices: await getChoicesByQuestion(q.id) })));
         }),
@@ -3362,7 +3409,12 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
             })).optional(),
           })),
         }))
-        .mutation(async ({ input }) => {
+        .mutation(async ({ input, ctx }) => {
+          await requireQuizAdmin(ctx, input.quizId);
+          const ownIds = new Set((await getQuestionsByQuiz(input.quizId)).map((q) => q.id));
+          if (input.questions.some((q) => q.id && !ownIds.has(q.id))) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "A question in this save belongs to another quiz." });
+          }
           for (const q of input.questions) {
             let questionId = q.id;
             if (!questionId) {
@@ -3397,20 +3449,26 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
 
       delete: protectedProcedure
         .input(z.object({ id: z.number() }))
-        .mutation(({ input }) => deleteQuestion(input.id)),
+        .mutation(async ({ input, ctx }) => {
+          const question = await getQuizQuestionById(input.id);
+          if (!question) throw new TRPCError({ code: "NOT_FOUND" });
+          await requireQuizAdmin(ctx, question.quizId);
+          return deleteQuestion(input.id);
+        }),
     }),
 
     attempts: router({
       start: protectedProcedure
         .input(z.object({ quizId: z.number(), packageId: z.number().optional(), orgId: z.number().optional() }))
         .mutation(async ({ input, ctx }) => {
+          const { quiz } = await requireQuizReader(ctx, input.quizId);
           const existing = await getAttemptsByQuiz(input.quizId, ctx.user.id);
           const attemptNumber = existing.length + 1;
           return createAttempt({
             quizId: input.quizId,
             packageId: input.packageId,
             userId: ctx.user.id,
-            orgId: input.orgId,
+            orgId: quiz.orgId,
             attemptNumber,
           });
         }),
@@ -3423,20 +3481,29 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
           selectedChoiceIds: z.array(z.number()).optional(),
           timeTakenSeconds: z.number().optional(),
         }))
-        .mutation(({ input }) => saveResponse({
-          ...input,
-          selectedChoiceIds: input.selectedChoiceIds ? JSON.stringify(input.selectedChoiceIds) : undefined,
-        })),
+        .mutation(async ({ input, ctx }) => {
+          const attempt = await requireOwnAttempt(ctx, input.attemptId);
+          const question = await getQuizQuestionById(input.questionId);
+          if (!question || question.quizId !== attempt.quizId) throw new TRPCError({ code: "BAD_REQUEST", message: "Question is not part of this quiz." });
+          return saveResponse({
+            ...input,
+            selectedChoiceIds: input.selectedChoiceIds ? JSON.stringify(input.selectedChoiceIds) : undefined,
+          });
+        }),
 
       submit: protectedProcedure
         .input(z.object({ attemptId: z.number() }))
-        .mutation(({ input }) => submitAttempt(input.attemptId)),
+        .mutation(async ({ input, ctx }) => {
+          await requireOwnAttempt(ctx, input.attemptId);
+          return submitAttempt(input.attemptId);
+        }),
 
       get: protectedProcedure
         .input(z.object({ id: z.number() }))
-        .query(async ({ input }) => {
+        .query(async ({ input, ctx }) => {
           const attempt = await getAttemptById(input.id);
           if (!attempt) throw new TRPCError({ code: "NOT_FOUND" });
+          if (attempt.userId !== ctx.user.id) await requireQuizAdmin(ctx, attempt.quizId);
           const responses = await getResponsesByAttempt(input.id);
           return { ...attempt, responses };
         }),
@@ -3448,7 +3515,10 @@ Respond in JSON: { "questions": [{ "questionText": "...", "questionType": "multi
 
     analytics: protectedProcedure
       .input(z.object({ quizId: z.number() }))
-      .query(({ input }) => getQuizAnalytics(input.quizId)),
+      .query(async ({ input, ctx }) => {
+        await requireQuizAdmin(ctx, input.quizId);
+        return getQuizAnalytics(input.quizId);
+      }),
 
     // XLS Export — returns base64-encoded XLSX buffer
     exportXls: protectedProcedure

@@ -21,6 +21,7 @@ vi.mock("./db", () => ({
   addOrgMember: vi.fn().mockResolvedValue(undefined),
   getOrgMembers: vi.fn().mockResolvedValue([]),
   getOrgMember: vi.fn().mockResolvedValue(null),
+  requireOrgAdmin: vi.fn(async (_userId: number, _role: string, orgId?: number) => orgId ?? 1),
   removeOrgMember: vi.fn().mockResolvedValue(undefined),
   updateOrgMemberRole: vi.fn().mockResolvedValue(undefined),
   // Packages

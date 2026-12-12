@@ -48,8 +48,14 @@ export async function getQuestionsByOrg(orgId: number, opts: {
   search?: string;
   limit?: number;
   offset?: number;
+  /** Only these question ids (used for tag filtering). */
+  ids?: number[];
 } = {}) {
   const conditions: any[] = [eq(questionBankItems.orgId, orgId)];
+  if (opts.ids) {
+    if (opts.ids.length === 0) return [];
+    conditions.push(inArray(questionBankItems.id, opts.ids));
+  }
   if (opts.folderId !== undefined) {
     if (opts.folderId === null) {
       conditions.push(isNull(questionBankItems.folderId));
@@ -74,8 +80,19 @@ export async function getQuestionsByOrg(orgId: number, opts: {
   return query;
 }
 
-export async function getQuestionCountByOrg(orgId: number, folderId?: number | null) {
+export async function getQuestionCountByOrg(
+  orgId: number,
+  folderId?: number | null,
+  filters: { ids?: number[]; questionType?: string; difficulty?: string; search?: string } = {},
+) {
   const conditions: any[] = [eq(questionBankItems.orgId, orgId)];
+  if (filters.ids) {
+    if (filters.ids.length === 0) return 0;
+    conditions.push(inArray(questionBankItems.id, filters.ids));
+  }
+  if (filters.questionType) conditions.push(eq(questionBankItems.questionType, filters.questionType as any));
+  if (filters.difficulty) conditions.push(eq(questionBankItems.difficulty, filters.difficulty as any));
+  if (filters.search) conditions.push(sql`${questionBankItems.stem} LIKE ${'%' + filters.search + '%'}`);
   if (folderId !== undefined) {
     if (folderId === null) {
       conditions.push(isNull(questionBankItems.folderId));

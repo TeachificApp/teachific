@@ -212,7 +212,7 @@ function WebinarsList({ onEdit }: { onEdit: (id: number) => void }) {
                       </Button>
                       <Button
                         size="icon" variant="ghost" className="h-7 w-7 text-red-500 hover:text-red-700"
-                        onClick={() => { if (confirm("Delete this webinar?")) deleteMutation.mutate({ id: w.id }); }}
+                        onClick={() => { if (confirm("Delete this webinar?")) deleteMutation.mutate({ webinarId: w.id }); }}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </Button>

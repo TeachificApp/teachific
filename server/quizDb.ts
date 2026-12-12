@@ -60,6 +60,13 @@ export async function getQuestionsByQuiz(quizId: number) {
     .orderBy(quizQuestions.sortOrder);
 }
 
+export async function getQuizQuestionById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(quizQuestions).where(eq(quizQuestions.id, id)).limit(1);
+  return result[0];
+}
+
 export async function createQuestion(data: typeof quizQuestions.$inferInsert) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");

@@ -2968,7 +2968,7 @@ function LandingPageEditor({ courseId, courseType }: { courseId: number; courseT
   const [, setLocation] = useLocation();
   const navigate = setLocation;
   const openLearnLink = useOpenLearnLink();
-  const { data: course } = trpc.lmsAdmin.getCourse.useQuery({ courseId });
+  const { data: course } = trpc.lmsAdmin.getCourse.useQuery({ id: courseId });
   const aiGenerateLandingPage = trpc.lmsAdmin.aiGenerateLandingPage.useMutation({
     onSuccess: (result) => {
       try {

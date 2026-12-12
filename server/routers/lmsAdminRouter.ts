@@ -457,6 +457,8 @@ const _lmsCertificateTemplatesRouter = router({
       layout: z.enum(["classic", "modern", "minimal"]).optional(),
       isDefault: z.boolean().optional(),
       showPlatformAttribution: z.boolean().optional(),
+      // Only clearing is allowed here; a PDF design is set through uploadCertificatePdf.
+      pdfTemplateUrl: z.null().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const { id, ...data } = input;
@@ -529,6 +531,22 @@ const _lmsCertificateTemplatesRouter = router({
       const { url } = await storagePut(key, pdfBuffer, "application/pdf");
       return { url };
     }),
+  /** Upload a PDF certificate design for one of the active school's templates. */
+  uploadCertificatePdf: protectedProcedure
+    .input(z.object({ templateId: z.number(), dataUri: z.string().max(21_000_000) }))
+    .mutation(async ({ ctx, input }) => {
+      const orgId = await resolveActiveCertificateOrg(ctx);
+      const template = await getLmsCertificateTemplateById(input.templateId);
+      if (!template) throw new TRPCError({ code: "NOT_FOUND" });
+      if (template.orgId == null || template.orgId !== orgId) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Certificate template does not belong to the active organization." });
+      }
+      const pdfBuffer = decodeCertificatePdfDataUri(input.dataUri);
+      const key = `org-${orgId}/certificate-templates/template-${template.id}-${Date.now()}.pdf`;
+      const { url } = await storagePut(key, pdfBuffer, "application/pdf");
+      await updateLmsCertificateTemplate(template.id, { pdfTemplateUrl: url } as any);
+      return { url };
+    }),
   uploadCertificateAsset: protectedProcedure
     .input(z.object({
       filename: z.string().min(1).max(255),
@@ -546,6 +564,22 @@ const _lmsCertificateTemplatesRouter = router({
 });
 
 // Merge all sub-routers into lmsAdminRouter (matching ultrasound-app structure)
+const MAX_CERTIFICATE_PDF_BYTES = 15 * 1024 * 1024;
+
+/** Decode a data:application/pdf;base64 upload, refusing anything that isn't a PDF under 15 MB. */
+export function decodeCertificatePdfDataUri(dataUri: string): Buffer {
+  const match = /^data:application\/pdf;base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUri);
+  if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: "Upload a PDF file." });
+  const buffer = Buffer.from(match[1], "base64");
+  if (buffer.length === 0 || buffer.length > MAX_CERTIFICATE_PDF_BYTES) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "PDF must be under 15 MB." });
+  }
+  if (buffer.subarray(0, 5).toString("latin1") !== "%PDF-") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "That file is not a valid PDF." });
+  }
+  return buffer;
+}
+
 export const lmsAdminRouter = router({
   ..._lmsAdminBaseRouter._def.procedures,
   ...lmsCourseBuilderRouter._def.procedures,
