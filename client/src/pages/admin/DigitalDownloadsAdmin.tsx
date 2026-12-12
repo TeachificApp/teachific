@@ -1050,13 +1050,14 @@ function FileManager({ productId, files }: { productId: number; files: any[] }) 
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const res = await fetch("/api/upload-digital-file", { method: "POST", body: formData, credentials: "include" });
+      formData.append("folder", "downloads");
+      const res = await fetch("/api/media-upload", { method: "POST", body: formData, credentials: "include" });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: "Upload failed" }));
         throw new Error(err.error ?? "Upload failed");
       }
-      const { url, fileKey, filename, size, mimeType } = await res.json();
-      registerFileMut.mutate({ productId, fileName: filename, fileUrl: url, fileKey, mimeType, fileSize: size });
+      const { url, key, fileName, fileSize, fileType } = await res.json();
+      registerFileMut.mutate({ productId, fileName: fileName ?? file.name, fileUrl: url, fileKey: key, mimeType: fileType || undefined, fileSize: fileSize ?? file.size });
     } catch (err: any) {
       toast.error(err?.message ?? "Upload failed");
     } finally {

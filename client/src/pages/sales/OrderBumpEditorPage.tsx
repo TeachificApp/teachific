@@ -23,7 +23,7 @@ export default function OrderBumpEditorPage() {
   const bumpId = Number(params.id);
   const { orgId, ready } = useOrgScope();
 
-  const bumpQuery = trpc.lms.orderBumps.get.useQuery(
+  const bumpQuery = trpc.lms.orderBumps.getById.useQuery(
     { id: bumpId },
     { enabled: !!bumpId }
   );
