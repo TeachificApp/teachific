@@ -41,6 +41,8 @@ import { canUseCourse360AdvancedAi } from "../lib/course360AiSourceMetadata";
 import { assertCourse360GeneratedStructure, getCourse360AiStructureInstructions } from "../lib/course360AiCourseStructure";
 import { selectCuratedUnsplashCourseVisual } from "../lib/aiCourseVisuals";
 import { canUseHiddenPrivateCourseVisibility } from "../lib/courseVisibilityEntitlement";
+import { assertSchoolCanUseCourseSetting } from "../lib/courseSettingsPlanEntitlement";
+import { syncCourseTeamTiers } from "../lib/courseTeamPricing";
 import {
   buildFullLessonExpansionPrompt,
   cleanGeneratedLessonContent,
@@ -576,6 +578,26 @@ export const lmsCourseBuilderRouter = router({
           }
         }
       }
+      // Plan-gated course settings: block newly switching them on when the
+      // school's plan doesn't include them; leave already-on settings alone.
+      if (input.isDrip === true || input.hasCertificate === true) {
+        const [existingFlags] = await db.select({
+          orgId: lmsCourses.orgId,
+          isDrip: lmsCourses.isDrip,
+          hasCertificate: lmsCourses.hasCertificate,
+        }).from(lmsCourses).where(eq(lmsCourses.id, input.id)).limit(1);
+        if (!existingFlags) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
+        if (input.isDrip === true && !existingFlags.isDrip) {
+          await assertSchoolCanUseCourseSetting(db, existingFlags.orgId, ctx.user.role, "drip");
+        }
+        if (input.hasCertificate === true && !existingFlags.hasCertificate) {
+          await assertSchoolCanUseCourseSetting(db, existingFlags.orgId, ctx.user.role, "certificate");
+        }
+      }
+      const billingChanging = input.price !== undefined || input.pricingType !== undefined || input.subscriptionInterval !== undefined;
+      const [priceBeforeSave] = billingChanging
+        ? await db.select({ price: lmsCourses.price }).from(lmsCourses).where(eq(lmsCourses.id, input.id)).limit(1)
+        : [];
       const { id, pricingType, defaultMarkComplete: dmc, enrollmentCloseDate, ...updates } = input;
       // Handle enrollmentCloseDate: convert ISO string to Date or null
       if (enrollmentCloseDate !== undefined) {
@@ -594,6 +616,11 @@ export const lmsCourseBuilderRouter = router({
       if (filtered.thumbnailUrl && !filtered.coverImageUrl) filtered.coverImageUrl = filtered.thumbnailUrl;
       if (Object.keys(filtered).length > 0) {
         await db.update(lmsCourses).set(filtered).where(eq(lmsCourses.id, id));
+      }
+      if (billingChanging) {
+        const [savedCourse] = await db.select({ id: lmsCourses.id, price: lmsCourses.price, pricingType: lmsCourses.pricingType, subscriptionInterval: lmsCourses.subscriptionInterval })
+          .from(lmsCourses).where(eq(lmsCourses.id, id)).limit(1);
+        if (savedCourse) await syncCourseTeamTiers(db, savedCourse, Number(priceBeforeSave?.price ?? 0));
       }
       // Auto-reissue certificates when cert-related fields change
       const certFieldsChanged = ['certificateTitleOverride', 'creditHours', 'certificateTemplateId'].some(f => filtered[f] !== undefined);
@@ -1743,7 +1770,11 @@ export const lmsCourseBuilderRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const { courseId, ...updates } = input;
-      await assertCourseOwnership(ctx, courseId);
+      const { orgId: upsellOrgId } = await assertCourseOwnership(ctx, courseId);
+      if (input.upsellEnabled === true) {
+        const [current] = await db.select({ upsellEnabled: lmsCourses.upsellEnabled }).from(lmsCourses).where(eq(lmsCourses.id, courseId)).limit(1);
+        if (!current?.upsellEnabled) await assertSchoolCanUseCourseSetting(db, upsellOrgId, ctx.user.role, "upsell");
+      }
       const filtered = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
       if (Object.keys(filtered).length > 0) {
         await db.update(lmsCourses).set(filtered).where(eq(lmsCourses.id, courseId));

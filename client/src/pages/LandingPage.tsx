@@ -32,8 +32,6 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
-  COURSE360_HOME_BANNER_ALT,
-  COURSE360_HOME_BANNER_URL,
   COURSE360_PLATFORM_LOGO_ALT,
   COURSE360_PLATFORM_LOGO_URL,
 } from "@/config/platformBrand";
@@ -164,13 +162,6 @@ function HeroSection() {
       </div>
 
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-        <div className="mx-auto mb-10 max-w-5xl pt-1">
-          <img
-            src={COURSE360_HOME_BANNER_URL}
-            alt={COURSE360_HOME_BANNER_ALT}
-            className="w-full rounded-2xl border border-teal-100 bg-white shadow-2xl"
-          />
-        </div>
         <div
           className="mb-6 inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full border"
           style={{ color: TEAL, borderColor: `${TEAL}40`, background: `${TEAL}10` }}

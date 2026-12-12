@@ -53,6 +53,8 @@ export interface TierLimits {
   coupons: boolean;
   /** Affiliate program */
   affiliates: boolean;
+  /** Per-course team (volume seat) pricing tiers */
+  teamPricing: boolean;
   /** Priority support */
   prioritySupport: boolean;
 }
@@ -80,6 +82,7 @@ export const TIER_LIMITS: Record<PlanTier, TierLimits> = {
     upsellFunnels: false,
     coupons: false,
     affiliates: false,
+    teamPricing: false,
     prioritySupport: false,
   },
   starter: {
@@ -104,6 +107,7 @@ export const TIER_LIMITS: Record<PlanTier, TierLimits> = {
     upsellFunnels: false,
     coupons: true,
     affiliates: false,
+    teamPricing: false,
     prioritySupport: false,
   },
   builder: {
@@ -128,6 +132,7 @@ export const TIER_LIMITS: Record<PlanTier, TierLimits> = {
     upsellFunnels: true,
     coupons: true,
     affiliates: false,
+    teamPricing: false,
     prioritySupport: false,
   },
   pro: {
@@ -152,6 +157,7 @@ export const TIER_LIMITS: Record<PlanTier, TierLimits> = {
     upsellFunnels: true,
     coupons: true,
     affiliates: true,
+    teamPricing: true,
     prioritySupport: true,
   },
   enterprise: {
@@ -176,6 +182,7 @@ export const TIER_LIMITS: Record<PlanTier, TierLimits> = {
     upsellFunnels: true,
     coupons: true,
     affiliates: true,
+    teamPricing: true,
     prioritySupport: true,
   },
 };

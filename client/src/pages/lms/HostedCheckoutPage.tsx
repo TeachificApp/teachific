@@ -10,6 +10,7 @@
  *  - Promo code input
  *  - Stripe redirect or free-access grant
  */
+import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -224,13 +225,15 @@ export default function HostedCheckoutPage() {
     },
   });
 
-  // Auto-select the pricing option from ?option= (sales page hand-off), else the first one
+  // Pre-select the price named in ?option= (sales page hand-off or a team tier link), else the first regular one
   useEffect(() => {
-    if (data?.pricingOptions?.length && !selectedOptionId) {
-      const requested = Number(new URLSearchParams(window.location.search).get("option"));
-      const match = (data.pricingOptions as any[]).find((o: any) => o.id === requested);
-      setSelectedOptionId((match ?? (data.pricingOptions[0] as any)).id);
-    }
+    const options = (data?.pricingOptions ?? []) as any[];
+    if (!options.length || selectedOptionId) return;
+    const requested = Number(new URLSearchParams(window.location.search).get("option"));
+    const match = Number.isInteger(requested) && requested > 0 ? options.find((o: any) => o.id === requested) : undefined;
+    const fallback = options.find((o: any) => !o.isTeamPricing);
+    const pick = match ?? fallback;
+    if (pick) setSelectedOptionId(pick.id);
   }, [data?.pricingOptions]);
 
   // ── Derived ───────────────────────────────────────────────────────────────
@@ -238,7 +241,14 @@ export default function HostedCheckoutPage() {
   const org = data?.org;
   const checkoutConfig = data?.checkoutConfig;
   const checkoutTerms = data?.checkoutTerms;
-  const pricingOptions = (data?.pricingOptions ?? []) as any[];
+  // Team (per-seat) tiers only appear when the buyer arrives on a team checkout link.
+  const requestedOptionId = useMemo(() => {
+    const value = Number(new URLSearchParams(window.location.search).get("option"));
+    return Number.isInteger(value) && value > 0 ? value : null;
+  }, []);
+  const allPricingOptions = (data?.pricingOptions ?? []) as any[];
+  const requestedTeamTier = allPricingOptions.some((o: any) => o.id === requestedOptionId && o.isTeamPricing);
+  const pricingOptions = requestedTeamTier ? allPricingOptions : allPricingOptions.filter((o: any) => !o.isTeamPricing);
   const allBumps = (data?.orderBumps ?? []) as any[];
   const hasAccess = data?.hasAccess ?? false;
   const enrollmentClosed = content?.enrollmentClosed === true;
@@ -743,6 +753,9 @@ export default function HostedCheckoutPage() {
           {(checkoutConfig?.footer as any).text}
         </div>
       )}
+      <div className="py-4 text-center text-muted-foreground">
+        <PoweredByCourse360 orgId={org?.id ?? null} />
+      </div>
 
       {/* School's own Terms of Service / Privacy Policy, shown without leaving checkout */}
       <Dialog open={policyDialog !== null} onOpenChange={open => { if (!open) setPolicyDialog(null); }}>

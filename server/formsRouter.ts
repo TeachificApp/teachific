@@ -558,6 +558,7 @@ export const formsRouter = router({
       // Don't expose internal email config to the public
       return {
         id: form.id,
+        orgId: form.orgId ?? null,
         title: form.title,
         description: form.description,
         slug: form.slug,

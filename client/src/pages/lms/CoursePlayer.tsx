@@ -1,3 +1,4 @@
+import { course360ConfiguredLogoUrl } from "@/config/platformBrand";
 /**
  * CoursePlayer.tsx
  * Enrolled learner's course player — lesson viewer, quiz runner, progress tracking.
@@ -43,7 +44,7 @@ import { isInteractiveMediaPackage, resolveLessonMediaScormUrl } from "@shared/m
 // Lazy-load the heavy editor so it doesn't bloat the initial bundle
 const LessonBlockEditor = lazy(() => import("@/components/LessonBlockEditor"));
 
-const LOGO = import.meta.env.VITE_APP_LOGO as string;
+const LOGO = course360ConfiguredLogoUrl(import.meta.env.VITE_APP_LOGO as string | undefined);
 
 // ─── Quiz Runner ──────────────────────────────────────────────────────────────
 function QuizRunner({ lesson, courseSlug, onComplete, submitQuizLabel = "Submit Quiz" }: { lesson: any; courseSlug: string; onComplete: () => void; submitQuizLabel?: string }) {

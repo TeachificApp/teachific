@@ -1,3 +1,4 @@
+import { course360ConfiguredLogoUrl } from "@/config/platformBrand";
 /**
  * CourseOverview.tsx
  * Course Overview page — shown to enrolled students at /learn/:slug/overview
@@ -30,7 +31,7 @@ import { cn } from "@/lib/utils";
 import { BlockPreview, type Block } from "@/components/BlockPreview";
 import { Course360PublishedBlockBoundary } from "@/components/Course360BlockVisibility";
 
-const LOGO = import.meta.env.VITE_APP_LOGO as string;
+const LOGO = course360ConfiguredLogoUrl(import.meta.env.VITE_APP_LOGO as string | undefined);
 
 // ─── Lesson type icon ──────────────────────────────────────────────────────────
 function LessonTypeIcon({ type, color }: { type: string; color?: string }) {

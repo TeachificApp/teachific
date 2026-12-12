@@ -91,6 +91,7 @@ import {
 } from "../../drizzle/schema";
 import { sendEmail, buildFreePreviewConfirmationEmail } from "../_core/email";
 import { canUseAiCourseGenerator } from "../lib/aiCourseGeneratorEntitlement";
+import { assertSchoolCanUseCourseSetting } from "../lib/courseSettingsPlanEntitlement";
 import { course360AiPreviewInput, generateCourse360AiPreview } from "../lib/course360AiCoursePreview";
 import { requireCourse360AiIntegrationSchool } from "../lib/course360AiIntegrationScope";
 import { validateCourse360ReviewedDraft, course360ReviewedLessonBlocks } from "../lib/course360AiIntegrationDraft";
@@ -1754,6 +1755,7 @@ export const lmsEnrollmentAdminRouter = router({
     .input(z.object({ courseId: z.number() }))
     .query(async ({ ctx, input }) => {
       await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       // Get course slug
@@ -2200,6 +2202,7 @@ export const lmsEnrollmentAdminRouter = router({
     .input(z.object({ courseId: z.number() }))
     .query(async ({ ctx, input }) => {
       await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const row = await db.select().from(affiliateCourseSettings)
@@ -2217,12 +2220,19 @@ export const lmsEnrollmentAdminRouter = router({
     }))
     .mutation(async ({ ctx, input }) => {
       await assertAdmin(ctx);
+      await assertCourseOwnership(ctx, input.courseId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const existing = await db.select({ id: affiliateCourseSettings.id })
+      const existing = await db.select({ id: affiliateCourseSettings.id, affiliateEnabled: affiliateCourseSettings.affiliateEnabled })
         .from(affiliateCourseSettings)
         .where(eq(affiliateCourseSettings.courseId, input.courseId))
         .then(r => r[0]);
+      // Affiliate tracking is a Pro-and-up feature. Turning it off is always allowed.
+      if (input.affiliateEnabled && !existing?.affiliateEnabled) {
+        const [course] = await db.select({ orgId: lmsCourses.orgId }).from(lmsCourses).where(eq(lmsCourses.id, input.courseId)).limit(1);
+        if (!course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
+        await assertSchoolCanUseCourseSetting(db, course.orgId, ctx.user.role, "affiliates");
+      }
       if (existing) {
         await db.update(affiliateCourseSettings)
           .set({ affiliateEnabled: input.affiliateEnabled, commissionPctOverride: input.commissionPctOverride ?? null })

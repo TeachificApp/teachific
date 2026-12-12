@@ -1,3 +1,4 @@
+import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { sanitize, sanitizeCss } from "@/lib/sanitize";
 import { useParams } from "wouter";
@@ -691,16 +692,11 @@ export default function FormPlayerPage() {
           )}
         </div>
 
-        {/* Powered by */}
+        {/* Powered by — hidden only for Pro+ schools with white-label on */}
         {!isEmbed && (
-          <p className="text-center text-xs text-muted-foreground/50 mt-6">
-            Powered by{" "}
-            <span className="font-semibold">
-              <span className="text-foreground/60">teach</span>
-              <span style={{ color: branding.primary }}>ific</span>
-              <span className="text-foreground/60">™</span>
-            </span>
-          </p>
+          <div className="mt-6 flex justify-center text-muted-foreground">
+            <PoweredByCourse360 orgId={(form as any).orgId ?? null} />
+          </div>
         )}
       </div>
     </div>

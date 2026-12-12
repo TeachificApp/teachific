@@ -1,3 +1,4 @@
+import { COURSE360_PLATFORM_ICON_URL } from "@/config/platformBrand";
 /**
  * GetAppBanner — PWA "Get App" install banner.
  *
@@ -27,7 +28,7 @@ function isIOS() {
   return /iphone|ipad|ipod/i.test(navigator.userAgent) && !(window as any).MSStream;
 }
 
-const COURSE360_ICON = "/manus-storage/LOGO_d33d81b9.png";
+const COURSE360_ICON = COURSE360_PLATFORM_ICON_URL;
 
 export default function GetAppBanner() {
   const [visible, setVisible] = useState(false);

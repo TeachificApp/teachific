@@ -1,3 +1,4 @@
+import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { useState } from "react";
 import { useLocation } from "wouter";
@@ -523,14 +524,7 @@ export default function OrgLandingPage({ subdomainOrg, fallback }: { subdomainOr
           <p className="text-xs" style={{ color: textColor + "50" }}>
             {footerText || `© ${new Date().getFullYear()} ${org.name}. All rights reserved.`}
           </p>
-          <p className="text-xs" style={{ color: textColor + "30" }}>
-            Powered by{" "}
-            <span className="font-semibold">
-              <span style={{ color: textColor + "50" }}>teach</span>
-              <span style={{ color: accent }}>ific</span>
-              <span style={{ color: textColor + "50" }}>™</span>
-            </span>
-          </p>
+          <PoweredByCourse360 orgSlug={subdomainOrg} color={textColor} />
         </div>
       </footer>
     </div>

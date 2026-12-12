@@ -44,7 +44,9 @@ import {
   coupons,
   orgPaymentSettings,
   orgSubscriptions,
+  orgThemes,
 } from "../../drizzle/schema";
+import { resolveCourseTheme } from "../../shared/courseTheme";
 import { assertAdmin } from "./lmsHelpers";
 import { couponIsRedeemableForCheckout } from "../lib/couponTargeting";
 import { getOrgBaseUrl } from "../lib/orgUrl";
@@ -145,6 +147,36 @@ function parseConfig(row: any): CheckoutPageConfig {
   if (row?.accentColor)  base.accentColor  = row.accentColor;
   if (row?.bgColor)      base.bgColor      = row.bgColor;
   return base;
+}
+
+/**
+ * Checkout colors: the school's learner theme by default. A course that has
+ * "Use organization learner theme" turned off uses its own saved colors.
+ */
+async function resolveCheckoutPalette(db: any, contentType: ContentType, contentId: number, orgId: number) {
+  const [orgTheme] = await db.select({
+    primaryColor: orgThemes.primaryColor,
+    accentColor: orgThemes.accentColor,
+    buttonColor: orgThemes.buttonColor,
+    studentPrimaryColor: orgThemes.studentPrimaryColor,
+    studentAccentColor: orgThemes.studentAccentColor,
+    studentTheme: orgThemes.studentTheme,
+  }).from(orgThemes).where(eq(orgThemes.orgId, orgId)).limit(1);
+  if (contentType === "course") {
+    const [course] = await db.select({
+      inheritOrganizationTheme: lmsCourses.inheritOrganizationTheme,
+      primaryColor: lmsCourses.primaryColor,
+      accentColor: lmsCourses.accentColor,
+      gradientFrom: lmsCourses.gradientFrom,
+      gradientTo: lmsCourses.gradientTo,
+      gradientDirection: lmsCourses.gradientDirection,
+      playerTheme: lmsCourses.playerTheme,
+    }).from(lmsCourses).where(eq(lmsCourses.id, contentId)).limit(1);
+    const theme = resolveCourseTheme(course ?? null, orgTheme ?? null);
+    return { primaryColor: theme.primaryColor, accentColor: theme.accentColor };
+  }
+  const theme = resolveCourseTheme({ inheritOrganizationTheme: true }, orgTheme ?? null);
+  return { primaryColor: theme.primaryColor, accentColor: theme.accentColor };
 }
 
 // ─── Content resolver helpers ─────────────────────────────────────────────────
@@ -406,6 +438,8 @@ export const lmsCheckoutPublicRouter = router({
       if (!content.isAvailable) throw new TRPCError({ code: "NOT_FOUND", message: "Content not available" });
       await assertCourse360LaunchSchoolCommerceHost(db, ctx.req, content.orgId);
 
+      const checkoutPalette = await resolveCheckoutPalette(db, input.contentType, content.id, content.orgId);
+
       // Fetch org
             const [org] = await db.select().from(organizations)
         .where(eq(organizations.id, content.orgId)).limit(1);
@@ -467,8 +501,9 @@ export const lmsCheckoutPublicRouter = router({
           subtitle: content.subtitle ?? null,
           description: content.description ?? null,
           coverImageUrl: content.coverImageUrl ?? null,
-          primaryColor: content.primaryColor,
-          accentColor: content.accentColor,
+          // School theme carries into checkout; a course can override it in its settings.
+          primaryColor: checkoutPalette.primaryColor,
+          accentColor: checkoutPalette.accentColor,
           pricingType: content.pricingType,
           price: content.price,
           currency: content.currency,

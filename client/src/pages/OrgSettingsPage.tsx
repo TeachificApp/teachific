@@ -3663,8 +3663,8 @@ function EmbedSettingsPanel({ orgId, orgSlug, plan = "free" }: { orgId: number; 
               <Label className={`font-medium ${!canWhiteLabel ? "text-muted-foreground" : ""}`}>Hide Course360™ Branding</Label>
               <p className="text-xs text-muted-foreground">
                 {canWhiteLabel
-                  ? 'Remove the "Powered by Course360™" footer in embeds.'
-                  : 'Remove the "Powered by Course360™" footer in embeds. Available on Pro and Enterprise plans.'}
+                  ? 'White-label: remove the "Powered by Course360™" badge from your school pages, course pages, checkout, forms, widgets and embeds.'
+                  : 'White-label: remove the "Powered by Course360™" badge from your school pages, course pages, checkout, forms, widgets and embeds. Available on Pro and Enterprise plans.'}
               </p>
               {!canWhiteLabel && (
                 <Badge variant="outline" className="mt-1 text-xs text-amber-600 border-amber-500/40 bg-amber-500/10">
