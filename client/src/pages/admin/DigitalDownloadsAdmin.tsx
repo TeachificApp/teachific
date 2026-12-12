@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { toast } from "sonner";
 import { PublishDomainSelect } from "@/components/PublishDomainSelect";
 import { ContentEmbedTab } from "@/components/admin/ContentEmbedTab";
-import { Plus, Pencil, Trash2, Copy, Upload, FileIcon, GripVertical, ArrowLeft, ExternalLink, Eye, EyeOff, Image as ImageIcon, Link as LinkIcon, Users, UserPlus, Loader2, Sparkles, LayoutTemplate, BarChart3, ShoppingCart, Settings2, FolderOpen, Workflow, Search, Code2, Save, FileText } from "lucide-react";
+import { Plus, Pencil, Trash2, Copy, Upload, FileIcon, GripVertical, ArrowLeft, ExternalLink, Eye, EyeOff, Image as ImageIcon, Link as LinkIcon, Users, UserPlus, Loader2, Sparkles, LayoutTemplate, BarChart3, ShoppingCart, Settings2, FolderOpen, Workflow, Search, Code2, Save, FileText, Download } from "lucide-react";
 import { AfterPurchaseWorkflowEditor } from "@/components/AfterPurchaseWorkflowEditor";
 import { HidePricingOptionsToggle } from "@/components/HidePricingOptionsToggle";
 import CheckoutPageEditor from "@/components/CheckoutPageEditor";
@@ -212,10 +212,10 @@ function DownloadMemberPageEditor({ productId, productSlug }: { productId: numbe
       {/* Toolbar */}
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-base font-semibold text-gray-900">Member Access Page Content</h3>
+          <h3 className="text-base font-semibold text-gray-900">Download Page</h3>
           <p className="text-sm text-gray-500 mt-0.5">
-            Add rich content blocks that appear above and below the file download list on the member access page
-            {productSlug && <> — <a href={`/downloads/${productSlug}/files`} target="_blank" rel="noopener noreferrer" className="text-[var(--org-primary)] hover:underline">Preview page ↗</a></>}.
+            The page buyers get after purchase{productSlug ? <>, at /downloads/{productSlug}/files</> : null}. Add content above and below their file list. This is separate from the sales landing page.
+            {productSlug && <> <a href={`/downloads/${productSlug}/files?preview=admin`} target="_blank" rel="noopener noreferrer" className="text-[var(--org-primary)] hover:underline">Preview download page ↗</a></>}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -651,7 +651,10 @@ function ProductEditor({ productId, onBack }: { productId: number; onBack: () =>
             <Settings2 className="w-3.5 h-3.5 mr-1.5" /> Settings
           </TabsTrigger>
           <TabsTrigger value="landing" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
-            <LayoutTemplate className="w-3.5 h-3.5 mr-1.5" /> Landing Page
+            <LayoutTemplate className="w-3.5 h-3.5 mr-1.5" /> Sales Landing Page
+          </TabsTrigger>
+          <TabsTrigger value="member-page" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
+            <Download className="w-3.5 h-3.5 mr-1.5" /> Download Page
           </TabsTrigger>
           <TabsTrigger value="files" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
             <FolderOpen className="w-3.5 h-3.5 mr-1.5" /> Files
@@ -673,9 +676,6 @@ function ProductEditor({ productId, onBack }: { productId: number; onBack: () =>
           </TabsTrigger>
           <TabsTrigger value="embed" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
             <Code2 className="w-3.5 h-3.5 mr-1.5" /> Embed
-          </TabsTrigger>
-          <TabsTrigger value="member-page" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
-            <LayoutTemplate className="w-3.5 h-3.5 mr-1.5" /> Member Page
           </TabsTrigger>
           <TabsTrigger value="cme" className="rounded-none border-b-2 border-transparent data-[state=active]:border-[var(--org-primary)] data-[state=active]:text-[var(--org-primary)] px-4 py-2 text-sm font-medium bg-transparent hover:text-[var(--org-primary)]">
             <FileText className="w-3.5 h-3.5 mr-1.5" /> CME
@@ -816,8 +816,8 @@ function ProductEditor({ productId, onBack }: { productId: number; onBack: () =>
             <div className="bg-[color:color-mix(in_srgb,var(--org-primary)_8%,transparent)] border border-[color:color-mix(in_srgb,var(--org-primary)_35%,transparent)] rounded-xl p-4 flex items-start gap-3">
               <LayoutTemplate className="w-5 h-5 text-[var(--org-primary)] flex-shrink-0 mt-0.5" />
               <div>
-                <p className="text-sm font-medium text-[var(--org-primary)]">Landing Page Builder</p>
-                <p className="text-xs text-[var(--org-primary)] mt-0.5">Design your product landing page with blocks, images, pricing sections, and more.</p>
+                <p className="text-sm font-medium text-[var(--org-primary)]">Sales Landing Page</p>
+                <p className="text-xs text-[var(--org-primary)] mt-0.5">The page that sells this download, at /downloads/{product.slug || "your-slug"}. Buyers get their files on a separate page: edit it in the Download Page tab.</p>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -840,7 +840,7 @@ function ProductEditor({ productId, onBack }: { productId: number; onBack: () =>
                     <Eye className="w-5 h-5 text-blue-600" />
                   </div>
                   <div>
-                    <p className="text-sm font-semibold text-gray-800">Preview Landing Page</p>
+                    <p className="text-sm font-semibold text-gray-800">Preview Sales Page</p>
                     <p className="text-xs text-gray-500">See how it looks to visitors</p>
                   </div>
                 </a>

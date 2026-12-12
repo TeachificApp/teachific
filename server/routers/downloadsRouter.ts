@@ -138,7 +138,9 @@ export const downloadsPublicRouter = router({
         .where(eq(digitalProductFiles.productId, product.id))
         .orderBy(asc(digitalProductFiles.sortOrder));
 
-      return { ...course360LaunchSchoolCommercePublicProduct(product), files };
+      // Download Page content is for buyers only: getDownloadFiles serves it.
+      const { memberPageBlocksAbove: _above, memberPageBlocksBelow: _below, ...publicProduct } = course360LaunchSchoolCommercePublicProduct(product);
+      return { ...publicProduct, files };
     }),
 
   /** Resolve a download product ID to its slug (used for opt-out link redirect) */

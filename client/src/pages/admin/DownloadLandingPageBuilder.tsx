@@ -305,7 +305,7 @@ export default function DownloadLandingPageBuilder() {
             {productInfo?.title ?? "Loading…"}
           </span>
           <span className="text-xs text-[var(--org-primary)] bg-[color:color-mix(in_srgb,var(--org-primary)_8%,transparent)] px-2 py-0.5 rounded-full">
-            Download Landing Page
+            Sales Landing Page
           </span>
         </div>
         <div className="flex items-center gap-2">
