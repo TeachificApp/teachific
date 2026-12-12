@@ -6767,3 +6767,88 @@ export const lmsCourseInternalTags = mysqlTable("lms_course_internal_tags", {
   courseTagIdx: uniqueIndex("lms_course_internal_tags_course_tag").on(t.courseId, t.tag),
   orgTagIdx: index("lms_course_internal_tags_org_tag").on(t.orgId, t.tag),
 }));
+
+// ─── School integrations (per-org API keys, Claude connector, Canva) ─────────
+// School API keys: used by the Course360 Zapier app, the public REST API and the
+// Claude/MCP connector. Only a SHA-256 hash of the key is stored.
+export const orgApiKeys = mysqlTable("org_api_keys", {
+  id: int("id").autoincrement().primaryKey(),
+  orgId: int("org_id").notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  keyPrefix: varchar("key_prefix", { length: 32 }).notNull(),
+  keyHash: varchar("key_hash", { length: 64 }).notNull().unique(),
+  createdByUserId: int("created_by_user_id"),
+  lastUsedAt: timestamp("last_used_at"),
+  revokedAt: timestamp("revoked_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+export type OrgApiKey = typeof orgApiKeys.$inferSelect;
+
+// OAuth clients that registered themselves (RFC 7591) to use the Claude/MCP connector.
+export const mcpOauthClients = mysqlTable("mcp_oauth_clients", {
+  clientId: varchar("client_id", { length: 64 }).primaryKey(),
+  clientName: varchar("client_name", { length: 255 }),
+  redirectUris: text("redirect_uris").notNull(), // JSON array
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// One sign-in attempt from Claude: created at /oauth/authorize, approved by a school
+// admin (which picks the school and issues the one-time code), redeemed at /oauth/token.
+export const mcpOauthRequests = mysqlTable("mcp_oauth_requests", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  clientId: varchar("client_id", { length: 64 }).notNull(),
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: varchar("code_challenge", { length: 128 }).notNull(),
+  state: text("state"),
+  scope: varchar("scope", { length: 255 }),
+  resource: text("resource"),
+  userId: int("user_id"),
+  orgId: int("org_id"),
+  codeHash: varchar("code_hash", { length: 64 }),
+  expiresAt: timestamp("expires_at").notNull(),
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Access and refresh tokens issued to Claude for one school. grantId groups a
+// connection's tokens so an admin can disconnect it in one step.
+export const mcpOauthTokens = mysqlTable("mcp_oauth_tokens", {
+  id: int("id").autoincrement().primaryKey(),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  kind: varchar("kind", { length: 16 }).notNull(), // access | refresh
+  grantId: varchar("grant_id", { length: 64 }).notNull(),
+  clientId: varchar("client_id", { length: 64 }).notNull(),
+  orgId: int("org_id").notNull(),
+  userId: int("user_id").notNull(),
+  scope: varchar("scope", { length: 255 }),
+  expiresAt: timestamp("expires_at").notNull(),
+  revokedAt: timestamp("revoked_at"),
+  lastUsedAt: timestamp("last_used_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Each school's own Canva account (tokens encrypted at rest).
+export const orgCanvaConnections = mysqlTable("org_canva_connections", {
+  orgId: int("org_id").primaryKey(),
+  canvaUserId: varchar("canva_user_id", { length: 128 }),
+  displayName: varchar("display_name", { length: 255 }),
+  accessTokenEncrypted: text("access_token_encrypted").notNull(),
+  refreshTokenEncrypted: text("refresh_token_encrypted"),
+  expiresAt: timestamp("expires_at"),
+  scope: text("scope"),
+  connectedByUserId: int("connected_by_user_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
+});
+
+// Short-lived OAuth state for connecting a school's account at another service (Canva).
+export const integrationOauthStates = mysqlTable("integration_oauth_states", {
+  state: varchar("state", { length: 64 }).primaryKey(),
+  provider: varchar("provider", { length: 32 }).notNull(),
+  orgId: int("org_id").notNull(),
+  userId: int("user_id").notNull(),
+  codeVerifier: varchar("code_verifier", { length: 128 }).notNull(),
+  returnUrl: text("return_url"),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});

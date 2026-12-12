@@ -211,6 +211,17 @@ async function startServer() {
   // The old Manus OAuth callback is retired; everyone signs in with Course360 login.
   app.get("/api/oauth/callback", (_req, res) => { res.redirect(302, "/login"); });
 
+  // Per-school integrations: public REST API (Course360 Zapier app), Claude connector (MCP + OAuth), Canva callback.
+  app.use("/api/v1", (await import("../routes/publicApiRoutes")).default);
+  (await import("../routes/claudeConnectorRoutes")).registerClaudeConnectorRoutes(app);
+  app.get("/api/integrations/canva/callback", async (req, res) => {
+    const { finishCanvaConnect } = await import("../lib/integrations/canva");
+    const { getDb } = await import("../db");
+    const db = await getDb();
+    if (!db) return res.status(503).send("Database unavailable");
+    res.redirect(302, await finishCanvaConnect(db, req.query as Record<string, unknown>));
+  });
+
   // Quiz Excel import/export
   app.use("/api/quiz", quizImportRouter);
 

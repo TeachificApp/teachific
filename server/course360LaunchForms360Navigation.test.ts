@@ -170,7 +170,7 @@ const originalDashboardMenuPaths = [
   "/blueprints", "/blueprints/marketplace", "/blueprints/installed", "/blueprints/referrals",
   "/blueprints/manage", "/integrations", "/integrations", "/admin/printify",
   "/admin/printful", "/admin/bookvault", "/integrations/thinkific", "/integrations/teachable",
-  "/integrations/kajabi", "/integrations/webhooks", "/integrations/api",
+  "/integrations/kajabi", "/integrations/webhooks", "/integrations/claude", "/integrations/canva", "/integrations/api",
   "/lms/school/landing-builder", "/lms/settings", "/platform-admin", "/admin/orgs/merge",
   "/admin/sharing-monitor", "/create-organization", "/link-organization", "/support",
 ];
