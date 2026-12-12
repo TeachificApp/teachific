@@ -63,6 +63,11 @@ export const users = mysqlTable("users", {
   timezone: varchar("timezone", { length: 64 }),
   isDemo: boolean("isDemo").default(false).notNull(),
   isPremium: boolean("isPremium").default(false).notNull(),
+  accessToken: varchar("accessToken", { length: 128 }),
+  notificationPrefs: text("notificationPrefs"),
+  interestPrefs: text("interestPrefs"),
+  isPending: boolean("isPending").default(false).notNull(),
+  unsubscribedAt: timestamp("unsubscribedAt"),
 });
 
 export type User = typeof users.$inferSelect;
@@ -906,6 +911,12 @@ export const platformSettings = mysqlTable("platform_settings", {
   watermarkOpacity: int("watermarkOpacity").default(30),
   watermarkPosition: varchar("watermarkPosition", { length: 32 }).default("bottom-left"),
   watermarkSize: int("watermarkSize").default(120),
+  customDomains: text("customDomains"),
+  enrollmentEmailEnabled: boolean("enrollmentEmailEnabled").default(true).notNull(),
+  enrollmentEmailSubject: varchar("enrollmentEmailSubject", { length: 255 }),
+  enrollmentEmailIntro: text("enrollmentEmailIntro"),
+  scormHealthAlertEmail: varchar("scormHealthAlertEmail", { length: 320 }),
+  scormHealthSnapshot: text("scormHealthSnapshot"),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 export type PlatformSettings = typeof platformSettings.$inferSelect;
@@ -1209,6 +1220,9 @@ export const digitalProducts = mysqlTable("digital_products", {
   seoTitle: varchar("seoTitle", { length: 255 }),
   seoDescription: text("seoDescription"),
   seoImage: text("seoImage"),
+  maxDownloadsPerFile: int("maxDownloadsPerFile"),
+  stripeProductId: varchar("stripeProductId", { length: 255 }),
+  stripePriceId: varchar("stripePriceId", { length: 255 }),
   createdAt: timestamp("createdAt").defaultNow(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow(),
 });
@@ -3880,6 +3894,12 @@ export const digitalPurchases = mysqlTable("digital_purchases", {
   stripePaymentIntentId: varchar("stripe_payment_intent_id", { length: 255 }),
   stripeCheckoutSessionId: varchar("stripe_checkout_session_id", { length: 255 }),
   purchasedAt: timestamp("purchased_at").defaultNow().notNull(),
+  status: varchar("status", { length: 32 }).default("paid").notNull(),
+  amount: int("amount"),
+  currency: varchar("currency", { length: 10 }).default("usd").notNull(),
+  accessExpiresAt: timestamp("access_expires_at"),
+  maxDownloadsPerFile: int("max_downloads_per_file"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 export type DigitalPurchase = typeof digitalPurchases.$inferSelect;
 
@@ -4302,6 +4322,7 @@ export const digitalDownloadEvents = mysqlTable("digital_download_events", {
   userId: int("user_id").notNull(),
   productId: int("product_id").notNull(),
   fileId: int("file_id").notNull(),
+  purchaseId: int("purchase_id"),
   downloadedAt: timestamp("downloaded_at").defaultNow().notNull(),
 });
 export type DigitalDownloadEvent = typeof digitalDownloadEvents.$inferSelect;

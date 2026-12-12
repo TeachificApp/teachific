@@ -1471,7 +1471,9 @@ export const lmsEnrollmentAdminRouter = router({
     }),
   /** Get custom domains list */
   getCustomDomains: protectedProcedure.query(async ({ ctx }) => {
-    if (!isPlatformAdmin(ctx.user.role)) throw new TRPCError({ code: "FORBIDDEN", message: "Platform admin access required." });
+    // School admins see this list in the course builder's publish picker; they
+    // just get no platform domains instead of a 403 on every page load.
+    if (!isPlatformAdmin(ctx.user.role)) return { domains: [] as string[] };
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     const [settings] = await db.select({ customDomains: platformSettings.customDomains }).from(platformSettings).where(eq(platformSettings.id, 1)).limit(1);

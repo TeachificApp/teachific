@@ -310,11 +310,16 @@ export async function ensureStripePlans(): Promise<void> {
     console.log("[Stripe] No secret key configured, skipping plan setup");
     return;
   }
-  if (ENV.isProduction && !getPlatformPaymentReadiness().ready) {
+  const readiness = getPlatformPaymentReadiness();
+  if (ENV.isProduction && !readiness.ready) {
     for (const key of Object.keys(STRIPE_PRICE_IDS))
       delete STRIPE_PRICE_IDS[key];
     console.warn(
       "[Stripe] Payments disabled: deployment Stripe configuration is not ready"
+    );
+    // Say which setting is wrong (modes and booleans only, never key values).
+    console.warn(
+      `[Stripe] Secret key mode: ${readiness.secretMode}; publishable key mode: ${readiness.publishableMode}; webhook signing secret set: ${readiness.webhookConfigured}. ${readiness.issues.join(" ")}`
     );
     return;
   }
