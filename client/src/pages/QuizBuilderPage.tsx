@@ -131,7 +131,7 @@ export default function QuizBuilderPage() {
   const [aiGenerating, setAiGenerating] = useState(false);
   const { can } = useOrgPlan(orgId || null);
 
-  const aiGenerateMutation = trpc.lms.ai.generateQuiz.useMutation({
+  const aiGenerateMutation = trpc.quizAi.generateQuestions.useMutation({
     onSuccess: (result) => {
       if (result?.questions) {
         const imported: Question[] = result.questions.map((q: any) => ({

@@ -15,6 +15,7 @@ import {
   digitalProductPrices,
   digitalPurchases,
   digitalDownloadEvents,
+  digitalOrders,
   digitalBundles,
   digitalBundleItems,
   digitalBundlePurchases,
@@ -41,6 +42,20 @@ async function assertAdmin(ctx: any) {
   if (!orgId) throw new TRPCError({ code: "FORBIDDEN", message: "No active organization found" });
   await requireOrgAdmin(ctx.user!.id, ctx.user!.role, orgId);
   return orgId;
+}
+
+/** Keys from /api/media-upload look like org-<id>/<folder>/<time>-<rand>-<name>. */
+export function isUploadedKeyForOrg(fileKey: string, orgId: number): boolean {
+  return fileKey.startsWith(`org-${orgId}/`) && !fileKey.includes("..");
+}
+
+/** Reports only cover the school the admin is working in. */
+async function requireReportsOrg(ctx: any, orgId: number) {
+  const activeOrgId = await assertAdmin(ctx);
+  if (orgId !== activeOrgId) throw new TRPCError({ code: "FORBIDDEN", message: "Switch to this school to see its reports." });
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+  return db;
 }
 
 async function assertProductAccess(ctx: any, productId: number) {
@@ -371,6 +386,49 @@ export const downloadsLearnerRouter = router({
 
 // ─── Admin Router ───────────────────────────────────────────────────────────
 export const downloadsAdminRouter = router({
+  // ── School-wide reports (Downloads Reports page) ───────────────────────────
+  /** Products of the active school, for the reports filter. */
+  listProducts: protectedProcedure
+    .input(z.object({ orgId: z.number().int().positive() }))
+    .query(async ({ ctx, input }) => {
+      const db = await requireReportsOrg(ctx, input.orgId);
+      return db.select({ id: digitalProducts.id, title: digitalProducts.title })
+        .from(digitalProducts).where(eq(digitalProducts.orgId, input.orgId)).orderBy(asc(digitalProducts.title));
+    }),
+
+  /** Orders of the active school, newest first (latest 1,000). */
+  listOrders: protectedProcedure
+    .input(z.object({ orgId: z.number().int().positive(), productId: z.number().int().positive().optional() }))
+    .query(async ({ ctx, input }) => {
+      const db = await requireReportsOrg(ctx, input.orgId);
+      const where = input.productId
+        ? and(eq(digitalOrders.orgId, input.orgId), eq(digitalOrders.productId, input.productId))
+        : eq(digitalOrders.orgId, input.orgId);
+      return db.select({
+        id: digitalOrders.id, productId: digitalOrders.productId, buyerEmail: digitalOrders.buyerEmail,
+        buyerName: digitalOrders.buyerName, amount: digitalOrders.amount, currency: digitalOrders.currency,
+        status: digitalOrders.status, downloadCount: digitalOrders.downloadCount, createdAt: digitalOrders.createdAt,
+        paidAt: digitalOrders.paidAt, accessExpiresAt: digitalOrders.accessExpiresAt,
+      }).from(digitalOrders).where(where).orderBy(desc(digitalOrders.id)).limit(1000);
+    }),
+
+  /** Buyer file downloads for the active school's products (latest 1,000). */
+  listDownloadLogs: protectedProcedure
+    .input(z.object({ orgId: z.number().int().positive(), productId: z.number().int().positive().optional() }))
+    .query(async ({ ctx, input }) => {
+      const db = await requireReportsOrg(ctx, input.orgId);
+      const where = input.productId
+        ? and(eq(digitalProducts.orgId, input.orgId), eq(digitalDownloadEvents.productId, input.productId))
+        : eq(digitalProducts.orgId, input.orgId);
+      const rows = await db.select({
+        id: digitalDownloadEvents.id, purchaseId: digitalDownloadEvents.purchaseId, productId: digitalDownloadEvents.productId,
+        downloadedAt: digitalDownloadEvents.downloadedAt,
+      }).from(digitalDownloadEvents)
+        .innerJoin(digitalProducts, eq(digitalProducts.id, digitalDownloadEvents.productId))
+        .where(where).orderBy(desc(digitalDownloadEvents.id)).limit(1000);
+      return rows.map(r => ({ id: r.id, orderId: r.purchaseId ?? 0, productId: r.productId, downloadedAt: r.downloadedAt, ipAddress: null as string | null }));
+    }),
+
   /** List all digital products (admin) — scoped to caller's org unless platform admin */
   list: protectedProcedure.query(async ({ ctx }) => {
     await assertAdmin(ctx);
@@ -608,6 +666,40 @@ export const downloadsAdminRouter = router({
       }).$returningId();
 
       return { id: result.id, url, fileKey };
+    }),
+
+  /**
+   * Attach a file that the browser already uploaded through /api/media-upload
+   * (streamed, up to 3 GB) to a digital product. The storage key must be one
+   * that upload route issued for this product's school.
+   */
+  registerUploadedFile: protectedProcedure
+    .input(z.object({
+      productId: z.number().int().positive(),
+      fileName: z.string().trim().min(1).max(512),
+      fileUrl: z.string().trim().min(1).max(2048),
+      fileKey: z.string().trim().min(1).max(512),
+      mimeType: z.string().max(255).optional(),
+      fileSize: z.number().int().nonnegative().optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const { db, product } = await assertProductAccess(ctx, input.productId);
+      if (!isUploadedKeyForOrg(input.fileKey, product.orgId) || !input.fileUrl.includes(input.fileKey.split("/").pop()!)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "That file wasn't uploaded for this school." });
+      }
+      const [maxOrder] = await db.select({ max: sql<number>`COALESCE(MAX(sort_order), 0)` })
+        .from(digitalProductFiles)
+        .where(eq(digitalProductFiles.productId, input.productId));
+      const [result] = await db.insert(digitalProductFiles).values({
+        productId: input.productId,
+        fileName: input.fileName,
+        fileUrl: input.fileUrl,
+        fileKey: input.fileKey,
+        fileSize: Math.min(input.fileSize ?? 0, 2147483647),
+        mimeType: input.mimeType ?? null,
+        sortOrder: (maxOrder?.max ?? 0) + 1,
+      }).$returningId();
+      return { id: result.id, url: input.fileUrl, fileKey: input.fileKey };
     }),
 
   /** Remove a file from a digital product */

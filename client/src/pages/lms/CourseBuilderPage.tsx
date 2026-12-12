@@ -343,14 +343,14 @@ function CoursesTab({ onEdit, typeFilter = "course" }: { onEdit: (id: number) =>
 
 // ─── Create Course Dialog ─────────────────────────────────────────────────────
 
-function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course" }: { open: boolean; onClose: () => void; onCreated: (id: number) => void; defaultType?: "course" | "quiz" | "download" | "cohort" }) {
+export function CreateCourseDialog({ open, onClose, onCreated, defaultType = "course", initialMode = "manual" }: { open: boolean; onClose: () => void; onCreated: (id: number) => void; defaultType?: "course" | "quiz" | "download" | "cohort"; initialMode?: "manual" | "ai" }) {
   const { orgId } = useOrgScope();
   const sources = useCourse360IntegratedSources(orgId);
   const [aiStructureMode, setAiStructureMode] = useState<"manual" | "ai">("manual");
   const [aiShellId, setAiShellId] = useState<number | null>(null);
   const [isApplyingDraft, setIsApplyingDraft] = useState(false);
   const draftApplyBusy = useRef(false);
-  const [mode, setMode] = useState<"manual" | "ai">("manual");
+  const [mode, setMode] = useState<"manual" | "ai">(initialMode);
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
   const [type, setType] = useState<"course" | "quiz" | "download" | "cohort">(defaultType);
@@ -9336,7 +9336,7 @@ function QuestionBankAdmin() {
   });
 
   const deleteQ = trpc.questionBank.deleteQuestion.useMutation({ onSuccess: () => { refetch(); setSelectedIds(new Set()); } });
-  const bulkDelete = trpc.questionBank.bulkDeleteQuestions.useMutation({ onSuccess: () => { refetch(); setSelectedIds(new Set()); } });
+  const bulkDelete = trpc.questionBank.bulkDelete.useMutation({ onSuccess: () => { refetch(); setSelectedIds(new Set()); } });
   const aiGenerate = trpc.questionBank.aiGenerateToBank.useMutation({ onSuccess: () => { refetch(); setShowAIPanel(false); setAITopic(""); setAiSourceFiles([]); } });
   const createTag = trpc.questionBank.createTag.useMutation({ onSuccess: () => refetch() });
   const deleteTag = trpc.questionBank.deleteTag.useMutation({ onSuccess: () => refetch() });

@@ -180,6 +180,8 @@ import { formBuilderRouter } from "./routers/formBuilderRouter";
 import { sitePagesAdminRouter, sitePagesPublicRouter } from "./routers/sitePagesRouter";
 import { siteSettingsRouter } from "./routers/siteSettingsRouter";
 import { adminNotificationsRouter } from "./routers/adminNotificationsRouter";
+import { quizAiRouter } from "./routers/quizAiRouter";
+import { workshopPagesRouter } from "./routers/workshopPagesRouter";
 import { membershipExtrasRouter } from "./routers/membershipExtrasRouter";
 import { widgetAdminRouter } from "./routers/widgetAdminRouter";
 import { adminUserRouter } from "./routers/adminUserRouter";
@@ -521,6 +523,8 @@ export const appRouter = router({
   siteSettings: siteSettingsRouter,
   adminNotifications: adminNotificationsRouter,
   membershipExtras: membershipExtrasRouter,
+  workshopPages: workshopPagesRouter,
+  quizAi: quizAiRouter,
   widgetAdmin: widgetAdminRouter,
   quizBank: quizBankRouter,
   quiz: quizRouter,

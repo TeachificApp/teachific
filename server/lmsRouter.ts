@@ -7,7 +7,7 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, eq } from "drizzle-orm";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getDb, getOrgBySlug, getOrgIdForUserWithFallback, createManualUser, addOrgMember, requireOrgAdmin, getOrgMembers, getUserById, getOrgById, getUserByEmail, getOrgMember, updateOrgMemberRole } from "./db";
-import { digitalProducts, groupMembers, groups, lmsCourses, lmsLessons, lmsQuizzes, lmsSections } from "../drizzle/schema";
+import { digitalProducts, groupMembers, groups, instructors, lmsCourses, lmsLessons, lmsQuizzes, lmsSections } from "../drizzle/schema";
 import { sendEmail, sendOrgEmail, resolveMergeTags, buildUnsubscribeToken } from "./sendgrid";
 import { sendEmailViaOrg } from "./_core/email";
 import { getOrgBaseUrl } from "./lib/orgUrl";
@@ -212,6 +212,7 @@ import {
   getLessonsByCourse,
   getLmsAnalyticsByOrg,
   getOrgAnalyticsByGroup,
+  getOrgQuizAnalytics,
   getOrgCourseAnalytics,
   insertActivityEvents,
   getActivityEventsByOrg,
@@ -1356,6 +1357,20 @@ async function getTeachificOrgId(): Promise<number | null> {
 }
 
 // ─── Router ───────────────────────────────────────────────────────────────────
+const ORG_THEME_FIELDS = [
+  "bgMode", "primaryColor", "accentColor", "buttonColor", "buttonTextColor", "sidebarBgColor", "sidebarTextColor",
+  "sidebarActiveColor", "pageBgColor", "fontFamily", "schoolName", "adminLogoUrl", "faviconUrl", "customCss",
+  "studentPrimaryColor", "studentAccentColor", "studentTheme", "notificationSettings", "emailBranding",
+  "watermarkImageUrl", "watermarkOpacity", "watermarkPosition", "watermarkSize",
+] as const;
+
+/** Keep only org_themes columns a school may set (never id/orgId/updatedAt). */
+export function pickOrgThemeFields(input: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of ORG_THEME_FIELDS) if (input[key] !== undefined) out[key] = input[key];
+  return out;
+}
+
 export const lmsRouter = router({
 
   // ── Courses ────────────────────────────────────────────────────────────────
@@ -1623,11 +1638,21 @@ export const lmsRouter = router({
         const orgId = input?.orgId ?? await requireOrgId(ctx.user.id);
         return getOrgTheme(orgId);
       }),
+    /**
+     * Save school branding. Accepts the fields either flat (what the Branding,
+     * School Settings and Website pages send) or under `data`. Only a school
+     * admin of the active school can change it, and only theme columns are written.
+     */
     update: protectedProcedure
-      .input(z.object({ orgId: z.number().optional(), data: z.record(z.string(), z.unknown()) }))
+      .input(z.object({ orgId: z.number().optional(), data: z.record(z.string(), z.unknown()).optional() }).passthrough())
       .mutation(async ({ ctx, input }) => {
-        const orgId = input.orgId ?? await requireOrgId(ctx.user.id);
-        return upsertOrgTheme(orgId, input.data as any);
+        const activeOrgId = await requireOrgId(ctx.user.id);
+        if (input.orgId !== undefined && input.orgId !== activeOrgId) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Switch to this school before changing its branding." });
+        }
+        await requireOrgAdmin(ctx.user.id, ctx.user.role, activeOrgId);
+        const { orgId: _orgId, data, ...flat } = input as Record<string, unknown> & { data?: Record<string, unknown> };
+        return upsertOrgTheme(activeOrgId, pickOrgThemeFields({ ...flat, ...(data ?? {}) }) as any);
       }),
   }),
 
@@ -1772,6 +1797,29 @@ export const lmsRouter = router({
         await requireOrgAdmin(ctx.user.id, ctx.user.role, orgId);
         return getInstructorsByOrg(orgId);
       }),
+    /** Add an instructor profile from School Settings (not tied to a login yet; userId 0). */
+    create: protectedProcedure
+      .input(z.object({
+        orgId: z.number().optional(),
+        displayName: z.string().trim().min(1).max(255),
+        title: z.string().max(255).optional(),
+        bio: z.string().max(10000).optional(),
+        avatarUrl: z.string().max(2048).optional(),
+        socialLinks: z.union([z.string().max(4000), z.record(z.string(), z.string())]).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const orgId = await requireOrgId(ctx.user.id);
+        if (input.orgId !== undefined && input.orgId !== orgId) throw new TRPCError({ code: "FORBIDDEN", message: "Switch to this school before adding instructors." });
+        await requireOrgAdmin(ctx.user.id, ctx.user.role, orgId);
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const socialLinks = input.socialLinks === undefined ? null : typeof input.socialLinks === "string" ? input.socialLinks : JSON.stringify(input.socialLinks);
+        const [result] = await db.insert(instructors).values({
+          orgId, userId: 0, displayName: input.displayName, title: input.title ?? null, bio: input.bio ?? null,
+          avatarUrl: input.avatarUrl ?? null, socialLinks, isActive: true,
+        }).$returningId();
+        return { id: result.id };
+      }),
     upsert: protectedProcedure
       .input(z.object({ orgId: z.number().optional(), userId: z.number(), displayName: z.string().optional(), title: z.string().optional(), bio: z.string().optional(), avatarUrl: z.string().optional() }))
       .mutation(async ({ ctx, input }) => {
@@ -1786,7 +1834,12 @@ export const lmsRouter = router({
         const instructor = await getInstructorById(input.instructorId);
         if (!instructor) throw new TRPCError({ code: "NOT_FOUND", message: "Instructor not found" });
         await requireOrgAdmin(ctx.user.id, ctx.user.role, instructor.orgId);
-        return updateInstructorById(input.instructorId, input.data as any);
+        // Only profile fields can change; an instructor can't be moved to another school.
+        const allowed = ["displayName", "title", "bio", "avatarUrl", "socialLinks", "isActive"] as const;
+        const data: Record<string, unknown> = {};
+        for (const key of allowed) if (key in input.data) data[key] = input.data[key];
+        if (data.socialLinks && typeof data.socialLinks === "object") data.socialLinks = JSON.stringify(data.socialLinks);
+        return updateInstructorById(input.instructorId, data as any);
       }),
     delete: protectedProcedure
       .input(z.object({ instructorId: z.number() }))
@@ -3291,6 +3344,27 @@ export const lmsRouter = router({
         const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
         return getOrgCourseAnalytics(orgId, { dateFrom: input?.dateFrom, dateTo: input?.dateTo, groupBy: input?.groupBy });
       }),
+    /** Totals for the Engagement Analytics page (same numbers as overview). */
+    summary: protectedProcedure
+      .input(z.object({ orgId: z.number().optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
+        return getLmsAnalyticsByOrg(orgId);
+      }),
+    /** Course enrollments over time, for the Org Analytics page. */
+    courseAnalytics: protectedProcedure
+      .input(z.object({ orgId: z.number().optional(), dateFrom: z.date().optional(), dateTo: z.date().optional(), groupBy: z.enum(["day", "week", "month"]).optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
+        return getOrgCourseAnalytics(orgId, { dateFrom: input?.dateFrom, dateTo: input?.dateTo, groupBy: input?.groupBy });
+      }),
+    /** Quiz attempts over time, for the Org Analytics page. */
+    quizAnalytics: protectedProcedure
+      .input(z.object({ orgId: z.number().optional(), dateFrom: z.date().optional(), dateTo: z.date().optional(), groupBy: z.enum(["day", "week", "month"]).optional() }).optional())
+      .query(async ({ ctx, input }) => {
+        const orgId = await requireLegacyReportingOrg(ctx, input?.orgId);
+        return getOrgQuizAnalytics(orgId, { dateFrom: input?.dateFrom, dateTo: input?.dateTo, groupBy: input?.groupBy });
+      }),
   }),
 
   // ── Activity ───────────────────────────────────────────────────────────────
@@ -4580,7 +4654,8 @@ export const lmsRouter = router({
       .input(z.object({ id: z.number() }).passthrough())
       .mutation(async ({ input, ctx }) => {
         await requireLegacyWorkshopAccess(ctx, input.id);
-        const { id, ...data } = input;
+        // A workshop can't be moved to another school or re-dated by id fields.
+        const { id, orgId: _orgId, createdAt: _createdAt, updatedAt: _updatedAt, ...data } = input as any;
         const payload: any = { ...data };
         if (payload.startDate) payload.startDate = new Date(payload.startDate);
         if (payload.endDate) payload.endDate = new Date(payload.endDate);
@@ -4605,7 +4680,7 @@ export const lmsRouter = router({
         const registration = await getWorkshopRegistrationById(input.id);
         if (!registration) throw new TRPCError({ code: "NOT_FOUND", message: "Workshop registration not found" });
         await requireLegacyWorkshopAccess(ctx, registration.workshopId);
-        const { id, ...data } = input;
+        const { id, workshopId: _workshopId, userId: _userId, ...data } = input as any;
         await updateWorkshopRegistration(id, data as any);
         return { ok: true };
       }),

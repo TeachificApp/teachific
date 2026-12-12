@@ -72,9 +72,7 @@ import TeachGameHostPage from "./pages/lms/TeachGameHostPage";
 import TeachGamePlayPage from "./pages/TeachGamePlayPage";
 import OrgPoliciesPage from "./pages/OrgPoliciesPage";
 import CustomPagesPage from "./pages/admin/CustomPagesPage";
-import DigitalProductsPage from "./pages/admin/DigitalProductsPage";
-import DigitalProductEditorPage from "./pages/admin/DigitalProductEditorPage";
-import DigitalProductSalesPage from "./pages/DigitalProductSalesPage";
+import { AdminDownloadsRedirect, ShopToDownloadRedirect } from "./components/LegacyDownloadRedirects";
 import DownloadProductPage from "./pages/DownloadProductPage";
 import DigitalDownloadsReportsPage from "./pages/admin/DigitalDownloadsReportsPage";
 import DigitalDownloadsAdminPage from "./pages/lms/DigitalDownloadsAdminPage";
@@ -103,6 +101,7 @@ import AssignmentsPage from "./pages/members/AssignmentsPage";
 import MembershipsPage from "./pages/products/MembershipsPage";
 import MembershipEditorPage from "./pages/products/MembershipEditorPage";
 import MembershipPublicPage from "./pages/MembershipPublicPage";
+import WorkshopPublicPage from "./pages/WorkshopPublicPage";
 const MembershipPageBuilder = lazy(() => import("./pages/products/MembershipPageBuilder"));
 import BundlesPage from "./pages/products/BundlesPage";
 import BundleEditorPage from "./pages/products/BundleEditorPage";
@@ -143,8 +142,6 @@ const AdminUserDetailPage = lazy(() => import("./pages/admin/AdminUserDetailPage
 const BundleLandingPageBuilder = lazy(() => import("./pages/admin/BundleLandingPageBuilder"));
 const CheckoutPageEditorPage = lazy(() => import("./pages/admin/CheckoutPageEditorPage"));
 const ContactsAdminPage = lazy(() => import("./pages/admin/ContactsAdmin"));
-const DownloadAnalyticsPage = lazy(() => import("./pages/admin/DownloadAnalytics"));
-const FulfillmentAdminPage = lazy(() => import("./pages/admin/FulfillmentAdmin"));
 const GeneralFormAnalyticsDashboard = lazy(() => import("./pages/admin/GeneralFormAnalyticsDashboard"));
 const GeneralFormBuilderPage = lazy(() => import("./pages/admin/GeneralFormBuilder"));
 const LMSAdminPage = lazy(() => import("./pages/admin/LMSAdmin"));
@@ -259,8 +256,8 @@ function BareRouter() {
         <Route path="/products/:slug" component={PublicPhysicalProductSalesPage} />
         <Route path="/downloads/:slug/files" component={DownloadProductPage} />
         <Route path="/downloads/:slug" component={DownloadProductPage} />
-        <Route path="/memberships/:id" component={MembershipPublicPage} />
-        <Route path="/shop/:slug" component={DigitalProductSalesPage} />
+        <Route path="/memberships/:id" component={MembershipPublicPage} /><Route path="/workshops/:id" component={WorkshopPublicPage} />
+        <Route path="/shop/:slug" component={ShopToDownloadRedirect} />
         <Route path="/checkout/complete" component={CheckoutCompletePage} />
         <Route path="/checkout/:contentType/:slug" component={HostedCheckoutPage} />
         <Route path="/forms/:orgSlug/:slug" component={FormPlayerPage} />
@@ -382,16 +379,16 @@ function AdminRouter() {
           <Route path="/lms/courses/:id/drip" component={CourseEditorPage} />
           <Route path="/lms/courses/:id/after_purchase" component={CourseEditorPage} />
           <Route path="/lms/courses/:id" component={CourseEditorPage} />
-          <Route path="/admin/downloads" component={DigitalProductsPage} />
+          <Route path="/admin/downloads" component={AdminDownloadsRedirect} />
           <Route path="/lms/downloads" component={DigitalDownloadsAdminPage} />
           <Route path="/admin/downloads/reports" component={DigitalDownloadsReportsPage} />
-          <Route path="/admin/downloads/new">{() => <DigitalProductEditorPage />}</Route>
-          <Route path="/admin/downloads/:id">{() => <DigitalProductEditorPage />}</Route>
+          <Route path="/admin/downloads/new" component={AdminDownloadsRedirect} />
+          <Route path="/admin/downloads/:id" component={AdminDownloadsRedirect} />
           <Route path="/lms/webinars" component={WebinarsPage} />
           <Route path="/lms/webinars/reports" component={WebinarReportsPage} />
           <Route path="/lms/webinars/:id/edit">{() => <WebinarEditorPage />}</Route>
           <Route path="/products/memberships" component={MembershipsPage} />
-          <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
+          <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route><Route path="/products/workshops/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
           <Route path="/products/memberships/:id/edit">{() => <MembershipEditorPage />}</Route>
           <Route path="/products/bundles" component={BundlesPage} />
           <Route path="/products/bundles/:id/edit">{() => <BundleEditorPage />}</Route>
@@ -522,7 +519,6 @@ function AdminRouter() {
           <Route path="/admin/lesson-comments">{() => <Suspense fallback={null}><AdminLessonComments /></Suspense>}</Route>
           <Route path="/admin/users/:userId">{() => <Suspense fallback={null}><AdminUserDetailPage /></Suspense>}</Route>
           <Route path="/admin/discount-codes" component={CouponsPage} />
-          <Route path="/admin/fulfillment">{() => <Suspense fallback={null}><FulfillmentAdminPage /></Suspense>}</Route>
           <Route path="/admin/product-analytics">{() => <Suspense fallback={null}><ProductAnalyticsPage /></Suspense>}</Route>
           <Route path="/admin/user-analytics">{() => <Suspense fallback={null}><UserAnalyticsPage /></Suspense>}</Route>
           <Route path="/admin/media-repository">{() => <Suspense fallback={null}><MediaRepositoryPage /></Suspense>}</Route>
@@ -537,7 +533,7 @@ function AdminRouter() {
           <Route path="/admin/lms/site-pages">{() => <Suspense fallback={null}><SitePagesAdminPage /></Suspense>}</Route>
           <Route path="/admin/bundles/:bundleId/landing-builder">{() => <Suspense fallback={null}><BundleLandingPageBuilder /></Suspense>}</Route>
           <Route path="/admin/downloads/:productId/checkout-editor">{() => <Suspense fallback={null}><CheckoutPageEditorPage /></Suspense>}</Route>
-          <Route path="/admin/downloads/analytics">{() => <Suspense fallback={null}><DownloadAnalyticsPage /></Suspense>}</Route>
+          <Route path="/admin/downloads/analytics">{() => <AdminDownloadsRedirect />}</Route>
 
           {/* Org linking — must be in AdminRouter so main domain links work */}
           <Route path="/link-organization" component={LinkOrganizationPage} />
@@ -627,13 +623,13 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/members/discussions">{() => <DashboardLayout><DiscussionsPage /></DashboardLayout>}</Route>
         <Route path="/members/assignments">{() => <DashboardLayout><AssignmentsPage /></DashboardLayout>}</Route>
         <Route path="/members">{() => { window.location.replace("/members/users"); return null; }}</Route>
-        <Route path="/admin/downloads">{() => <DashboardLayout><DigitalProductsPage /></DashboardLayout>}</Route>
-        <Route path="/admin/downloads/new">{() => <DigitalProductEditorPage />}</Route>
-        <Route path="/admin/downloads/:id">{() => <DigitalProductEditorPage />}</Route>
+        <Route path="/admin/downloads" component={AdminDownloadsRedirect} />
+        <Route path="/admin/downloads/new" component={AdminDownloadsRedirect} />
+        <Route path="/admin/downloads/:id" component={AdminDownloadsRedirect} />
         <Route path="/lms/webinars">{() => <DashboardLayout><WebinarsPage /></DashboardLayout>}</Route>
         <Route path="/lms/webinars/:id/edit">{() => <WebinarEditorPage />}</Route>
         <Route path="/products/memberships">{() => <DashboardLayout><MembershipsPage /></DashboardLayout>}</Route>
-        <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
+        <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route><Route path="/products/workshops/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
           <Route path="/products/memberships/:id/edit">{() => <MembershipEditorPage />}</Route>
         <Route path="/products/bundles">{() => <DashboardLayout><BundlesPage /></DashboardLayout>}</Route>
         <Route path="/lms/cme">{() => <CmeManagementPage />}</Route>
@@ -723,7 +719,6 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/admin/lesson-comments">{() => <Suspense fallback={null}><AdminLessonComments /></Suspense>}</Route>
         <Route path="/admin/users/:userId">{() => <Suspense fallback={null}><AdminUserDetailPage /></Suspense>}</Route>
         <Route path="/admin/discount-codes">{() => <DashboardLayout><CouponsPage /></DashboardLayout>}</Route>
-        <Route path="/admin/fulfillment">{() => <Suspense fallback={null}><FulfillmentAdminPage /></Suspense>}</Route>
         <Route path="/admin/product-analytics">{() => <Suspense fallback={null}><ProductAnalyticsPage /></Suspense>}</Route>
         <Route path="/admin/user-analytics">{() => <Suspense fallback={null}><UserAnalyticsPage /></Suspense>}</Route>
         <Route path="/admin/media-repository">{() => <Suspense fallback={null}><MediaRepositoryPage /></Suspense>}</Route>
@@ -738,7 +733,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/admin/lms/site-pages">{() => <Suspense fallback={null}><SitePagesAdminPage /></Suspense>}</Route>
         <Route path="/admin/bundles/:bundleId/landing-builder">{() => <Suspense fallback={null}><BundleLandingPageBuilder /></Suspense>}</Route>
         <Route path="/admin/downloads/:productId/checkout-editor">{() => <Suspense fallback={null}><CheckoutPageEditorPage /></Suspense>}</Route>
-        <Route path="/admin/downloads/analytics">{() => <Suspense fallback={null}><DownloadAnalyticsPage /></Suspense>}</Route>
+        <Route path="/admin/downloads/analytics">{() => <AdminDownloadsRedirect />}</Route>
         <Route path="/products/bundles/:id/edit">{() => <BundleEditorPage />}</Route>
         <Route path="/products/physical">{() => <DashboardLayout><PhysicalProductsAdmin /></DashboardLayout>}</Route>
         <Route path="/products/workshops">{() => <DashboardLayout><WorkshopsPage /></DashboardLayout>}</Route>
@@ -794,8 +789,8 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/products/:slug" component={PublicPhysicalProductSalesPage} />
         <Route path="/downloads/:slug/files" component={DownloadProductPage} />
         <Route path="/downloads/:slug" component={DownloadProductPage} />
-        <Route path="/memberships/:id" component={MembershipPublicPage} />
-        <Route path="/shop/:slug" component={DigitalProductSalesPage} />
+        <Route path="/memberships/:id" component={MembershipPublicPage} /><Route path="/workshops/:id" component={WorkshopPublicPage} />
+        <Route path="/shop/:slug" component={ShopToDownloadRedirect} />
         <Route path="/checkout/complete" component={CheckoutCompletePage} />
         <Route path="/forms/:orgSlug/:slug" component={FormPlayerPage} />
         <Route path="/forms/:slug" component={FormPlayerPage} />
@@ -833,10 +828,10 @@ function FullScreenEditorRouter() {
       <Route path="/lms/courses/:id/page-builder" component={PageBuilderPage} />
       <Route path="/lms/courses/:courseId/landing-builder">{() => <LandingPageBuilder />}</Route>
       <Route path="/lms/courses/:id" component={CourseEditorPage} />
-      <Route path="/admin/downloads/new">{() => <DigitalProductEditorPage />}</Route>
-      <Route path="/admin/downloads/:id">{() => <DigitalProductEditorPage />}</Route>
+      <Route path="/admin/downloads/new" component={AdminDownloadsRedirect} />
+      <Route path="/admin/downloads/:id" component={AdminDownloadsRedirect} />
       <Route path="/lms/webinars/:id/edit">{() => <WebinarEditorPage />}</Route>
-      <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
+      <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route><Route path="/products/workshops/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
           <Route path="/products/memberships/:id/edit">{() => <MembershipEditorPage />}</Route>
       <Route path="/create-organization" component={CreateOrganizationPage} />
       <Route path="/link-organization" component={LinkOrganizationPage} />

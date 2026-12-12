@@ -28,12 +28,8 @@ import GetAppBanner from "@/components/GetAppBanner";
 
 /** Badge showing the count of echo cases pending admin review */
 function CasePendingBadge() {
-  const { data } = trpc.caseLibrary.getPendingCount.useQuery(undefined, {
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-    retry: false,
-  });
-  const count = data?.count ?? 0;
+  // The echo case library (Ultrasound-App) has no server here, so there is never a count.
+  const count = 0;
   if (count === 0) return null;
   return (
     <span className="ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold bg-[#189aa1] text-white">
@@ -44,10 +40,8 @@ function CasePendingBadge() {
 
 /** Small badge showing the count of pre-registered users awaiting first login */
 function PendingBadge() {
-  const { data: count } = trpc.platformAdmin.countPending.useQuery(undefined, {
-    staleTime: 60_000,
-    retry: false,
-  });
+  // Pre-registered user counts aren't tracked on this platform.
+  const count = 0 as number;
   if (!count || count === 0) return null;
   return (
     <span className="ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold bg-orange-500 text-white">
@@ -107,10 +101,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const allNavItems = [...brandNav.navGroups.flatMap(g => g.items), ...brandNav.hiddenNavItems];
 
   // Fetch dynamic Learn link URLs from DB
-  const { data: learnLinks } = trpc.menuLinks.getLearnLinks.useQuery(undefined, {
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
+  // Learn links come from brand defaults; this platform has no menu-link table.
+  const learnLinks = undefined as undefined | Partial<Record<"learnFetalEchoUrl" | "learnEchoUrl" | "learnPocusUrl" | "learnVascularUrl" | string, string>>;
 
   // Build navGroups with resolved Learn link URLs (works for both brands)
   const navGroups = brandNav.navGroups.map(group => ({

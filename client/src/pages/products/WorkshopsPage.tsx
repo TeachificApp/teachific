@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import {
   Plus, Pencil, Trash2, Users, Loader2, Calendar, MapPin, Video,
   Globe, DollarSign, Clock, ArrowLeft, CheckCircle, XCircle, UserCheck,
-  BarChart2, Settings, Eye, ExternalLink,
+  BarChart2, Settings, Eye, ExternalLink, LayoutTemplate,
 } from "lucide-react";
 
 // ─── Status Badge ─────────────────────────────────────────────────────────────
@@ -215,8 +215,10 @@ function WorkshopList({ onSelect }: { onSelect: (id: number) => void }) {
 }
 
 // ─── Workshop Editor ──────────────────────────────────────────────────────────
-function WorkshopEditor({ workshopId, onBack }: { workshopId: number; onBack: () => void }) {
+function WorkshopEditor({ workshopId, onBack, initialTab = "details" }: { workshopId: number; onBack: () => void; initialTab?: string }) {
   const utils = trpc.useUtils();
+  const [, navigate] = useLocation();
+  const { data: seats } = trpc.workshopPages.getSeats.useQuery({ workshopId });
   const { data: workshop, isLoading } = trpc.lms.workshops.get.useQuery({ id: workshopId });
   const { data: registrations } = trpc.lms.workshops.getRegistrations.useQuery({ workshopId });
   const updateMut = trpc.lms.workshops.update.useMutation({
@@ -267,13 +269,14 @@ function WorkshopEditor({ workshopId, onBack }: { workshopId: number; onBack: ()
         </Button>
       </div>
 
-      <Tabs defaultValue="details">
+      <Tabs defaultValue={initialTab}>
         <TabsList className="mb-6">
           <TabsTrigger value="details"><Settings className="w-4 h-4 mr-2" />Details</TabsTrigger>
           <TabsTrigger value="registrations">
             <Users className="w-4 h-4 mr-2" />Registrations
             {regCount > 0 && <Badge className="ml-2 h-5 px-1.5 text-xs">{regCount}</Badge>}
           </TabsTrigger>
+          <TabsTrigger value="pages"><LayoutTemplate className="w-4 h-4 mr-2" />Sales & Attendee Pages</TabsTrigger>
           <TabsTrigger value="analytics"><BarChart2 className="w-4 h-4 mr-2" />Analytics</TabsTrigger>
           <TabsTrigger value="embed">Embed</TabsTrigger>
         </TabsList>
@@ -510,6 +513,53 @@ function WorkshopEditor({ workshopId, onBack }: { workshopId: number; onBack: ()
             ))}
           </div>
         </TabsContent>
+        {/* ── Sales & Attendee Pages Tab ── */}
+        <TabsContent value="pages">
+          <div className="max-w-3xl space-y-4">
+            <Card>
+              <CardContent className="pt-6 space-y-3 text-sm">
+                <p>
+                  Public page:{" "}
+                  <a className="underline" href={`/workshops/${workshopId}`} target="_blank" rel="noopener noreferrer">/workshops/{workshopId}</a>
+                  {workshop.status !== "published" && <span className="text-muted-foreground"> (visible once the workshop is Published)</span>}
+                </p>
+                <p>
+                  Registration checkout:{" "}
+                  <a className="underline" href={`/checkout/workshop/${encodeURIComponent(workshop.slug)}`} target="_blank" rel="noopener noreferrer">/checkout/workshop/{workshop.slug}</a>
+                </p>
+                {seats && (
+                  <p className="text-muted-foreground">
+                    {seats.maxAttendees
+                      ? `${seats.taken} of ${seats.maxAttendees} seats taken. Registration stops automatically when the workshop is full.`
+                      : `${seats.taken} registered. Set Max Attendees on the Details tab to limit seats.`}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Card>
+                <CardHeader><CardTitle className="text-base">Sales page</CardTitle></CardHeader>
+                <CardContent className="space-y-3 text-sm text-muted-foreground">
+                  <p>What everyone sees before registering. Register buttons open the checkout.</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => navigate(`/products/workshops/${workshopId}/page-builder?page=sales`)}>Edit sales page</Button>
+                    <Button size="sm" variant="outline" asChild><a href={`/workshops/${workshopId}?preview=admin`} target="_blank" rel="noopener noreferrer"><Eye className="w-4 h-4 mr-1" />Preview</a></Button>
+                  </div>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader><CardTitle className="text-base">Attendee page</CardTitle></CardHeader>
+                <CardContent className="space-y-3 text-sm text-muted-foreground">
+                  <p>What registered people see at the same address, with the online meeting link.</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => navigate(`/products/workshops/${workshopId}/page-builder?page=member`)}>Edit attendee page</Button>
+                    <Button size="sm" variant="outline" asChild><a href={`/workshops/${workshopId}?preview=admin&view=member`} target="_blank" rel="noopener noreferrer"><Eye className="w-4 h-4 mr-1" />Preview</a></Button>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+        </TabsContent>
         {/* ── Embed Tab ── */}
         <TabsContent value="embed">
           <div className="max-w-2xl space-y-2">
@@ -531,10 +581,15 @@ function WorkshopEditor({ workshopId, onBack }: { workshopId: number; onBack: ()
 
 // ─── Main Export ──────────────────────────────────────────────────────────────
 export default function WorkshopsPage({ initialEditId }: { initialEditId?: number } = {}) {
+  // ?edit=<id>&tab=<tab> opens one workshop (used by the page builder's Back button).
+  const params = new URLSearchParams(useSearch());
+  const urlEdit = Number(params.get("edit"));
+  if (initialEditId === undefined && Number.isInteger(urlEdit) && urlEdit > 0) initialEditId = urlEdit;
   const [selectedId, setSelectedId] = useState<number | null>(initialEditId ?? null);
+  const initialTab = params.get("tab") ?? undefined;
 
   if (selectedId !== null) {
-    return <WorkshopEditor workshopId={selectedId} onBack={() => setSelectedId(null)} />;
+    return <WorkshopEditor workshopId={selectedId} onBack={() => setSelectedId(null)} initialTab={initialTab} />;
   }
   return <WorkshopList onSelect={setSelectedId} />;
 }

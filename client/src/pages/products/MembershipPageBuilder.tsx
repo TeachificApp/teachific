@@ -1,8 +1,10 @@
 /**
  * MembershipPageBuilder.tsx
- * Full-screen drag-and-drop editor for a membership's two public pages:
- * the sales page (everyone) and the member page (active members only).
- * Route: /products/memberships/:id/page-builder?page=sales|member
+ * Full-screen drag-and-drop editor for the two public pages of a membership
+ * or a workshop: the sales page (everyone) and the member/attendee page
+ * (active members or registered attendees only).
+ * Routes: /products/memberships/:id/page-builder?page=sales|member
+ *         /products/workshops/:id/page-builder?page=sales|member
  *
  * Copied from ProductLandingPageBuilder; the block catalog, settings and
  * sortable blocks come from LandingPageBuilder.tsx so all builders stay in sync.
@@ -44,7 +46,9 @@ export default function MembershipPageBuilder() {
   const search = useSearch();
   const pageKind: "sales" | "member" = new URLSearchParams(search).get("page") === "member" ? "member" : "sales";
   const isSalesPage = pageKind === "sales";
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+  const kind: "membership" | "workshop" = location.includes("/products/workshops/") ? "workshop" : "membership";
+  const isWorkshop = kind === "workshop";
   const { orgId } = useOrgScope();
   const landingBlockOrgInput = useMemo(() => orgId ? { orgId } : undefined, [orgId]);
   const numericProductId = Number(productId);
@@ -146,14 +150,21 @@ export default function MembershipPageBuilder() {
 
   const productPublishBase = window.location.origin;
 
-  const { isLoading, data: pageData } = trpc.membershipExtras.getPages.useQuery(
+  const validId = Number.isInteger(numericProductId) && numericProductId > 0;
+  const membershipPages = trpc.membershipExtras.getPages.useQuery(
     { membershipId: numericProductId },
-    { enabled: Number.isInteger(numericProductId) && numericProductId > 0 }
+    { enabled: validId && !isWorkshop }
   );
+  const workshopPages = trpc.workshopPages.getPages.useQuery(
+    { workshopId: numericProductId },
+    { enabled: validId && isWorkshop }
+  );
+  const isLoading = isWorkshop ? workshopPages.isLoading : membershipPages.isLoading;
+  const pageData = isWorkshop ? workshopPages.data : membershipPages.data;
   const lpData = pageData ? {
     blocks: isSalesPage ? pageData.salesBlocks : pageData.memberBlocks,
     productTitle: pageData.name,
-    productSlug: String(pageData.membershipId),
+    productSlug: String(numericProductId),
     seoTitle: pageData.seoTitle,
     seoDescription: pageData.seoDescription,
     seoImage: pageData.seoImage,
@@ -167,7 +178,7 @@ export default function MembershipPageBuilder() {
     if (lpData.blocks && lpData.blocks.length > 0) {
       setBlocks(lpData.blocks as Block[]);
     } else {
-      setBlocks(isSalesPage ? getDefaultBlocks(lpData.productTitle) : getDefaultMemberBlocks(lpData.productTitle));
+      setBlocks(isSalesPage ? getDefaultBlocks(lpData.productTitle, kind) : getDefaultMemberBlocks(lpData.productTitle, kind));
     }
     // Load SEO fields
     if ((lpData as any).seoTitle) setSeoTitle((lpData as any).seoTitle);
@@ -177,22 +188,33 @@ export default function MembershipPageBuilder() {
   }, [lpData]);
 
   // Save SEO / Link Preview
-  const saveSeoMutation = trpc.membershipExtras.saveSeo.useMutation({
+  const seoHandlers = {
     onSuccess: () => { setSeoSaved(true); setTimeout(() => setSeoSaved(false), 2000); },
     onError: (e: any) => toast.error(`SEO save failed: ${e.message}`),
-  });
+  };
+  const saveMembershipSeo = trpc.membershipExtras.saveSeo.useMutation(seoHandlers);
+  const saveWorkshopSeo = trpc.workshopPages.saveSeo.useMutation(seoHandlers);
+  const saveSeoMutation = isWorkshop ? saveWorkshopSeo : saveMembershipSeo;
   const handleSaveSeo = () => {
-    saveSeoMutation.mutate({ membershipId: numericProductId, seoTitle, seoDescription, seoImage });
+    if (isWorkshop) saveWorkshopSeo.mutate({ workshopId: numericProductId, seoTitle, seoDescription, seoImage });
+    else saveMembershipSeo.mutate({ membershipId: numericProductId, seoTitle, seoDescription, seoImage });
   };
 
   const saveSales = trpc.membershipExtras.saveSalesPage.useMutation();
   const saveMember = trpc.membershipExtras.saveMemberPage.useMutation();
+  const saveWorkshopSales = trpc.workshopPages.saveSalesPage.useMutation();
+  const saveWorkshopAttendee = trpc.workshopPages.saveAttendeePage.useMutation();
   const saveBlocks = {
     mutateAsync: async ({ blocks }: { blocks: Block[] }) => {
       try {
-        await (isSalesPage ? saveSales : saveMember).mutateAsync({ membershipId: numericProductId, blocks: blocks as any });
-        utils.membershipExtras.getPages.invalidate({ membershipId: numericProductId });
-        toast.success(isSalesPage ? "Sales page saved!" : "Member page saved!");
+        if (isWorkshop) {
+          await (isSalesPage ? saveWorkshopSales : saveWorkshopAttendee).mutateAsync({ workshopId: numericProductId, blocks: blocks as any });
+          utils.workshopPages.getPages.invalidate({ workshopId: numericProductId });
+        } else {
+          await (isSalesPage ? saveSales : saveMember).mutateAsync({ membershipId: numericProductId, blocks: blocks as any });
+          utils.membershipExtras.getPages.invalidate({ membershipId: numericProductId });
+        }
+        toast.success(isSalesPage ? "Sales page saved!" : isWorkshop ? "Attendee page saved!" : "Member page saved!");
       } catch (e: any) {
         toast.error(`Save failed: ${e?.message ?? "unknown error"}`);
       }
@@ -310,23 +332,25 @@ export default function MembershipPageBuilder() {
       <div className="flex items-center justify-between px-4 py-2 bg-white border-b border-gray-200 shadow-sm flex-shrink-0">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => navigate(`/products/memberships/${productId}/edit?tab=pages`)}
+            onClick={() => navigate(isWorkshop ? `/products/workshops?edit=${productId}&tab=pages` : `/products/memberships/${productId}/edit?tab=pages`)}
             className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-[var(--org-primary)] font-medium transition-colors"
           >
-            <ArrowLeft size={16} /> Back to Membership
+            <ArrowLeft size={16} /> {isWorkshop ? "Back to Workshop" : "Back to Membership"}
           </button>
           <div className="w-px h-5 bg-gray-200" />
           <span className="text-sm font-semibold text-gray-800 truncate max-w-xs">
             {productInfo?.title ?? "Loading…"}
           </span>
           <span className="text-xs text-[var(--org-primary)] bg-[color:color-mix(in_srgb,var(--org-primary)_8%,transparent)] px-2 py-0.5 rounded-full">
-            {isSalesPage ? "Membership Sales Page" : "Member Page (members only)"}
+            {isWorkshop
+              ? (isSalesPage ? "Workshop Sales Page" : "Attendee Page (registered only)")
+              : (isSalesPage ? "Membership Sales Page" : "Member Page (members only)")}
           </span>
         </div>
         <div className="flex items-center gap-2">
           {productInfo?.slug && (
             <a
-              href={`${productPublishBase}/memberships/${productInfo.slug}?preview=admin${isSalesPage ? "" : "&view=member"}`}
+              href={`${productPublishBase}/${isWorkshop ? "workshops" : "memberships"}/${productInfo.slug}?preview=admin${isSalesPage ? "" : "&view=member"}`}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-[var(--org-primary)] border border-gray-200 rounded-lg px-3 py-1.5 transition-colors"
@@ -813,14 +837,16 @@ function ProductTemplatesTab({ onInsertBlocks }: { onInsertBlocks: (blocks: Bloc
 
 
 // ─── Default blocks for a new membership member page ─────────────────────────
-function getDefaultMemberBlocks(title: string): Block[] {
+function getDefaultMemberBlocks(title: string, kind: "membership" | "workshop" = "membership"): Block[] {
   const primary = getComputedStyle(document.documentElement).getPropertyValue("--org-primary").trim();
   return [
     {
       id: uid(), type: "hero",
       data: {
-        headline: `Welcome to ${title || "your membership"}`,
-        subheadline: "Everything included in your membership is listed below.",
+        headline: `Welcome to ${title || (kind === "workshop" ? "the workshop" : "your membership")}`,
+        subheadline: kind === "workshop"
+          ? "You're registered. Your schedule, joining details and materials are below."
+          : "Everything included in your membership is listed below.",
         bgType: "gradient", gradientFrom: primary, gradientTo: primary,
         gradientDir: "to bottom right", textColor: "#ffffff", align: "left",
         buttons: [],
@@ -830,26 +856,27 @@ function getDefaultMemberBlocks(title: string): Block[] {
 }
 
 // ─── Default blocks for a new membership sales page ──────────────────────────
-function getDefaultBlocks(title: string): Block[] {
+function getDefaultBlocks(title: string, kind: "membership" | "workshop" = "membership"): Block[] {
+  const cta = kind === "workshop" ? "Register Now" : "Join Now";
   const primary = getComputedStyle(document.documentElement).getPropertyValue("--org-primary").trim();
   return [
     {
       id: uid(), type: "hero",
       data: {
-        headline: title || "Your Membership Headline",
+        headline: title || (kind === "workshop" ? "Your Workshop Headline" : "Your Membership Headline"),
         subheadline: "A compelling subtitle that explains the value",
         bgType: "gradient", gradientFrom: primary, gradientTo: primary,
         gradientDir: "to bottom right", textColor: "#ffffff", align: "left",
-        buttons: [{ text: "Join Now", color: "#ffffff", textColor: primary, link: "", style: "filled" }],
+        buttons: [{ text: cta, color: "#ffffff", textColor: primary, link: "", style: "filled" }],
       },
     },
     {
       id: uid(), type: "bullets",
-      data: { headline: "What's Included", items: ["Feature one", "Feature two", "Feature three"], iconColor: primary, bgColor: "#ffffff" },
+      data: { headline: kind === "workshop" ? "What You'll Learn" : "What's Included", items: ["Feature one", "Feature two", "Feature three"], iconColor: primary, bgColor: "#ffffff" },
     },
     {
       id: uid(), type: "pricing_cta",
-      data: { headline: "Join Today", subtext: "Get instant access to everything included.", ctaText: "Join Now", ctaColor: primary, ctaTextColor: "#ffffff", bgColor: "#ffffff", showPrice: true },
+      data: { headline: kind === "workshop" ? "Save Your Seat" : "Join Today", subtext: kind === "workshop" ? "Seats are limited. Register to reserve your place." : "Get instant access to everything included.", ctaText: cta, ctaColor: primary, ctaTextColor: "#ffffff", bgColor: "#ffffff", showPrice: true },
     },
   ];
 }

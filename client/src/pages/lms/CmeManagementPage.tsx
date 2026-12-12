@@ -274,7 +274,7 @@ function CmeFormEditor({
     onError: (e) => toast.error(e.message),
   });
 
-  const sendToCme = trpc.cme.sendToCme.useMutation({
+  const sendToCme = trpc.cme.sendCmeForm.useMutation({
     onSuccess: () => {
       utils.cme.getCmeActivityForm.invalidate({ courseId });
       utils.cme.listCmeActivityForms.invalidate({});

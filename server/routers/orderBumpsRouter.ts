@@ -141,11 +141,17 @@ export const orderBumpsAdminRouter = router({
       const conversions = await db.select().from(orderBumpConversions).where(eq(orderBumpConversions.bumpId, bump.id));
       const accepted = conversions.filter((conversion: { accepted: boolean }) => conversion.accepted).length;
       const amount = Number(bump.discountedPrice ?? 0);
+      const total = conversions.length;
       return {
         impressions: null,
         conversions: accepted,
         conversionRate: null,
         revenue: accepted * amount,
+        // Shape the order bump editor shows: every recorded offer decision.
+        total,
+        accepted,
+        declined: total - accepted,
+        rate: total > 0 ? Math.round((accepted / total) * 100) : 0,
       };
     }),
 
