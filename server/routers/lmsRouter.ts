@@ -44,6 +44,8 @@ import { resolvePublicLandingEmbeddedResources, sanitizePublicLandingBlocks } fr
 import { listPublicCollections, getPublicCollection } from "../lib/course360Collections";
 import { canPreviewNonPublicCourseInActiveOrg } from "../lib/courseVisibility";
 import { canUseHiddenPrivateCourseVisibility } from "../lib/courseVisibilityEntitlement";
+import { assertSchoolCanUseCourseSetting } from "../lib/courseSettingsPlanEntitlement";
+import { listCourseTeamTiers, TEAM_TIER_MAX_SEATS, teamPerSeatPrice, teamTierBilling, teamTierLabel } from "../lib/courseTeamPricing";
 import { ensureInlineLessonQuizSchema } from "../lib/ensureInlineLessonQuizSchema";
 import { extractJson, parseLandingBlocks } from "../lib/extractJson";
 import { getActiveEnrollment } from "../lib/enrollmentAccess";
@@ -469,7 +471,7 @@ export const lmsPublicRouter = router({
         db.select().from(lmsCourseInstructors).where(eq(lmsCourseInstructors.courseId, course.id)),
         db.select().from(lmsLandingPages).where(eq(lmsLandingPages.courseId, course.id)).limit(1),
         db.select().from(lmsPricingOptions)
-          .where(and(eq(lmsPricingOptions.courseId, course.id), eq(lmsPricingOptions.isActive, true)))
+          .where(and(eq(lmsPricingOptions.courseId, course.id), eq(lmsPricingOptions.isActive, true), eq(lmsPricingOptions.isTeamPricing, false)))
           .orderBy(asc(lmsPricingOptions.sortOrder)),
         // Cohort sessions — only published, ordered by date (for cohort_sessions_auto landing block)
         db.select({
@@ -2910,6 +2912,29 @@ export const lmsLearnerRouter = router({
 });
 // ─── Group Manager Router ─────────────────────────────────────────────────
 
+/**
+ * Pricing options belong to one course; the caller must be an admin of the
+ * school that owns that course (platform admins pass).
+ */
+async function requirePricingCourseAdmin(ctx: { user: { id: number; role: string } }, courseId: number) {
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+  const [course] = await db.select({ id: lmsCourses.id, orgId: lmsCourses.orgId, price: lmsCourses.price, title: lmsCourses.title })
+    .from(lmsCourses).where(eq(lmsCourses.id, courseId)).limit(1);
+  if (!course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
+  await requireOrgAdmin(ctx.user.id, ctx.user.role, course.orgId);
+  return { db, course };
+}
+
+async function requirePricingOptionAdmin(ctx: { user: { id: number; role: string } }, optionId: number) {
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+  const [option] = await db.select({ courseId: lmsPricingOptions.courseId }).from(lmsPricingOptions)
+    .where(eq(lmsPricingOptions.id, optionId)).limit(1);
+  if (!option) throw new TRPCError({ code: "NOT_FOUND", message: "Pricing option not found" });
+  return requirePricingCourseAdmin(ctx, option.courseId);
+}
+
 export const lmsGroupRouter = router({
   /** Get groups managed by the current user */
   getMyGroups: protectedProcedure.query(async ({ ctx }) => {
@@ -2959,11 +2984,9 @@ export const lmsGroupRouter = router({
   listPricingOptions: protectedProcedure
     .input(z.object({ courseId: z.number().int().positive() }))
     .query(async ({ ctx, input }) => {
-      const _orgId = await requireOrgAdmin(ctx.user.id, ctx.user.role);
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const { db } = await requirePricingCourseAdmin(ctx, input.courseId);
       return db.select().from(lmsPricingOptions)
-        .where(eq(lmsPricingOptions.courseId, input.courseId))
+        .where(and(eq(lmsPricingOptions.courseId, input.courseId), eq(lmsPricingOptions.isTeamPricing, false)))
         .orderBy(asc(lmsPricingOptions.sortOrder));
     }),
 
@@ -2987,9 +3010,7 @@ export const lmsGroupRouter = router({
       isActive: z.boolean().default(true),
     }))
     .mutation(async ({ ctx, input }) => {
-      const _orgId = await requireOrgAdmin(ctx.user.id, ctx.user.role);
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const { db } = await requirePricingCourseAdmin(ctx, input.courseId);
       const [result] = await db.insert(lmsPricingOptions).values({
         courseId: input.courseId,
         label: input.label,
@@ -3055,9 +3076,7 @@ export const lmsGroupRouter = router({
       isActive: z.boolean().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
-      const _orgId = await requireOrgAdmin(ctx.user.id, ctx.user.role);
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const { db } = await requirePricingOptionAdmin(ctx, input.id);
       const { id, ...fields } = input;
       const updates: Record<string, any> = {};
       for (const [k, v] of Object.entries(fields)) { if (v !== undefined) updates[k] = v; }
@@ -3102,9 +3121,7 @@ export const lmsGroupRouter = router({
   deletePricingOption: protectedProcedure
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {
-      const _orgId = await requireOrgAdmin(ctx.user.id, ctx.user.role);
-      const db = await getDb();
-      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const { db } = await requirePricingOptionAdmin(ctx, input.id);
       // Deactivate Stripe Payment Link if exists
       try {
         const [opt] = await db.select().from(lmsPricingOptions).where(eq(lmsPricingOptions.id, input.id)).limit(1);
@@ -3116,13 +3133,81 @@ export const lmsGroupRouter = router({
       return { success: true };
     }),
 
+  // ─── Default Team Pricing Tiers ─────────────────────────────────────────────
+  /** Volume-discount seat tiers for a course (Pro plan and up to add or change). */
+  listDefaultTeamTiers: protectedProcedure
+    .input(z.object({ courseId: z.number().int().positive() }))
+    .query(async ({ ctx, input }) => {
+      const { db, course } = await requirePricingCourseAdmin(ctx, input.courseId);
+      return listCourseTeamTiers(db, course);
+    }),
+
+  /** Add a tier, or change the discount of the tier with the same seat minimum. */
+  upsertDefaultTeamTier: protectedProcedure
+    .input(z.object({
+      courseId: z.number().int().positive(),
+      minSeats: z.number().int().min(2).max(TEAM_TIER_MAX_SEATS),
+      discountPercent: z.number().min(0).max(100),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const { db, course } = await requirePricingCourseAdmin(ctx, input.courseId);
+      await assertSchoolCanUseCourseSetting(db, course.orgId, ctx.user.role, "teamPricing");
+      const [fullCourse] = await db.select({ pricingType: lmsCourses.pricingType, subscriptionInterval: lmsCourses.subscriptionInterval })
+        .from(lmsCourses).where(eq(lmsCourses.id, course.id)).limit(1);
+      const primaryPrice = Number(course.price ?? 0);
+      if (fullCourse?.pricingType === "free" || !(primaryPrice > 0)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Set a price for the course before adding team pricing." });
+      }
+      if (fullCourse?.pricingType === "payment_plan") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Team pricing works with one-time or subscription pricing, not payment plans." });
+      }
+      const perSeat = teamPerSeatPrice(primaryPrice, input.discountPercent);
+      const billing = teamTierBilling(fullCourse ?? {});
+      const values = {
+        label: teamTierLabel(input.minSeats),
+        sublabel: `${input.discountPercent}% off per seat`,
+        pricingType: billing.pricingType,
+        subscriptionInterval: billing.subscriptionInterval,
+        price: perSeat.toFixed(2),
+        perSeatPrice: perSeat.toFixed(2),
+        minSeats: input.minSeats,
+        maxSeats: TEAM_TIER_MAX_SEATS,
+        isTeamPricing: true,
+        isActive: true,
+        stripePriceId: null,
+        teamStripePriceId: null,
+      };
+      const [existing] = await db.select({ id: lmsPricingOptions.id }).from(lmsPricingOptions)
+        .where(and(eq(lmsPricingOptions.courseId, course.id), eq(lmsPricingOptions.isTeamPricing, true), eq(lmsPricingOptions.minSeats, input.minSeats)))
+        .limit(1);
+      if (existing) {
+        await db.update(lmsPricingOptions).set(values as any).where(eq(lmsPricingOptions.id, existing.id));
+        return { id: existing.id };
+      }
+      const [inserted] = await db.insert(lmsPricingOptions).values({ courseId: course.id, sortOrder: 1000 + input.minSeats, ...values } as any).$returningId();
+      return { id: inserted.id };
+    }),
+
+  /** Remove a team tier. Removing is always allowed, whatever the plan. */
+  deleteDefaultTeamTier: protectedProcedure
+    .input(z.object({ tierId: z.number().int().positive() }))
+    .mutation(async ({ ctx, input }) => {
+      const { db, course } = await requirePricingOptionAdmin(ctx, input.tierId);
+      await db.delete(lmsPricingOptions).where(and(
+        eq(lmsPricingOptions.id, input.tierId),
+        eq(lmsPricingOptions.courseId, course.id),
+        eq(lmsPricingOptions.isTeamPricing, true),
+      ));
+      return { success: true };
+    }),
+
   /** Reorder pricing options */
   reorderPricingOptions: protectedProcedure
     .input(z.object({ orderedIds: z.array(z.number().int().positive()) }))
     .mutation(async ({ ctx, input }) => {
-      const _orgId = await requireOrgAdmin(ctx.user.id, ctx.user.role);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      for (const optionId of input.orderedIds) await requirePricingOptionAdmin(ctx, optionId);
       await Promise.all(input.orderedIds.map((id, idx) =>
         db.update(lmsPricingOptions).set({ sortOrder: idx }).where(eq(lmsPricingOptions.id, id))
       ));
@@ -3210,10 +3295,12 @@ export const lmsGroupRouter = router({
       const orgId = await requireOrgAdmin(ctx.user.id, ctx.user.role, activeOrgId);
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const [course] = await db.select({ id: lmsCourses.id, status: lmsCourses.status }).from(lmsCourses)
+      const [course] = await db.select({ id: lmsCourses.id, status: lmsCourses.status, isDrip: lmsCourses.isDrip, hasCertificate: lmsCourses.hasCertificate }).from(lmsCourses)
         .where(and(eq(lmsCourses.id, input.courseId), eq(lmsCourses.orgId, orgId)))
         .limit(1);
       if (!course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found in the active organization" });
+      if (input.isDrip === true && !course.isDrip) await assertSchoolCanUseCourseSetting(db, orgId, ctx.user.role, "drip");
+      if (input.hasCertificate === true && !course.hasCertificate) await assertSchoolCanUseCourseSetting(db, orgId, ctx.user.role, "certificate");
       if ((input.status === "hidden" || input.status === "private")
         && course.status !== input.status
         && !["site_owner", "site_admin"].includes(ctx.user.role)) {

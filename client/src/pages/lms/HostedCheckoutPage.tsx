@@ -221,18 +221,29 @@ export default function HostedCheckoutPage() {
     },
   });
 
-  // Auto-select first pricing option
+  // Pre-select the price named in ?option= (e.g. a team tier link), else the first regular one
   useEffect(() => {
-    if (data?.pricingOptions?.length && !selectedOptionId) {
-      setSelectedOptionId((data.pricingOptions[0] as any).id);
-    }
+    const options = (data?.pricingOptions ?? []) as any[];
+    if (!options.length || selectedOptionId) return;
+    const requested = Number(new URLSearchParams(window.location.search).get("option"));
+    const match = Number.isInteger(requested) && requested > 0 ? options.find((o: any) => o.id === requested) : undefined;
+    const fallback = options.find((o: any) => !o.isTeamPricing);
+    const pick = match ?? fallback;
+    if (pick) setSelectedOptionId(pick.id);
   }, [data?.pricingOptions]);
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const content = data?.content;
   const org = data?.org;
   const checkoutConfig = data?.checkoutConfig;
-  const pricingOptions = (data?.pricingOptions ?? []) as any[];
+  // Team (per-seat) tiers only appear when the buyer arrives on a team checkout link.
+  const requestedOptionId = useMemo(() => {
+    const value = Number(new URLSearchParams(window.location.search).get("option"));
+    return Number.isInteger(value) && value > 0 ? value : null;
+  }, []);
+  const allPricingOptions = (data?.pricingOptions ?? []) as any[];
+  const requestedTeamTier = allPricingOptions.some((o: any) => o.id === requestedOptionId && o.isTeamPricing);
+  const pricingOptions = requestedTeamTier ? allPricingOptions : allPricingOptions.filter((o: any) => !o.isTeamPricing);
   const allBumps = (data?.orderBumps ?? []) as any[];
   const hasAccess = data?.hasAccess ?? false;
   const enrollmentClosed = content?.enrollmentClosed === true;

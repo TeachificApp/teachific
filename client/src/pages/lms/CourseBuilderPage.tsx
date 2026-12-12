@@ -50,7 +50,7 @@ import {
   Package, Layers, Globe, Radio, Tag, LayoutGrid, ShoppingBag, GraduationCap, TrendingUp,
   Layout as LayoutTemplate, Database,
   Hash, Shield, Flag, Pin, Megaphone, Bell, MessageSquare, Star, Zap, XCircle,
-  Repeat, Film, CalendarRange, ExternalLink, Link2, Mail, Activity, Search,
+  Repeat, Film, CalendarRange, ExternalLink, Link2, Mail, Percent, Activity, Search,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { EmbedSnippetPanel } from "@/components/EmbedSnippetPanel";
@@ -79,6 +79,9 @@ import CmeFormTab from "@/components/CmeFormTab";
 import { useOrgScope } from "@/hooks/useOrgScope";
 import { useOrgPlan } from "@/hooks/useOrgPlan";
 import UpgradePromptDialog from "@/components/UpgradePromptDialog";
+import { CourseInternalTagsPanel } from "@/components/CourseInternalTagsPanel";
+import { COURSE_SETTING_PLAN_FEATURES, courseSettingRequiredPlan, type CourseSettingPlanGate } from "@shared/courseSettingsPlanGates";
+import { PLAN_LABELS } from "@shared/tierLimits";
 import { AiSourceFileReview, type AiSourceReviewFile } from "@/components/AiSourceFileReview";
 import {
   getCohortGroupParticipantCampaignPath,
@@ -1295,7 +1298,17 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
         {/* Settings Tab */}
         <TabsContent value="settings" className="mt-4 space-y-4">
           <CourseSettingsForm course={course} activeOrgId={orgId} onSave={handleSaveCourseSettings} saving={updateCourse.isPending} />
-          <AffiliateCoursePanel courseId={courseId} />
+          <CourseInternalTagsPanel courseId={courseId} />
+          <div className="rounded-xl border border-[color:color-mix(in_srgb,var(--org-primary)_35%,transparent)] bg-white p-4 space-y-3">
+            <p className="text-base font-semibold text-gray-900">Participant Communications</p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-gray-600">Compose a campaign-style message for enrolled course participants. The recipient audience is set from this course; delivery still requires confirmation in the composer.</p>
+              <Button className="bg-[var(--org-primary)] hover:opacity-90 text-white" onClick={() => window.location.assign(getCourseParticipantCampaignPath(courseId))}>
+                <Mail className="mr-2 h-4 w-4" /> Email course participants
+              </Button>
+            </div>
+          </div>
+          <AffiliateCoursePanel courseId={courseId} orgId={orgId} />
         </TabsContent>
 
         {/* Curriculum Tab */}
@@ -1665,6 +1678,15 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
   const { can: canUsePlanFeature, isLoading: isPlanLoading } = useOrgPlan(activeOrgId);
   const canUseRestrictedVisibility = canUsePlanFeature("hiddenPrivateCourses");
   const [showRestrictedVisibilityUpgrade, setShowRestrictedVisibilityUpgrade] = useState(false);
+  // Plan-gated settings: a school below the required plan can turn these off
+  // but not on (unless the course already had it on before a downgrade).
+  const [planUpgradeGate, setPlanUpgradeGate] = useState<CourseSettingPlanGate | null>(null);
+  const canUseCourseSetting = (gate: CourseSettingPlanGate) =>
+    isPlanLoading || canUsePlanFeature(COURSE_SETTING_PLAN_FEATURES[gate].feature);
+  const gatedToggle = (gate: CourseSettingPlanGate, wasOnBefore: boolean, setter: (v: boolean) => void) => (next: boolean) => {
+    if (next && !wasOnBefore && !canUseCourseSetting(gate)) { setPlanUpgradeGate(gate); return; }
+    setter(next);
+  };
   const [uploadingCover, setUploadingCover] = useState(false);
   const handleCoverFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -2235,11 +2257,24 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
 
         {/* Additional Pricing Options */}
         <CoursePricingOptionsEditor courseId={course.id} courseSlug={course.slug} courseBaseUrl={courseBaseUrl} />
+        {/* Free Preview Enrollment Link — only shown when the course has preview lessons */}
+        <FreePreviewLinkPanel courseId={course.id} />
+        {/* Default Team Pricing Tiers */}
+        <DefaultTeamPricingPanel
+          courseId={course.id}
+          courseSlug={course.slug}
+          courseBaseUrl={courseBaseUrl}
+          primaryPrice={Number(course.price ?? 0)}
+          pricingType={course.pricingType}
+          allowed={canUseCourseSetting("teamPricing")}
+          onUpgrade={() => setPlanUpgradeGate("teamPricing")}
+        />
       </div>
 
             <div className="flex items-center gap-2">
-        <Switch checked={hasCertificate} onCheckedChange={setHasCertificate} id="cert-switch" />
+        <Switch checked={hasCertificate} onCheckedChange={gatedToggle("certificate", !!course.hasCertificate, setHasCertificate)} id="cert-switch" />
         <Label htmlFor="cert-switch" className="text-sm">Certificate of completion</Label>
+        <PlanTierBadge gate="certificate" allowed={canUseCourseSetting("certificate")} />
       </div>
       {hasCertificate && (
         <div className="ml-6 mt-2 space-y-2">
@@ -2287,9 +2322,10 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
         </div>
       </div>
       <div className="flex items-start gap-2">
-        <Switch checked={isDrip} onCheckedChange={setIsDrip} id="drip-switch" className="mt-0.5" />
+        <Switch checked={isDrip} onCheckedChange={gatedToggle("drip", !!course.isDrip, setIsDrip)} id="drip-switch" className="mt-0.5" />
         <div>
           <Label htmlFor="drip-switch" className="text-sm">Enable drip content</Label>
+          <PlanTierBadge gate="drip" allowed={canUseCourseSetting("drip")} />
           <p className="text-xs text-gray-400 mt-0.5">When enabled, sections and lessons can be scheduled to unlock a set number of days after enrollment. Configure per-section timing using the Drip button on each section.</p>
         </div>
       </div>
@@ -2466,8 +2502,8 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
               <Switch checked={completionEmailEnabled} onCheckedChange={setCompletionEmailEnabled} />
             </div>
             <div className="flex items-center justify-between gap-2 rounded-md border border-gray-200 bg-white p-3">
-              <Label className="text-xs font-medium text-gray-700">Upsell offer</Label>
-              <Switch checked={upsellEnabled} onCheckedChange={setUpsellEnabled} />
+              <Label className="text-xs font-medium text-gray-700">Upsell offer <PlanTierBadge gate="upsell" allowed={canUseCourseSetting("upsell")} /></Label>
+              <Switch checked={upsellEnabled} onCheckedChange={gatedToggle("upsell", !!afterPurchaseSettings?.upsellEnabled, setUpsellEnabled)} />
             </div>
           </div>
           <div className="flex justify-end">
@@ -2685,16 +2721,38 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
         featureName="Hidden & Private Course Visibility"
         featureDescription="Keep a course available only through its direct link or limit access to invited learners. Existing restricted courses are never changed by this upgrade prompt."
       />
+      {planUpgradeGate && (
+        <UpgradePromptDialog
+          open
+          onClose={() => setPlanUpgradeGate(null)}
+          requiredPlan={courseSettingRequiredPlan(planUpgradeGate)}
+          featureName={COURSE_SETTING_PLAN_FEATURES[planUpgradeGate].label}
+        />
+      )}
     </div>
   );
 }
 
+// ─── Plan tier badge ─────────────────────────────────────────────────────────
+/** Small "Pro+" style tag next to a setting the school's plan doesn't include. */
+function PlanTierBadge({ gate, allowed }: { gate: CourseSettingPlanGate; allowed: boolean }) {
+  if (allowed) return null;
+  return (
+    <span className="ml-1.5 inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 align-middle">
+      <Lock className="h-2.5 w-2.5" /> {PLAN_LABELS[courseSettingRequiredPlan(gate)]}+
+    </span>
+  );
+}
+
 // ─── Affiliate Course Panel ─────────────────────────────────────────────────
-function AffiliateCoursePanel({ courseId }: { courseId: number }) {
+function AffiliateCoursePanel({ courseId, orgId }: { courseId: number; orgId: number | null }) {
   const { data, isLoading, refetch } = trpc.lmsAdmin.getAffiliateCourseSettings.useQuery({ courseId });
+  const { can, isLoading: planLoading } = useOrgPlan(orgId);
+  const allowed = planLoading || can(COURSE_SETTING_PLAN_FEATURES.affiliates.feature);
+  const [showUpgrade, setShowUpgrade] = useState(false);
   const save = trpc.lmsAdmin.setAffiliateCourseSettings.useMutation({
     onSuccess: () => { toast.success("Affiliate settings saved"); refetch(); },
-    onError: e => toast.error(e.message),
+    onError: e => { toast.error(e.message); refetch(); },
   });
   const [enabled, setEnabled] = useState<boolean>(false);
   const [pctOverride, setPctOverride] = useState<string>("");
@@ -2710,10 +2768,15 @@ function AffiliateCoursePanel({ courseId }: { courseId: number }) {
     <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-sm font-semibold text-gray-800">Affiliate Tracking</p>
-          <p className="text-xs text-gray-500 mt-0.5">Allow affiliates to earn commission on sales of this course</p>
+          <p className="text-sm font-semibold text-gray-800">Affiliate Tracking <PlanTierBadge gate="affiliates" allowed={allowed} /></p>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {allowed
+              ? "Allow affiliates to earn commission on sales of this course"
+              : `Affiliate tracking is available on the ${PLAN_LABELS[courseSettingRequiredPlan("affiliates")]} plan and above.`}
+          </p>
         </div>
         <Switch checked={enabled} onCheckedChange={v => {
+          if (v && !allowed && !data?.affiliateEnabled) { setShowUpgrade(true); return; }
           setEnabled(v);
           save.mutate({ courseId, affiliateEnabled: v, commissionPctOverride: pctOverride ? parseInt(pctOverride) : null });
         }} />
@@ -2741,6 +2804,121 @@ function AffiliateCoursePanel({ courseId }: { courseId: number }) {
           </div>
         </div>
       )}
+      {showUpgrade && (
+        <UpgradePromptDialog
+          open
+          onClose={() => setShowUpgrade(false)}
+          requiredPlan={courseSettingRequiredPlan("affiliates")}
+          featureName={COURSE_SETTING_PLAN_FEATURES.affiliates.label}
+          featureDescription="Let affiliates share their own links to this course and earn a commission on each sale."
+        />
+      )}
+    </div>
+  );
+}
+
+// ─── Default Team Pricing Panel ─────────────────────────────────────────────
+function DefaultTeamPricingPanel({
+  courseId, courseSlug, courseBaseUrl, primaryPrice, pricingType, allowed, onUpgrade,
+}: {
+  courseId: number;
+  courseSlug?: string | null;
+  courseBaseUrl: string;
+  primaryPrice: number;
+  pricingType?: string | null;
+  allowed: boolean;
+  onUpgrade: () => void;
+}) {
+  const utils = trpc.useUtils();
+  const { data: tiers = [], isLoading } = trpc.lmsGroup.listDefaultTeamTiers.useQuery({ courseId });
+  const [newMinSeats, setNewMinSeats] = useState("");
+  const [newDiscount, setNewDiscount] = useState("");
+  const [copiedTierId, setCopiedTierId] = useState<number | null>(null);
+  const upsert = trpc.lmsGroup.upsertDefaultTeamTier.useMutation({
+    onSuccess: () => { void utils.lmsGroup.listDefaultTeamTiers.invalidate({ courseId }); setNewMinSeats(""); setNewDiscount(""); toast.success("Team tier saved"); },
+    onError: e => toast.error(e.message),
+  });
+  const deleteTier = trpc.lmsGroup.deleteDefaultTeamTier.useMutation({
+    onSuccess: () => { void utils.lmsGroup.listDefaultTeamTiers.invalidate({ courseId }); toast.success("Tier removed"); },
+    onError: e => toast.error(e.message),
+  });
+  const unpriced = pricingType === "free" || !(primaryPrice > 0);
+  const paymentPlan = pricingType === "payment_plan";
+  const perSeat = (discount: number) => Math.round(primaryPrice * (1 - discount / 100) * 100) / 100;
+  const copyTeamCheckoutLink = (tierId: number) => {
+    if (!courseSlug) { toast.error("Save a course URL slug first"); return; }
+    const url = `${courseBaseUrl}/checkout/course/${courseSlug}?option=${tierId}`;
+    navigator.clipboard.writeText(url)
+      .then(() => { setCopiedTierId(tierId); setTimeout(() => setCopiedTierId(null), 2500); toast.success("Team checkout link copied!"); })
+      .catch(() => toast.success(`Team checkout link: ${url}`));
+  };
+  const handleAddTier = () => {
+    if (!allowed) { onUpgrade(); return; }
+    const seats = parseInt(newMinSeats, 10);
+    const discount = parseFloat(newDiscount);
+    if (!seats || seats < 2 || isNaN(discount) || discount < 0 || discount > 100) {
+      toast.error("Enter valid seats (2 or more) and a discount from 0 to 100%");
+      return;
+    }
+    upsert.mutate({ courseId, minSeats: seats, discountPercent: discount });
+  };
+
+  return (
+    <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <Users className="w-4 h-4 text-blue-700" />
+        <h3 className="text-sm font-semibold text-blue-800">Default Team Pricing <PlanTierBadge gate="teamPricing" allowed={allowed} /></h3>
+        <span className="ml-auto text-xs text-blue-500">per-seat price · adjustable quantity at checkout</span>
+      </div>
+      <p className="text-xs text-blue-700">Set volume discount tiers. Each tier gets its own checkout link where the buyer picks how many seats to buy (minimum = the tier's seat count). Per-seat prices follow the course price above.</p>
+      {(unpriced || paymentPlan) && (
+        <p className="text-xs text-blue-600 italic">{paymentPlan ? "Team pricing works with one-time or subscription pricing, not payment plans." : "Set a course price above, then save, to add team tiers."}</p>
+      )}
+
+      {isLoading ? (
+        <div className="text-xs text-blue-400">Loading tiers…</div>
+      ) : tiers.length === 0 ? (
+        <div className="text-xs text-blue-400 italic">No team tiers yet.</div>
+      ) : (
+        <div className="space-y-2">
+          {tiers.map((tier: { id: number; minSeats: number; perSeatPrice: number; discountPercent: number }) => {
+            const isCopied = copiedTierId === tier.id;
+            return (
+              <div key={tier.id} className="flex items-center gap-2 bg-white rounded-lg border border-blue-200 px-3 py-2">
+                <Users className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                <span className="text-xs font-medium text-blue-900">{tier.minSeats}+ seats</span>
+                <Percent className="w-3 h-3 text-blue-400" />
+                <span className="text-xs text-blue-700">{Number(tier.discountPercent).toFixed(0)}% off</span>
+                <span className="text-xs text-gray-400 mx-1">→</span>
+                <span className="text-xs font-semibold text-blue-900">${tier.perSeatPrice.toFixed(2)}/seat</span>
+                <div className="flex-1" />
+                <Button size="sm" variant="outline" className={`h-7 text-xs shrink-0 ${isCopied ? "border-green-400 text-green-700" : "border-blue-300 text-blue-700 hover:bg-blue-100"}`}
+                  onClick={() => copyTeamCheckoutLink(tier.id)}
+                >
+                  {isCopied ? <><CheckCircle className="w-3 h-3 mr-1" />Copied!</> : <><Link2 className="w-3 h-3 mr-1" />Copy Checkout Link</>}
+                </Button>
+                <Button size="sm" variant="ghost" aria-label={`Remove ${tier.minSeats}+ seats tier`} className="h-7 w-7 p-0 text-red-400 hover:bg-red-50 shrink-0"
+                  disabled={deleteTier.isPending}
+                  onClick={() => { if (window.confirm(`Remove the ${tier.minSeats}+ seats tier?`)) deleteTier.mutate({ tierId: tier.id }); }}
+                >
+                  <Trash2 className="w-3 h-3" />
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <Input type="number" min={2} placeholder="Min seats (e.g. 5)" value={newMinSeats} onChange={e => setNewMinSeats(e.target.value)} className="h-8 text-xs w-36 bg-white" disabled={unpriced || paymentPlan} />
+        <Input type="number" min={0} max={100} step={1} placeholder="Discount %" value={newDiscount} onChange={e => setNewDiscount(e.target.value)} className="h-8 text-xs w-28 bg-white" disabled={unpriced || paymentPlan} />
+        {newMinSeats && newDiscount && primaryPrice > 0 && (
+          <span className="text-xs text-blue-600 font-medium">= ${perSeat(parseFloat(newDiscount || "0")).toFixed(2)}/seat</span>
+        )}
+        <Button size="sm" className="h-8 bg-blue-600 hover:bg-blue-700 text-white text-xs shrink-0" onClick={handleAddTier} disabled={upsert.isPending || unpriced || paymentPlan}>
+          {upsert.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <><Plus className="w-3 h-3 mr-1" />Add Tier</>}
+        </Button>
+      </div>
     </div>
   );
 }

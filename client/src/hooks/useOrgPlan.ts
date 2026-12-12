@@ -26,6 +26,7 @@ const UNLIMITED_LIMITS: TierLimits = {
   upsellFunnels: true,
   coupons: true,
   affiliates: true,
+  teamPricing: true,
   prioritySupport: true,
 };
 
