@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { router, protectedProcedure, publicProcedure } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
-import { getDb, getOrCreateUserByEmail, getOrgById, getOrgBySlug, getPrimaryOrgId } from "../db";
+import { getDb, getOrCreateUserByEmail, getOrgById, getOrgBySlug, getOrgIdForUserWithFallback, getPrimaryOrgId } from "../db";
 import { funnels, funnelPages, funnelLeads, funnelTemplates, lmsCourses, lmsLandingPages, digitalProducts, digitalBundles, funnelBranchRules, funnelBranchConditions, emailCampaigns, funnelPurchases, lmsEnrollments, digitalPurchases, digitalBundlePurchases, digitalBundleItems, brandMemberships, physicalProducts, lmsOrders, users, webinarRegistrations, bundleEnrollments, webinars, workshops, workshopInstances, lmsCohortGroups, membershipPlans, communityHubs } from "../../drizzle/schema";
 import { eq, and, asc, desc, sql, inArray, or, like, isNotNull, gte } from "drizzle-orm";
 import { evaluateBranchRules, type VisitorContext } from "../lib/funnelBranchEngine";
@@ -60,29 +60,46 @@ async function uniquePageSlug(
 
 export const funnelRouter = router({
   /** List active-organization products for builders, order bumps, and direct checkout CTAs. */
-  listAllProducts: publicProcedure.input(z.object({ orgSlug: z.string().min(1).max(100).optional() }).optional()).query(async ({ input }) => {
+  listAllProducts: publicProcedure.input(z.object({ orgSlug: z.string().min(1).max(100).optional() }).optional()).query(async ({ input, ctx }) => {
     const db = await getDb();
-    const scopeOrgId = input?.orgSlug ? (await getOrgBySlug(input.orgSlug))?.id ?? null : await getPrimaryOrgId();
+    // Builders run inside the admin's selected school, so a signed-in admin with
+    // no subdomain gets that school's products, not the platform's primary org.
+    let scopeOrgId: number | null = null;
+    if (input?.orgSlug) {
+      scopeOrgId = (await getOrgBySlug(input.orgSlug))?.id ?? null;
+    } else if (ctx.user) {
+      scopeOrgId = await getOrgIdForUserWithFallback(ctx.user.id, ctx.user.role).catch(() => null);
+    }
+    if (scopeOrgId === null && !input?.orgSlug) scopeOrgId = await getPrimaryOrgId();
     if (scopeOrgId === null) return [];
+    const orgId = scopeOrgId;
+    // One broken or missing table must not empty the whole picker.
+    const safe = async <T,>(label: string, query: () => Promise<T[]>): Promise<T[]> => {
+      try { return await query(); } catch (error) {
+        console.warn(`[listAllProducts] ${label} skipped:`, (error as Error)?.message ?? error);
+        return [];
+      }
+    };
+    // Every product shows, drafts included, so a page can be wired to checkout before launch.
     const [courses, downloads, bundles, physical, webinarList, workshopList, membershipPlanList, communityHubList] = await Promise.all([
-      db.select({ id: lmsCourses.id, title: lmsCourses.title, price: lmsCourses.price, thumbnailUrl: lmsCourses.thumbnailUrl, courseType: lmsCourses.type }).from(lmsCourses).where(eq(lmsCourses.orgId, scopeOrgId)).orderBy(asc(lmsCourses.title)),
-      db.select({ id: digitalProducts.id, title: digitalProducts.title, price: digitalProducts.price, thumbnailUrl: digitalProducts.thumbnailUrl }).from(digitalProducts).where(eq(digitalProducts.orgId, scopeOrgId)).orderBy(asc(digitalProducts.title)),
-      db.select({ id: digitalBundles.id, title: digitalBundles.title, price: digitalBundles.discountPrice, thumbnailUrl: digitalBundles.thumbnailUrl }).from(digitalBundles).where(eq(digitalBundles.orgId, scopeOrgId)).orderBy(asc(digitalBundles.title)),
-      db.select({ id: physicalProducts.id, title: physicalProducts.title, price: physicalProducts.price, thumbnailUrl: physicalProducts.thumbnailUrl }).from(physicalProducts).where(eq(physicalProducts.orgId, scopeOrgId)).orderBy(asc(physicalProducts.title)),
-      db.select({ id: webinars.id, title: webinars.title, slug: webinars.slug, price: webinars.price, coverImage: webinars.coverImage, accessType: webinars.accessType }).from(webinars).where(and(eq(webinars.orgId, scopeOrgId), eq(webinars.status, "published"))).orderBy(asc(webinars.title)),
-      db.select({ id: workshops.id, title: workshops.title, slug: workshops.slug, price: workshops.price, thumbnailUrl: workshops.thumbnailUrl, isFree: workshops.isFree, status: workshops.status }).from(workshops).where(eq(workshops.orgId, scopeOrgId)).orderBy(asc(workshops.title)),
-      db.select({ id: membershipPlans.id, name: membershipPlans.name, description: membershipPlans.description, price: membershipPlans.price, billingInterval: membershipPlans.billingInterval }).from(membershipPlans).where(eq(membershipPlans.orgId, scopeOrgId)).orderBy(asc(membershipPlans.name)),
-      db.select({ id: communityHubs.id, name: communityHubs.name, coverImageUrl: communityHubs.coverImageUrl }).from(communityHubs).where(and(eq(communityHubs.orgId, scopeOrgId), eq(communityHubs.isEnabled, true))).orderBy(asc(communityHubs.name)),
+      safe("courses", () => db.select({ id: lmsCourses.id, title: lmsCourses.title, price: lmsCourses.price, thumbnailUrl: lmsCourses.thumbnailUrl, courseType: lmsCourses.type, status: lmsCourses.status }).from(lmsCourses).where(eq(lmsCourses.orgId, orgId)).orderBy(asc(lmsCourses.title))),
+      safe("downloads", () => db.select({ id: digitalProducts.id, title: digitalProducts.title, price: digitalProducts.price, thumbnailUrl: digitalProducts.thumbnailUrl, status: digitalProducts.status }).from(digitalProducts).where(eq(digitalProducts.orgId, orgId)).orderBy(asc(digitalProducts.title))),
+      safe("bundles", () => db.select({ id: digitalBundles.id, title: digitalBundles.title, price: digitalBundles.discountPrice, thumbnailUrl: digitalBundles.thumbnailUrl, status: digitalBundles.status }).from(digitalBundles).where(eq(digitalBundles.orgId, orgId)).orderBy(asc(digitalBundles.title))),
+      safe("physical", () => db.select({ id: physicalProducts.id, title: physicalProducts.title, price: physicalProducts.price, thumbnailUrl: physicalProducts.thumbnailUrl, status: physicalProducts.status }).from(physicalProducts).where(eq(physicalProducts.orgId, orgId)).orderBy(asc(physicalProducts.title))),
+      safe("webinars", () => db.select({ id: webinars.id, title: webinars.title, slug: webinars.slug, price: webinars.price, coverImage: webinars.coverImage, accessType: webinars.accessType, isPublished: webinars.isPublished }).from(webinars).where(ctx.user ? eq(webinars.orgId, orgId) : and(eq(webinars.orgId, orgId), eq(webinars.isPublished, true))).orderBy(asc(webinars.title))),
+      safe("workshops", () => db.select({ id: workshops.id, title: workshops.title, slug: workshops.slug, price: workshops.price, thumbnailUrl: workshops.thumbnailUrl, isFree: workshops.isFree, status: workshops.status }).from(workshops).where(eq(workshops.orgId, orgId)).orderBy(asc(workshops.title))),
+      safe("membership plans", () => db.select({ id: membershipPlans.id, name: membershipPlans.name, description: membershipPlans.description, price: membershipPlans.price, billingInterval: membershipPlans.billingInterval }).from(membershipPlans).where(eq(membershipPlans.orgId, orgId)).orderBy(asc(membershipPlans.name))),
+      safe("communities", () => db.select({ id: communityHubs.id, name: communityHubs.name, coverImageUrl: communityHubs.coverImageUrl }).from(communityHubs).where(and(eq(communityHubs.orgId, orgId), eq(communityHubs.isEnabled, true))).orderBy(asc(communityHubs.name))),
     ]);
     return [
-      ...courses.map(c => ({ id: c.id, type: (c.courseType === "cohort" ? "cohort" : c.courseType === "quiz" ? "quiz" : "course") as string, name: c.title, price: Number(c.price ?? 0), imageUrl: c.thumbnailUrl ?? "" })),
-      ...downloads.map(d => ({ id: d.id, type: "download" as const, name: d.title, price: Number(d.price ?? 0), imageUrl: d.thumbnailUrl ?? "" })),
-      ...bundles.map(b => ({ id: b.id, type: "bundle" as const, name: b.title, price: Number(b.price ?? 0), imageUrl: b.thumbnailUrl ?? "" })),
-      ...physical.map(p => ({ id: p.id, type: "physical" as const, name: p.title, price: Number(p.price ?? 0), imageUrl: p.thumbnailUrl ?? "" })),
-      ...webinarList.map(w => ({ id: w.id, type: "webinar" as const, name: w.title, price: Number(w.price ?? 0), imageUrl: w.coverImage ?? "", isFree: w.accessType === "free" })),
-      ...workshopList.map(w => ({ id: w.id, type: "workshop" as const, name: w.title, price: Number(w.price ?? 0), imageUrl: w.thumbnailUrl ?? "", isFree: w.isFree })),
-      ...membershipPlanList.map(m => ({ id: m.id, type: "membership_plan" as const, name: m.name, price: Number(m.price ?? 0), imageUrl: "", isFree: Number(m.price ?? 0) === 0, billingInterval: m.billingInterval })),
-      ...communityHubList.map(c => ({ id: c.id, type: "community" as const, name: c.name, price: 0, imageUrl: c.coverImageUrl ?? "", isFree: true })),
+      ...courses.map(c => ({ id: c.id, type: (c.courseType === "cohort" ? "cohort" : c.courseType === "quiz" ? "quiz" : "course") as string, name: c.title, price: Number(c.price ?? 0), imageUrl: c.thumbnailUrl ?? "", status: c.status as string | null })),
+      ...downloads.map(d => ({ id: d.id, type: "download" as const, name: d.title, price: Number(d.price ?? 0), imageUrl: d.thumbnailUrl ?? "", status: d.status as string | null })),
+      ...bundles.map(b => ({ id: b.id, type: "bundle" as const, name: b.title, price: Number(b.price ?? 0), imageUrl: b.thumbnailUrl ?? "", status: b.status as string | null })),
+      ...physical.map(p => ({ id: p.id, type: "physical" as const, name: p.title, price: Number(p.price ?? 0), imageUrl: p.thumbnailUrl ?? "", status: p.status as string | null })),
+      ...webinarList.map(w => ({ id: w.id, type: "webinar" as const, name: w.title, price: Number(w.price ?? 0), imageUrl: w.coverImage ?? "", isFree: w.accessType === "free", status: (w.isPublished ? "published" : "draft") as string | null })),
+      ...workshopList.map(w => ({ id: w.id, type: "workshop" as const, name: w.title, price: Number(w.price ?? 0), imageUrl: w.thumbnailUrl ?? "", isFree: w.isFree, status: w.status as string | null })),
+      ...membershipPlanList.map(m => ({ id: m.id, type: "membership_plan" as const, name: m.name, price: Number(m.price ?? 0), imageUrl: "", isFree: Number(m.price ?? 0) === 0, billingInterval: m.billingInterval, status: null as string | null })),
+      ...communityHubList.map(c => ({ id: c.id, type: "community" as const, name: c.name, price: 0, imageUrl: c.coverImageUrl ?? "", isFree: true, status: null as string | null })),
     ];
   }),
 

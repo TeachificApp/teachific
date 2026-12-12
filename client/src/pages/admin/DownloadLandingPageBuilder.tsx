@@ -314,6 +314,18 @@ export default function DownloadLandingPageBuilder() {
               href={`${downloadPublishBase}/downloads/${productInfo.slug}?preview=admin`}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={async (e) => {
+                // Save first so the preview shows the page as it is in the editor now.
+                e.preventDefault();
+                const url = `${downloadPublishBase}/downloads/${productInfo.slug}?preview=admin`;
+                const win = window.open("about:blank", "_blank");
+                try {
+                  await handleSave();
+                } catch {
+                  toast.error("Couldn't save before preview; showing the last saved page.");
+                }
+                if (win) win.location.href = url; else window.open(url, "_blank", "noopener,noreferrer");
+              }}
               className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-[var(--org-primary)] border border-gray-200 rounded-lg px-3 py-1.5 transition-colors"
             >
               <Eye size={14} /> Preview

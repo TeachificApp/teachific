@@ -6517,6 +6517,8 @@ function InstructorLinkUserDialog({ instructor, onClose, onLinked }: { instructo
 // ─── Instructors Tab ──────────────────────────────────────────────────────────
 
 function InstructorsTab() {
+  const { user: instructorsUser } = useAuth();
+  const isSiteOwner = (instructorsUser as any)?.role === "site_owner";
   const { data: instructors, isLoading, refetch } = trpc.lmsEnrollmentAdmin.listInstructorsWithDetails.useQuery();
   const [editInstructor, setEditInstructor] = useState<any>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -6538,7 +6540,7 @@ function InstructorsTab() {
         <div>
           <h3 className="text-sm font-semibold text-gray-800">Instructor Profiles</h3>
           <p className="text-xs text-gray-500 mt-0.5">
-            Link instructor profiles to user accounts, manage analytics access, and open the TEACH workspace for presentations and media.
+            Link instructor profiles to user accounts and manage analytics access.
           </p>
         </div>
         <Button size="sm" className="bg-[var(--org-primary)] hover:brightness-90 text-white h-8" onClick={() => setCreateOpen(true)}>
@@ -6603,11 +6605,13 @@ function InstructorsTab() {
                   {/* Analytics permissions */}
                   {ins.linkedUser && (
                     <div className="mt-2 flex items-center gap-2 flex-wrap">
-                      <Link href="/teach">
-                        <Button size="sm" variant="outline" className="h-6 text-xs text-[var(--org-primary)] border-[color:color-mix(in_srgb,var(--org-primary)_25%,transparent)]">
-                          <Presentation className="w-3 h-3 mr-1" /> TEACH
-                        </Button>
-                      </Link>
+                      {isSiteOwner && (
+                        <Link href="/teach">
+                          <Button size="sm" variant="outline" className="h-6 text-xs text-[var(--org-primary)] border-[color:color-mix(in_srgb,var(--org-primary)_25%,transparent)]">
+                            <Presentation className="w-3 h-3 mr-1" /> TEACH
+                          </Button>
+                        </Link>
+                      )}
                       <Link href="/instructor-portal">
                         <Button size="sm" variant="ghost" className="h-6 text-xs text-gray-600">
                           Instructor Portal
@@ -7482,10 +7486,10 @@ const LMS_NAV_GROUPS = [
     color: "org",
     items: [
       { value: "members_hub", label: "Members Hub ↗", icon: Users, href: getAdminUrl("/admin/members") },
-      { value: "career_network", label: "Career Network ↗", icon: Briefcase, href: getAdminUrl("/admin/career-network") },
       { value: "groups",      label: "Teams",      icon: Users },
       { value: "instructors", label: "Instructors", icon: GraduationCap },
-      { value: "teach",       label: "TEACH",       icon: Presentation },
+      // TEACH is not offered to schools yet: only the site owner sees it.
+      { value: "teach",       label: "TEACH",       icon: Presentation, siteOwnerOnly: true },
       { value: "certificates",label: "Certificates",icon: CheckCircle },
       { value: "enrollments", label: "Enrollments", icon: UserCheck },
       { value: "orders",       label: "Orders",       icon: ShoppingBag },
@@ -7529,6 +7533,8 @@ const GROUP_COLORS: Record<string, { bg: string; text: string; activeBg: string;
 // ─── Main LMSAdmin Component ──────────────────────────────────────────────────
 
 export default function LMSAdmin() {
+  const { user: lmsUser } = useAuth();
+  const isSiteOwner = (lmsUser as any)?.role === "site_owner";
   const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   const urlTab = urlParams?.get("tab") ?? null;
   const urlEditCourse = urlParams?.get("editCourse") ?? null;
@@ -7587,7 +7593,7 @@ export default function LMSAdmin() {
                         <span className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">{group.label}</span>
                       </div>
                       <div className="space-y-0.5">
-                        {group.items.map((item) => {
+                        {group.items.filter((item) => isSiteOwner || !(item as any).siteOwnerOnly).map((item) => {
                           const Icon = item.icon;
                           const isActive = activeTab === item.value;
                           const isDanger = (item as any).danger;
@@ -7634,7 +7640,7 @@ export default function LMSAdmin() {
               {activeTab === "collections" && <CollectionsTab />}
               {activeTab === "groups"      && <GroupsTab />}
               {activeTab === "instructors" && <InstructorsTab />}
-              {activeTab === "teach"       && <TeachAdminPanel />}
+              {activeTab === "teach"       && isSiteOwner && <TeachAdminPanel />}
               {activeTab === "certificates"&& <CertificateTemplatesAdmin />}
               {activeTab === "enrollments" && <EnrollmentsWithPreviewsTab />}
               {activeTab === "orders"      && <OrdersManagementTab />}
