@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useOrgScope } from "@/hooks/useOrgScope";
@@ -749,7 +750,8 @@ export default function MembershipEditorPage() {
           </div>
         )}
         {activeTab === "checkout_page" && currentMembership && orgId && (
-          <div className="max-w-3xl mx-auto">
+          <div className="max-w-3xl mx-auto space-y-4">
+            <CheckoutTermsOverrideCard contentType="membership" contentId={currentMembership.id} />
             <CheckoutPageEditor
               contentType="membership"
               contentId={currentMembership.id}

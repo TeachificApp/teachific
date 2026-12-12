@@ -1,4 +1,4 @@
-import { useParams } from "wouter";
+import { useLocation, useParams } from "wouter";
 import { sanitize, sanitizeCss } from "@/lib/sanitize";
 import { trpc } from "@/lib/trpc";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -11,6 +11,9 @@ export default function OrgPoliciesPage() {
   // On subdomain routes (/policies, /terms, /privacy), orgSlug param is absent.
   // Fall back to the current subdomain so the page still resolves the correct org.
   const orgSlug = params.orgSlug ?? getSubdomain() ?? undefined;
+  // Open the Privacy tab for /privacy or ?tab=privacy (checkout links use the latter).
+  const [location] = useLocation();
+  const initialTab = location === "/privacy" || new URLSearchParams(window.location.search).get("tab") === "privacy" ? "privacy" : "terms";
 
   // Load org by slug (public)
   const { data: org } = trpc.orgs.publicSchoolBySlug.useQuery(
@@ -54,7 +57,7 @@ export default function OrgPoliciesPage() {
           <h1 className="text-3xl font-bold mb-2">Legal Policies</h1>
           <p className="text-muted-foreground">{schoolName}</p>
         </div>
-        <Tabs defaultValue="terms">
+        <Tabs defaultValue={initialTab}>
           <TabsList className="mb-6">
             <TabsTrigger value="terms" className="gap-2">
               <FileText className="w-4 h-4" />

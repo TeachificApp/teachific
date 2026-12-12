@@ -796,6 +796,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/quiz/:shareToken" component={PublicQuizPlayerPage} />
         <Route path="/p/:slug" component={PublicPagePage} />
         <Route path="/funnel/:funnelSlug/:pageSlug" component={PublicFunnelPage} />
+        <Route path="/policies/:orgSlug" component={OrgPoliciesPage} />
         <Route path="/policies" component={OrgPoliciesPage} />
         <Route path="/terms" component={OrgPoliciesPage} />
         <Route path="/privacy" component={OrgPoliciesPage} />

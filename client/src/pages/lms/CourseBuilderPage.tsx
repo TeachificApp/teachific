@@ -12,6 +12,7 @@
  *   Analytics    — overview stats
  */
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { cn } from "@/lib/utils";
 import { getOrgBaseUrl } from "@/lib/orgUrl";
 import {
@@ -2592,6 +2593,7 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
           </div>
         </div>
       </div>
+      <CheckoutTermsOverrideCard contentType="course" contentId={course.id} />
       {/* Purchase Terms Override */}
       <div className="border border-gray-200 rounded-lg p-4 space-y-4 bg-gray-50">
         <div>
