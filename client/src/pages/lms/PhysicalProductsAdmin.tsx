@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -752,6 +753,7 @@ function ProductEditor({ productId, onBack }: { productId: number; onBack: () =>
 
         {/* ── Checkout Tab ── */}
         <TabsContent value="checkout" className="mt-4 space-y-4">
+          <CheckoutTermsOverrideCard contentType="physical_product" contentId={productId} />
           <Card>
             <CardHeader><CardTitle className="text-sm">Checkout Mode</CardTitle></CardHeader>
             <CardContent className="space-y-4">

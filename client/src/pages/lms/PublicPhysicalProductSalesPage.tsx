@@ -1,5 +1,6 @@
 import { PoweredByCourse360 } from "@/components/PoweredByCourse360";
 import { useMemo, useRef, useState } from "react";
+import CheckoutTermsAgreement from "@/components/CheckoutTermsAgreement";
 import { useParams, useSearch } from "wouter";
 import { CheckCircle2, Loader2, Package, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
@@ -65,6 +66,8 @@ export default function PublicPhysicalProductSalesPage() {
   const preview = new URLSearchParams(search).get("preview") === "admin";
   const [selectedOptionId, setSelectedOptionId] = useState<number | undefined>();
   const [promoCode, setPromoCode] = useState("");
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsRequired, setTermsRequired] = useState(false);
   const checkoutRef = useRef<HTMLElement>(null);
 
   const productQuery = trpc.productsPublic.getBySlug.useQuery(
@@ -112,7 +115,12 @@ export default function PublicPhysicalProductSalesPage() {
       toast.error("This product is not currently available through Course360™ checkout.");
       return;
     }
+    if (termsRequired && !termsAccepted) {
+      toast.error("Please accept the terms to continue");
+      return;
+    }
     checkout.mutate({
+      ...(termsRequired ? { termsAccepted } : {}),
       productId: product.id,
       ...(selectedOption?.id ? { pricingOptionId: selectedOption.id } : {}),
       ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
@@ -236,6 +244,15 @@ export default function PublicPhysicalProductSalesPage() {
                 autoComplete="off"
               />
             </label>
+            <div className="mt-5">
+              <CheckoutTermsAgreement
+                contentType="physical_product"
+                contentId={product.id}
+                accepted={termsAccepted}
+                onAcceptedChange={setTermsAccepted}
+                onRequiredChange={setTermsRequired}
+              />
+            </div>
             <button
               type="button"
               onClick={beginCheckout}

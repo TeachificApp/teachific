@@ -63,6 +63,8 @@ import { resolveProtectedCourse360PurchaseGateway } from "../lib/course360School
 import { hasCourse360SourceEntitlement } from "../lib/course360HostedCheckoutEntitlements";
 import { assertCourse360LaunchSchoolCommerceHost, requireCourse360LaunchSchoolCommerceLearner } from "../lib/course360LaunchSchoolCommerce";
 import { course360GuestProcedures, guestCheckoutProcedure } from "../lib/course360LaunchContinuationGuestProcedures";
+import { resolveCheckoutTermsForItem } from "../lib/checkoutTermsSettings";
+import { CHECKOUT_TERMS_REQUIRED_MESSAGE } from "../../shared/checkoutTerms";
 // ─── Shared Types ─────────────────────────────────────────────────────────────
 
 export const CONTENT_TYPES = ["course", "download", "physical_product", "webinar", "membership", "membership_plan", "workshop", "bundle"] as const;
@@ -487,7 +489,11 @@ export const lmsCheckoutPublicRouter = router({
         teamStripePriceId: opt.teamStripePriceId ?? null,
       }));
 
+      // Resolved checkout terms: item override → school settings → platform fallback.
+      const checkoutTerms = await resolveCheckoutTermsForItem(db, input.contentType, content.id, content.orgId);
+
       return {
+        checkoutTerms,
         content: {
           id: content.id,
           slug: content.slug,
@@ -512,6 +518,7 @@ export const lmsCheckoutPublicRouter = router({
         org: org ? {
           id: org.id,
           name: org.name,
+          slug: org.slug,
           logoUrl: org.logoUrl ?? null,
           termsUrl: (settings as any)?.termsUrl ?? null,
           privacyUrl: (settings as any)?.privacyUrl ?? null,
@@ -554,6 +561,8 @@ export const lmsCheckoutLearnerRouter = router({
       seatCount: z.number().int().min(1).max(500).optional(),
       // Order bump add-ons: array of bump IDs the user opted into
       selectedBumpIds: z.array(z.number().int().positive()).max(20).optional(),
+      // Buyer ticked the school's terms box on the checkout page
+      termsAccepted: z.boolean().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -566,6 +575,10 @@ export const lmsCheckoutLearnerRouter = router({
       if (!activeOrgId || activeOrgId !== content.orgId) throw new TRPCError({ code: "FORBIDDEN", message: "This item is not in the active school." });
       await requireCourse360LaunchSchoolCommerceLearner(db, ctx, content.orgId);
       await assertHostedIncludedContentScope(db, input.contentType, content);
+      const checkoutTerms = await resolveCheckoutTermsForItem(db, input.contentType, content.id, content.orgId);
+      if (checkoutTerms.required && input.termsAccepted !== true) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: CHECKOUT_TERMS_REQUIRED_MESSAGE });
+      }
       if (content.enrollmentClosed) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Enrollment is closed for this item." });
       }
@@ -647,6 +660,7 @@ export const lmsCheckoutLearnerRouter = router({
       const successUrl = `${organizationBaseUrl}/checkout/complete?session_id={CHECKOUT_SESSION_ID}&content_type=${input.contentType}&slug=${encodeURIComponent(content.slug)}`;
       const cancelUrl = `${organizationBaseUrl}/checkout/${input.contentType}/${encodeURIComponent(content.slug)}`;
       let commonMeta: Record<string, string> = input.affiliateCode ? { affiliate_code: input.affiliateCode } : {};
+      if (checkoutTerms.required) commonMeta.terms_accepted_at = new Date().toISOString();
       // Coupon codes are organization-owned. Global Stripe promotion codes are
       // intentionally not accepted here because they bypass content targeting.
       let discounts: Array<{ coupon: string }> | undefined;

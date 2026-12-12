@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { useLocation, useParams } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { getOrgShopUrl } from "@/lib/orgUrl";
@@ -760,6 +761,7 @@ export default function DigitalProductEditorPage() {
               </div>
             </div>
 
+            {productId ? <CheckoutTermsOverrideCard contentType="download" contentId={productId} /> : null}
             {/* ── Checkout Terms Override ─────────────────────────────── */}
             <div className="border border-border rounded-lg p-4 space-y-4 bg-muted/20">
               <div>

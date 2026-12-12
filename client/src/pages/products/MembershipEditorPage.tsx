@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useOrgScope } from "@/hooks/useOrgScope";
@@ -33,11 +34,11 @@ import {
   Video,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Globe } from "lucide-react";
-import CheckoutPageEditor from "@/components/CheckoutPageEditor";
+import { Globe, Tag, LayoutTemplate, RefreshCw } from "lucide-react";
+import { MembershipDiscountCodes, MembershipPagesPanel, MembershipStripeSync } from "@/components/memberships/MembershipExtrasPanels";
 import { EmbedSnippetPanel } from "@/components/EmbedSnippetPanel";
 
-type TabId = "details" | "content" | "members" | "rules" | "pricing" | "checkout_page" | "embed";
+type TabId = "details" | "content" | "members" | "rules" | "pricing" | "discounts" | "pages" | "checkout_page" | "stripe" | "embed";
 
 const tabs = [
   { id: "details" as const, label: "Details", icon: FileText },
@@ -45,7 +46,10 @@ const tabs = [
   { id: "members" as const, label: "Members", icon: Users },
   { id: "rules" as const, label: "Rules", icon: Zap },
   { id: "pricing" as const, label: "Pricing", icon: DollarSign },
-  { id: "checkout_page" as const, label: "Checkout Page", icon: Globe },
+  { id: "discounts" as const, label: "Discount Codes", icon: Tag },
+  { id: "pages" as const, label: "Sales & Member Pages", icon: LayoutTemplate },
+  { id: "checkout_page" as const, label: "Checkout", icon: Globe },
+  { id: "stripe" as const, label: "Stripe Sync", icon: RefreshCw },
   { id: "embed" as const, label: "Embed", icon: Globe },
 ];
 
@@ -67,7 +71,10 @@ export default function MembershipEditorPage() {
   const { id } = useParams<{ id: string }>();
   const [, navigate] = useLocation();
   const membershipId = Number(id);
-  const [activeTab, setActiveTab] = useState<TabId>("details");
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    return (tabs.find(t => t.id === requested)?.id ?? "details") as TabId;
+  });
   const { orgId } = useOrgScope();
 
   const { data: membership, refetch } = trpc.lms.memberships.list.useQuery(
@@ -748,15 +755,26 @@ export default function MembershipEditorPage() {
             </div>
           </div>
         )}
-        {activeTab === "checkout_page" && currentMembership && orgId && (
-          <div className="max-w-3xl mx-auto">
-            <CheckoutPageEditor
-              contentType="membership"
-              contentId={currentMembership.id}
-              orgId={orgId}
-              contentSlug={String(currentMembership.id)}
-            />
+        {activeTab === "discounts" && currentMembership && (
+          <MembershipDiscountCodes membershipId={currentMembership.id} />
+        )}
+        {activeTab === "pages" && currentMembership && (
+          <MembershipPagesPanel membershipId={currentMembership.id} />
+        )}
+        {activeTab === "checkout_page" && currentMembership && (
+          <div className="max-w-3xl mx-auto space-y-4">
+            <div className="rounded-lg border p-4 text-sm text-muted-foreground">
+              Buyers check out at{" "}
+              <a className="underline" href={`/checkout/membership/${currentMembership.id}`} target="_blank" rel="noopener noreferrer">
+                /checkout/membership/{currentMembership.id}
+              </a>
+              . The sales page's Join buttons link there.
+            </div>
+            <CheckoutTermsOverrideCard contentType="membership" contentId={currentMembership.id} />
           </div>
+        )}
+        {activeTab === "stripe" && currentMembership && (
+          <MembershipStripeSync membershipId={currentMembership.id} />
         )}
         {activeTab === "embed" && currentMembership && (
           <div className="max-w-2xl space-y-2">

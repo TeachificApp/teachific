@@ -151,6 +151,7 @@ import { lmsAdminRouter } from "./routers/lmsAdminRouter";
 import { lmsPublicRouter, lmsLearnerRouter, lmsGroupRouter } from "./routers/lmsRouter";
 import { lmsEnrollmentAdminRouter } from "./routers/lmsEnrollmentAdminRouter";
 import { lmsCheckoutPublicRouter, lmsCheckoutLearnerRouter, lmsCheckoutAdminRouter } from "./routers/lmsCheckoutRouter";
+import { checkoutTermsRouter } from "./routers/checkoutTermsRouter";
 import { mediaRepoRouter } from "./routers/mediaRepoRouter";
 import { platformImportRouter } from "./routers/platformImportRouter";
 import { blockTemplatesRouter } from "./routers/blockTemplatesRouter";
@@ -179,6 +180,7 @@ import { formBuilderRouter } from "./routers/formBuilderRouter";
 import { sitePagesAdminRouter, sitePagesPublicRouter } from "./routers/sitePagesRouter";
 import { siteSettingsRouter } from "./routers/siteSettingsRouter";
 import { adminNotificationsRouter } from "./routers/adminNotificationsRouter";
+import { membershipExtrasRouter } from "./routers/membershipExtrasRouter";
 import { widgetAdminRouter } from "./routers/widgetAdminRouter";
 import { adminUserRouter } from "./routers/adminUserRouter";
 import { cmeActivityFormRouter } from "./routers/cmeActivityFormRouter";
@@ -308,6 +310,7 @@ export const appRouter = router({
   lmsCheckout: lmsCheckoutPublicRouter,
   lmsCheckoutLearner: lmsCheckoutLearnerRouter,
   lmsCheckoutAdmin: lmsCheckoutAdminRouter,
+  checkoutTerms: checkoutTermsRouter,
   mediaRepo: mediaRepoRouter,
   platformImport: platformImportRouter,
   blockTemplates: blockTemplatesRouter,
@@ -517,6 +520,7 @@ export const appRouter = router({
   sitePagesPublic: sitePagesPublicRouter,
   siteSettings: siteSettingsRouter,
   adminNotifications: adminNotificationsRouter,
+  membershipExtras: membershipExtrasRouter,
   widgetAdmin: widgetAdminRouter,
   quizBank: quizBankRouter,
   quiz: quizRouter,

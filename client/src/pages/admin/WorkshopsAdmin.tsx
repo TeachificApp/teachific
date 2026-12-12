@@ -6,6 +6,7 @@
  * Tabs: Settings | Instances | Resources | Curriculum | Landing Page | Enrollments
  */
 import { useState, useEffect } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { trpc } from "@/lib/trpc";
 import WorkshopsPage from "@/pages/products/WorkshopsPage";
 import { Button } from "@/components/ui/button";
@@ -718,6 +719,7 @@ function WorkshopEditor({ workshopId, onBack, onTypeChangedFromWorkshop }: { wor
             </CardContent>
           </Card>
 
+          <CheckoutTermsOverrideCard contentType="workshop" contentId={workshopId} />
           {/* ── Checkout Terms Override ─────────────────────────────── */}
           <Card>
             <CardHeader>

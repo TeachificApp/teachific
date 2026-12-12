@@ -24,6 +24,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
+import { sanitize } from "@/lib/sanitize";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Shield, Lock, Star, Check, Award, RefreshCw, Zap,
   ChevronRight, AlertCircle, CheckCircle2, Loader2,
@@ -198,6 +200,7 @@ export default function HostedCheckoutPage() {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [promoCode, setPromoCode] = useState("");
   const [isRedirecting, setIsRedirecting] = useState(false);
+  const [policyDialog, setPolicyDialog] = useState<"terms" | "privacy" | null>(null);
 
   const validContentType = CONTENT_TYPES.includes(contentType);
 
@@ -222,7 +225,7 @@ export default function HostedCheckoutPage() {
     },
   });
 
-  // Pre-select the price named in ?option= (e.g. a team tier link), else the first regular one
+  // Pre-select the price named in ?option= (sales page hand-off or a team tier link), else the first regular one
   useEffect(() => {
     const options = (data?.pricingOptions ?? []) as any[];
     if (!options.length || selectedOptionId) return;
@@ -237,6 +240,7 @@ export default function HostedCheckoutPage() {
   const content = data?.content;
   const org = data?.org;
   const checkoutConfig = data?.checkoutConfig;
+  const checkoutTerms = data?.checkoutTerms;
   // Team (per-seat) tiers only appear when the buyer arrives on a team checkout link.
   const requestedOptionId = useMemo(() => {
     const value = Number(new URLSearchParams(window.location.search).get("option"));
@@ -310,7 +314,8 @@ export default function HostedCheckoutPage() {
     ? ((checkoutConfig?.trustBadges as any)?.badges ?? []).filter((b: any) => b.enabled)
     : [];
 
-  const canSubmit = !enrollmentClosed && termsAccepted && !isRedirecting && !createSession.isPending;
+  const termsRequired = checkoutTerms?.required === true;
+  const canSubmit = !enrollmentClosed && (!termsRequired || termsAccepted) && !isRedirecting && !createSession.isPending;
 
   const handleCheckout = () => {
     if (enrollmentClosed) {
@@ -321,7 +326,7 @@ export default function HostedCheckoutPage() {
       window.location.href = getLoginUrl(window.location.pathname);
       return;
     }
-    if (!termsAccepted) {
+    if (termsRequired && !termsAccepted) {
       toast.error("Please accept the terms to continue");
       return;
     }
@@ -333,6 +338,7 @@ export default function HostedCheckoutPage() {
       promoCode: promoCode.trim() || undefined,
       seatCount: isTeamTier ? seatCount : undefined,
       selectedBumpIds: selectedBumpIds.size > 0 ? Array.from(selectedBumpIds) : undefined,
+      termsAccepted: termsRequired ? termsAccepted : undefined,
     });
   };
 
@@ -636,50 +642,46 @@ export default function HostedCheckoutPage() {
               </div>
             )}
 
-            {/* Terms — 3-tier: course > org > platform */}
-            <div className="flex items-start gap-2.5">
-              <Checkbox
-                id="terms"
-                checked={termsAccepted}
-                onCheckedChange={v => setTermsAccepted(!!v)}
-                className="mt-0.5"
-              />
-              <Label htmlFor="terms" className="text-xs text-muted-foreground leading-relaxed cursor-pointer">
-                {(org as any)?.purchaseTermsAgreement ? (
-                  <span className="[&_a]:underline [&_a]:hover:text-foreground">
-                    {/* The server resolves content terms before organization and platform defaults. */}
-                    <span dangerouslySetInnerHTML={{ __html: (org as any).purchaseTermsAgreement }} />{" "}
-                    {(org as any)?.purchaseTermsLink1Url && (
-                      <a href={(org as any).purchaseTermsLink1Url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-                        {(org as any).purchaseTermsLink1Label || "Terms"}
-                      </a>
-                    )}
-                    {(org as any)?.purchaseTermsLink1Url && (org as any)?.purchaseTermsLink2Url && " and "}
-                    {(org as any)?.purchaseTermsLink2Url && (
-                      <a href={(org as any).purchaseTermsLink2Url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-                        {(org as any).purchaseTermsLink2Label || "Privacy Policy"}
-                      </a>
-                    )}
-                    {!(org as any)?.purchaseTermsLink1Url && !((org as any)?.purchaseTermsLink2Url) ? null : "."}
-                  </span>
-                ) : (
-                  <>
-                    I agree to the{" "}
-                    {org?.termsUrl ? (
-                      <a href={org.termsUrl} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-                        Terms of Service
-                      </a>
-                    ) : "Terms of Service"}{" "}
-                    and{" "}
-                    {org?.privacyUrl ? (
-                      <a href={org.privacyUrl} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-                        Privacy Policy
-                      </a>
-                    ) : "Privacy Policy"}.
-                  </>
+            {/* Terms — item override → school settings → platform fallback (resolved on the server) */}
+            {checkoutTerms?.required && (
+              <div className="space-y-2">
+                {checkoutTerms.additionalTerms && (
+                  <div className="max-h-40 overflow-y-auto rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap" data-testid="checkout-additional-terms">
+                    {checkoutTerms.additionalTerms}
+                  </div>
                 )}
-              </Label>
-            </div>
+                <div className="flex items-start gap-2.5">
+                  <Checkbox
+                    id="terms"
+                    checked={termsAccepted}
+                    onCheckedChange={v => setTermsAccepted(!!v)}
+                    className="mt-0.5"
+                  />
+                  <Label htmlFor="terms" className="text-xs text-muted-foreground leading-relaxed cursor-pointer">
+                    {checkoutTerms.showPolicies && checkoutTerms.links.length > 0 ? (
+                      <span className="[&_a]:underline [&_a]:hover:text-foreground">
+                        <span dangerouslySetInnerHTML={{ __html: sanitize(checkoutTerms.agreementText) }} />{" "}
+                        {checkoutTerms.links.map((link, i) => (
+                          <span key={i}>
+                            {i > 0 && " and "}
+                            {link.kind === "url" ? (
+                              <a href={link.url ?? "#"} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">{link.label}</a>
+                            ) : (
+                              <button type="button" onClick={(e) => { e.preventDefault(); setPolicyDialog(link.kind === "school_terms" ? "terms" : "privacy"); }} className="underline hover:text-foreground">{link.label}</button>
+                            )}
+                          </span>
+                        ))}
+                        {checkoutTerms.additionalTerms ? ", and the terms above." : "."}
+                      </span>
+                    ) : checkoutTerms.showPolicies ? (
+                      <span>{checkoutTerms.agreementText} terms of this purchase{checkoutTerms.additionalTerms ? ", including the terms above" : ""}.</span>
+                    ) : (
+                      <span>I have read and agree to the terms above.</span>
+                    )}
+                  </Label>
+                </div>
+              </div>
+            )}
 
             {/* Subscription disclosure */}
             {isSubscription && !isFree && (
@@ -754,6 +756,19 @@ export default function HostedCheckoutPage() {
       <div className="py-4 text-center text-muted-foreground">
         <PoweredByCourse360 orgId={org?.id ?? null} />
       </div>
+
+      {/* School's own Terms of Service / Privacy Policy, shown without leaving checkout */}
+      <Dialog open={policyDialog !== null} onOpenChange={open => { if (!open) setPolicyDialog(null); }}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{policyDialog === "privacy" ? "Privacy Policy" : "Terms of Service"}{org?.name ? ` — ${org.name}` : ""}</DialogTitle>
+          </DialogHeader>
+          <div
+            className="prose prose-sm max-w-none dark:prose-invert"
+            dangerouslySetInnerHTML={{ __html: sanitize((policyDialog === "privacy" ? org?.privacyPolicy : org?.termsOfService) ?? "") }}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

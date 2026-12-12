@@ -102,6 +102,8 @@ import AssignmentsPage from "./pages/members/AssignmentsPage";
 
 import MembershipsPage from "./pages/products/MembershipsPage";
 import MembershipEditorPage from "./pages/products/MembershipEditorPage";
+import MembershipPublicPage from "./pages/MembershipPublicPage";
+const MembershipPageBuilder = lazy(() => import("./pages/products/MembershipPageBuilder"));
 import BundlesPage from "./pages/products/BundlesPage";
 import BundleEditorPage from "./pages/products/BundleEditorPage";
 import PhysicalProductsAdmin from "./pages/lms/PhysicalProductsAdmin";
@@ -257,6 +259,7 @@ function BareRouter() {
         <Route path="/products/:slug" component={PublicPhysicalProductSalesPage} />
         <Route path="/downloads/:slug/files" component={DownloadProductPage} />
         <Route path="/downloads/:slug" component={DownloadProductPage} />
+        <Route path="/memberships/:id" component={MembershipPublicPage} />
         <Route path="/shop/:slug" component={DigitalProductSalesPage} />
         <Route path="/checkout/complete" component={CheckoutCompletePage} />
         <Route path="/checkout/:contentType/:slug" component={HostedCheckoutPage} />
@@ -388,6 +391,7 @@ function AdminRouter() {
           <Route path="/lms/webinars/reports" component={WebinarReportsPage} />
           <Route path="/lms/webinars/:id/edit">{() => <WebinarEditorPage />}</Route>
           <Route path="/products/memberships" component={MembershipsPage} />
+          <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
           <Route path="/products/memberships/:id/edit">{() => <MembershipEditorPage />}</Route>
           <Route path="/products/bundles" component={BundlesPage} />
           <Route path="/products/bundles/:id/edit">{() => <BundleEditorPage />}</Route>
@@ -629,7 +633,8 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/lms/webinars">{() => <DashboardLayout><WebinarsPage /></DashboardLayout>}</Route>
         <Route path="/lms/webinars/:id/edit">{() => <WebinarEditorPage />}</Route>
         <Route path="/products/memberships">{() => <DashboardLayout><MembershipsPage /></DashboardLayout>}</Route>
-        <Route path="/products/memberships/:id/edit">{() => <MembershipEditorPage />}</Route>
+        <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
+          <Route path="/products/memberships/:id/edit">{() => <MembershipEditorPage />}</Route>
         <Route path="/products/bundles">{() => <DashboardLayout><BundlesPage /></DashboardLayout>}</Route>
         <Route path="/lms/cme">{() => <CmeManagementPage />}</Route>
         <Route path="/lms/forms">{() => <DashboardLayout><FormsPage /></DashboardLayout>}</Route>
@@ -789,6 +794,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/products/:slug" component={PublicPhysicalProductSalesPage} />
         <Route path="/downloads/:slug/files" component={DownloadProductPage} />
         <Route path="/downloads/:slug" component={DownloadProductPage} />
+        <Route path="/memberships/:id" component={MembershipPublicPage} />
         <Route path="/shop/:slug" component={DigitalProductSalesPage} />
         <Route path="/checkout/complete" component={CheckoutCompletePage} />
         <Route path="/forms/:orgSlug/:slug" component={FormPlayerPage} />
@@ -796,6 +802,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/quiz/:shareToken" component={PublicQuizPlayerPage} />
         <Route path="/p/:slug" component={PublicPagePage} />
         <Route path="/funnel/:funnelSlug/:pageSlug" component={PublicFunnelPage} />
+        <Route path="/policies/:orgSlug" component={OrgPoliciesPage} />
         <Route path="/policies" component={OrgPoliciesPage} />
         <Route path="/terms" component={OrgPoliciesPage} />
         <Route path="/privacy" component={OrgPoliciesPage} />
@@ -829,7 +836,8 @@ function FullScreenEditorRouter() {
       <Route path="/admin/downloads/new">{() => <DigitalProductEditorPage />}</Route>
       <Route path="/admin/downloads/:id">{() => <DigitalProductEditorPage />}</Route>
       <Route path="/lms/webinars/:id/edit">{() => <WebinarEditorPage />}</Route>
-      <Route path="/products/memberships/:id/edit">{() => <MembershipEditorPage />}</Route>
+      <Route path="/products/memberships/:id/page-builder">{() => <Suspense fallback={null}><MembershipPageBuilder /></Suspense>}</Route>
+          <Route path="/products/memberships/:id/edit">{() => <MembershipEditorPage />}</Route>
       <Route path="/create-organization" component={CreateOrganizationPage} />
       <Route path="/link-organization" component={LinkOrganizationPage} />
       <Route path="/org-link/accept" component={LinkOrganizationPage} />

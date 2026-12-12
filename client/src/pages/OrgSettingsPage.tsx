@@ -1724,6 +1724,25 @@ function SitePoliciesTab({ orgId }: { orgId?: number }) {
     }
   }, [legalDocs, initialized]);
 
+  const { data: schoolTerms } = trpc.checkoutTerms.getSchoolSettings.useQuery(
+    { orgId: orgId! },
+    { enabled: !!orgId }
+  );
+  const [downloadTerms, setDownloadTerms] = useState("");
+  const [productTerms, setProductTerms] = useState("");
+  const [extraTermsInitialized, setExtraTermsInitialized] = useState(false);
+  useEffect(() => {
+    if (schoolTerms && !extraTermsInitialized) {
+      setDownloadTerms(schoolTerms.downloadTerms ?? "");
+      setProductTerms(schoolTerms.productTerms ?? "");
+      setExtraTermsInitialized(true);
+    }
+  }, [schoolTerms, extraTermsInitialized]);
+  const saveSchoolTerms = trpc.checkoutTerms.saveSchoolSettings.useMutation({
+    onSuccess: () => utils.checkoutTerms.getSchoolSettings.invalidate({ orgId: orgId! }),
+    onError: (e) => toast.error(e.message),
+  });
+
   const updateLegalDocs = trpc.orgs.updateLegalDocs.useMutation({
     onSuccess: () => {
       toast.success("Site policies saved");
@@ -1745,15 +1764,17 @@ function SitePoliciesTab({ orgId }: { orgId?: number }) {
         <CardHeader>
           <CardTitle>Site Policies</CardTitle>
           <CardDescription>
-            Set your Terms of Service and Privacy Policy. When enabled, learners must agree before completing a purchase.
+            Write your school's own Terms of Service and Privacy Policy, and choose whether buyers see them before checkout.
+            Any course, download or product can override this in its own settings.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between p-4 border rounded-lg">
             <div>
-              <p className="font-medium text-sm">Require agreement at checkout</p>
+              <p className="font-medium text-sm">Show terms before checkout</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Learners must check a box agreeing to your policies before purchasing a course or membership.
+                Buyers must tick a box agreeing to your Terms of Service and Privacy Policy before they pay.
+                The links open the policies you write below; the sentence and link text can be changed under Payments.
               </p>
             </div>
             <Switch checked={requireAgreement} onCheckedChange={setRequireAgreement} />
@@ -1766,7 +1787,7 @@ function SitePoliciesTab({ orgId }: { orgId?: number }) {
           <CardTitle className="flex items-center gap-2">
             <FileText className="h-4 w-4" /> Terms of Service
           </CardTitle>
-          <CardDescription>Displayed to learners at checkout when agreement is required.</CardDescription>
+          <CardDescription>Opens from the Terms of Service link at checkout and on your school's /policies page.</CardDescription>
         </CardHeader>
         <CardContent>
           <RichTextEditor
@@ -1783,7 +1804,7 @@ function SitePoliciesTab({ orgId }: { orgId?: number }) {
           <CardTitle className="flex items-center gap-2">
             <FileText className="h-4 w-4" /> Privacy Policy
           </CardTitle>
-          <CardDescription>Displayed alongside Terms of Service at checkout.</CardDescription>
+          <CardDescription>Opens from the Privacy Policy link at checkout and on your school's /policies page.</CardDescription>
         </CardHeader>
         <CardContent>
           <RichTextEditor
@@ -1792,6 +1813,41 @@ function SitePoliciesTab({ orgId }: { orgId?: number }) {
             placeholder="Enter your Privacy Policy here..."
             minHeight={300}
           />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <FileText className="h-4 w-4" /> Additional Terms for Downloads and Products
+          </CardTitle>
+          <CardDescription>
+            Extra terms buyers must accept before checkout, such as a license for digital downloads or shipping and
+            return terms for products. They are shown even when the switch above is off. Leave blank for none;
+            each download or product can replace or remove them in its own settings.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label className="text-sm">Digital downloads</Label>
+            <Textarea
+              value={downloadTerms}
+              onChange={(e) => setDownloadTerms(e.target.value)}
+              placeholder="e.g. Downloads are licensed for personal use only and may not be shared or resold. All download sales are final."
+              rows={4}
+              maxLength={5000}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-sm">Products (physical products, bundles and memberships)</Label>
+            <Textarea
+              value={productTerms}
+              onChange={(e) => setProductTerms(e.target.value)}
+              placeholder="e.g. Physical items ship within 5 business days. Returns are accepted within 30 days of delivery."
+              rows={4}
+              maxLength={5000}
+            />
+          </div>
         </CardContent>
       </Card>
 
@@ -1833,8 +1889,13 @@ function SitePoliciesTab({ orgId }: { orgId?: number }) {
       </Card>
             <div className="flex justify-end">
         <Button
-          onClick={() => updateLegalDocs.mutate({ orgId: orgId!, termsOfService: termsHtml, privacyPolicy: privacyHtml, requireTermsAgreement: requireAgreement, footerLinks: JSON.stringify(footerLinks) })}
-          disabled={updateLegalDocs.isPending}
+          onClick={async () => {
+            try {
+              await saveSchoolTerms.mutateAsync({ orgId: orgId!, downloadTerms, productTerms });
+            } catch { return; }
+            updateLegalDocs.mutate({ orgId: orgId!, termsOfService: termsHtml, privacyPolicy: privacyHtml, requireTermsAgreement: requireAgreement, footerLinks: JSON.stringify(footerLinks) });
+          }}
+          disabled={updateLegalDocs.isPending || saveSchoolTerms.isPending}
           className="gap-2"
         >
           {updateLegalDocs.isPending ? "Saving..." : <><Check className="h-4 w-4" /> Save Policies</>}

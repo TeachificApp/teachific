@@ -1,5 +1,7 @@
 import { getStripeClient } from "../lib/stripeClient";
 import { TRPCError } from "@trpc/server";
+import { resolveCheckoutTermsForItem } from "../lib/checkoutTermsSettings";
+import { CHECKOUT_TERMS_REQUIRED_MESSAGE } from "../../shared/checkoutTerms";
 import { z } from "zod";
 import { and, desc, eq, sql, asc } from "drizzle-orm";
 import { protectedProcedure, publicProcedure, router } from "../_core/trpc";
@@ -370,6 +372,7 @@ export const productsLearnerRouter = router({
       productId: z.number(),
       pricingOptionId: z.number().optional(),
       promoCode: z.string().optional(),
+      termsAccepted: z.boolean().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const userId = ctx.user?.id ?? 0;
@@ -382,6 +385,12 @@ export const productsLearnerRouter = router({
       if (product.status !== "published") throw new TRPCError({ code: "FORBIDDEN", message: "This product is not available." });
       if (product.checkoutMode !== "native") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "This product uses an external checkout. Use the Shopify or external URL instead." });
+      }
+      if (product.orgId != null) {
+        const checkoutTerms = await resolveCheckoutTermsForItem(db, "physical_product", product.id, product.orgId);
+        if (checkoutTerms.required && input.termsAccepted !== true) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: CHECKOUT_TERMS_REQUIRED_MESSAGE });
+        }
       }
       const [organization] = await db.select({
         slug: organizations.slug,
