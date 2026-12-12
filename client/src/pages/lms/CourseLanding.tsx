@@ -1,4 +1,5 @@
 import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
+import { CHECKOUT_TERMS_REQUIRED_MESSAGE } from "@shared/checkoutTerms";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
 import { normalizeAuthoredHtmlLinks } from "@/lib/course360AuthoredHtmlLinks";
 /**
@@ -1082,7 +1083,14 @@ export default function CourseLanding() {
       }
       if (data.checkoutUrl) window.location.assign(data.checkoutUrl);
     },
-    onError: (e) => toast.error(`Checkout failed: ${e.message}`),
+    onError: (e, vars) => {
+      // The school asks buyers to accept its terms first: continue on the checkout page, which shows them.
+      if (e.message === CHECKOUT_TERMS_REQUIRED_MESSAGE) {
+        navigate(`/checkout/course/${encodeURIComponent(slug!)}${vars.pricingOptionId ? `?option=${vars.pricingOptionId}` : ""}`);
+        return;
+      }
+      toast.error(`Checkout failed: ${e.message}`);
+    },
   });
   const registerFreePreview = trpc.lms.registerFreePreview.useMutation();
   const enrollFreePreviewMut = trpc.lmsLearner.enrollFreePreview.useMutation({

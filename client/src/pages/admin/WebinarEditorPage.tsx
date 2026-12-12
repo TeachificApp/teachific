@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useOrgScope } from "@/hooks/useOrgScope";
@@ -500,6 +501,7 @@ export default function WebinarEditorPage() {
               </div>
             </div>
 
+            <CheckoutTermsOverrideCard contentType="webinar" contentId={webinarId} />
             {/* ── Checkout Terms Override ─────────────────────────────── */}
             <div className="border border-border rounded-lg p-4 space-y-4 bg-muted/20">
               <div>

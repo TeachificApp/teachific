@@ -150,6 +150,7 @@ import { lmsAdminRouter } from "./routers/lmsAdminRouter";
 import { lmsPublicRouter, lmsLearnerRouter, lmsGroupRouter } from "./routers/lmsRouter";
 import { lmsEnrollmentAdminRouter } from "./routers/lmsEnrollmentAdminRouter";
 import { lmsCheckoutPublicRouter, lmsCheckoutLearnerRouter, lmsCheckoutAdminRouter } from "./routers/lmsCheckoutRouter";
+import { checkoutTermsRouter } from "./routers/checkoutTermsRouter";
 import { mediaRepoRouter } from "./routers/mediaRepoRouter";
 import { platformImportRouter } from "./routers/platformImportRouter";
 import { blockTemplatesRouter } from "./routers/blockTemplatesRouter";
@@ -307,6 +308,7 @@ export const appRouter = router({
   lmsCheckout: lmsCheckoutPublicRouter,
   lmsCheckoutLearner: lmsCheckoutLearnerRouter,
   lmsCheckoutAdmin: lmsCheckoutAdminRouter,
+  checkoutTerms: checkoutTermsRouter,
   mediaRepo: mediaRepoRouter,
   platformImport: platformImportRouter,
   blockTemplates: blockTemplatesRouter,

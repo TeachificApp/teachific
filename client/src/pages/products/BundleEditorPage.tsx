@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -344,7 +345,8 @@ export default function BundleEditorPage() {
         {/* ── Checkout Page Tab ── */}
         <TabsContent value="checkout_page">
           {orgId && (
-          <div className="max-w-3xl mx-auto">
+          <div className="max-w-3xl mx-auto space-y-4">
+            <CheckoutTermsOverrideCard contentType="bundle" contentId={bundle.id} />
             <CheckoutPageEditor
               contentType="bundle"
               contentId={bundle.id}
