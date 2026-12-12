@@ -9,8 +9,15 @@
  *  - Live order summary (base + bumps + seat multiplier)
  *  - Promo code input
  *  - Stripe redirect or free-access grant
+ *  - ?embed=1 (in-page checkout block): no page chrome, reports its height to
+ *    the parent page, and pays with Stripe's embedded form inside the frame
  */
 import { useState, useEffect, useMemo } from "react";
+import { loadStripe } from "@stripe/stripe-js";
+import { EmbeddedCheckoutProvider, EmbeddedCheckout } from "@stripe/react-stripe-js";
+import {
+  IN_PAGE_CHECKOUT_HEIGHT_MESSAGE, isInPageCheckoutEmbed, isFramed, navigateTop, parentPagePath,
+} from "@/lib/inPageCheckout";
 import { useParams, useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/hooks/useAuth";
@@ -200,6 +207,30 @@ export default function HostedCheckoutPage() {
   const [promoCode, setPromoCode] = useState("");
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [policyDialog, setPolicyDialog] = useState<"terms" | "privacy" | null>(null);
+  const isEmbed = useMemo(() => isInPageCheckoutEmbed(), []);
+  const [embeddedSession, setEmbeddedSession] = useState<{ clientSecret: string; publishableKey: string; stripeAccount: string | null } | null>(null);
+  const embeddedStripe = useMemo(
+    () => embeddedSession ? loadStripe(embeddedSession.publishableKey, embeddedSession.stripeAccount ? { stripeAccount: embeddedSession.stripeAccount } : undefined) : null,
+    [embeddedSession],
+  );
+
+  // In-page checkout: full-page moves (sign in, open course) leave the frame.
+  const go = (url: string) => (isEmbed && isFramed() ? navigateTop(url) : navigate(url));
+  const loginUrl = () => getLoginUrl(isEmbed ? (parentPagePath() ?? window.location.pathname) : window.location.pathname);
+
+  // In-page checkout: report our height so the frame on the parent page fits the form.
+  useEffect(() => {
+    if (!isEmbed || !isFramed()) return;
+    const post = () => {
+      const height = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight);
+      window.parent.postMessage({ type: IN_PAGE_CHECKOUT_HEIGHT_MESSAGE, height }, "*");
+    };
+    post();
+    const observer = new ResizeObserver(post);
+    observer.observe(document.body);
+    const timer = window.setInterval(post, 1000);
+    return () => { observer.disconnect(); window.clearInterval(timer); };
+  }, [isEmbed]);
 
   const validContentType = CONTENT_TYPES.includes(contentType);
 
@@ -212,10 +243,15 @@ export default function HostedCheckoutPage() {
     onSuccess: (result) => {
       if (result.type === "free") {
         toast.success("Access granted!");
-        navigate(result.contentType === "course" ? `/courses/${result.slug}/player` : "/dashboard");
+        go(result.contentType === "course" ? `/courses/${result.slug}/player` : "/dashboard");
+      } else if (result.type === "embedded") {
+        setEmbeddedSession({ clientSecret: result.clientSecret, publishableKey: result.publishableKey, stripeAccount: result.stripeAccount });
       } else if (result.type === "redirect") {
         setIsRedirecting(true);
-        window.location.href = result.checkoutUrl;
+        // Stripe's hosted page can't be framed: in-page checkout without an
+        // embeddable key falls back to opening it in the whole tab.
+        if (isEmbed && isFramed()) navigateTop(result.checkoutUrl);
+        else window.location.href = result.checkoutUrl;
       }
     },
     onError: (e) => {
@@ -313,7 +349,7 @@ export default function HostedCheckoutPage() {
       return;
     }
     if (!user) {
-      window.location.href = getLoginUrl(window.location.pathname);
+      go(loginUrl());
       return;
     }
     if (termsRequired && !termsAccepted) {
@@ -329,6 +365,7 @@ export default function HostedCheckoutPage() {
       seatCount: isTeamTier ? seatCount : undefined,
       selectedBumpIds: selectedBumpIds.size > 0 ? Array.from(selectedBumpIds) : undefined,
       termsAccepted: termsRequired ? termsAccepted : undefined,
+      embedded: isEmbed || undefined,
     });
   };
 
@@ -344,7 +381,7 @@ export default function HostedCheckoutPage() {
 
   if (!validContentType) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className={`${isEmbed ? "py-16" : "min-h-screen"} flex items-center justify-center bg-background`}>
         <div className="text-center space-y-3">
           <AlertCircle className="w-12 h-12 text-destructive mx-auto" />
           <h2 className="text-xl font-semibold">Invalid Content Type</h2>
@@ -355,7 +392,7 @@ export default function HostedCheckoutPage() {
 
   if (isLoading || authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className={`${isEmbed ? "py-16" : "min-h-screen"} flex items-center justify-center bg-background`}>
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
@@ -363,7 +400,7 @@ export default function HostedCheckoutPage() {
 
   if (error || !content) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className={`${isEmbed ? "py-16" : "min-h-screen"} flex items-center justify-center bg-background`}>
         <div className="text-center space-y-3">
           <AlertCircle className="w-12 h-12 text-destructive mx-auto" />
           <h2 className="text-xl font-semibold">Content Not Found</h2>
@@ -375,14 +412,14 @@ export default function HostedCheckoutPage() {
 
   if (hasAccess) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className={`${isEmbed ? "py-16" : "min-h-screen"} flex items-center justify-center bg-background`}>
         <div className="text-center space-y-4 max-w-sm px-4">
           <CheckCircle2 className="w-14 h-14 text-green-500 mx-auto" />
           <h2 className="text-2xl font-bold">You already have access!</h2>
           <p className="text-muted-foreground">You already have access to <strong>{content.title}</strong>.</p>
           {contentType === "course" && (
             <Button style={{ backgroundColor: primaryColor }} className="text-white w-full"
-              onClick={() => navigate(`/courses/${slug}/player`)}>
+              onClick={() => go(`/courses/${slug}/player`)}>
               Go to Course
             </Button>
           )}
@@ -393,8 +430,29 @@ export default function HostedCheckoutPage() {
 
   // ── Main layout ───────────────────────────────────────────────────────────
 
+  if (embeddedSession && embeddedStripe) {
+    return (
+      <div className={isEmbed ? "" : "min-h-screen"} style={{ backgroundColor: bgColor }}>
+        <div className="max-w-3xl mx-auto px-4 py-6 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs text-muted-foreground">{org?.name}</p>
+              <p className="font-semibold truncate">{content.title}</p>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => setEmbeddedSession(null)}>Change order</Button>
+          </div>
+          <div className="rounded-xl overflow-hidden bg-white" data-testid="embedded-stripe-checkout">
+            <EmbeddedCheckoutProvider stripe={embeddedStripe} options={{ clientSecret: embeddedSession.clientSecret }}>
+              <EmbeddedCheckout />
+            </EmbeddedCheckoutProvider>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen" style={{ backgroundColor: bgColor }}>
+    <div className={isEmbed ? "" : "min-h-screen"} style={{ backgroundColor: bgColor }}>
 
       {/* Header banner */}
       {(checkoutConfig?.header as any)?.enabled && (
@@ -692,6 +750,19 @@ export default function HostedCheckoutPage() {
                 <p className="font-semibold text-amber-900">Enrollment is closed</p>
                 <p className="mt-1 text-sm text-amber-800">New enrollments are not available for this item at this time.</p>
               </div>
+            ) : !user && isEmbed ? (
+              <div className="space-y-2">
+                <Button
+                  className="w-full h-12 text-base font-semibold text-white"
+                  style={{ backgroundColor: primaryColor }}
+                  onClick={() => go(loginUrl())}
+                >
+                  Sign in to buy <ChevronRight className="w-4 h-4 ml-1.5" />
+                </Button>
+                <p className="text-xs text-center text-muted-foreground">
+                  New here? You can create an account on the next screen. You'll come right back to this page.
+                </p>
+              </div>
             ) : !user ? (
               <div className="space-y-3">
                 <EnrollmentGate
@@ -708,7 +779,7 @@ export default function HostedCheckoutPage() {
                   <button
                     className="underline font-medium"
                     style={{ color: primaryColor }}
-                    onClick={() => window.location.href = getLoginUrl(window.location.pathname)}
+                    onClick={() => go(loginUrl())}
                   >
                     Sign in
                   </button>

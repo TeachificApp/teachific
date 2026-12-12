@@ -217,6 +217,7 @@ import Course360AppBillingPage from "./pages/Course360AppBillingPage";
 
 import ThankYouPage from "./pages/ThankYouPage";
 import HostedCheckoutPage from "./pages/lms/HostedCheckoutPage";
+import { LiveCheckoutScope } from "./components/LiveCheckoutScope";
 import CheckoutCompletePage from "./pages/lms/CheckoutCompletePage";
 import LoginPage from "./pages/auth/LoginPage";
 import RegisterPage from "./pages/auth/RegisterPage";
@@ -238,6 +239,7 @@ function BareRouter() {
   const [privateToolPath] = useLocation();
   return (
     <Course360PrivateToolRoute pathname={privateToolPath}>
+      <LiveCheckoutScope>
       <Switch>
         <Route path="/embed/:id" component={EmbedPage} />
         <Route path="/widget/:token" component={WidgetRenderer} />
@@ -333,6 +335,7 @@ function BareRouter() {
         <Route path="/school/:orgSlug/quiz/:shareToken" component={PublicQuizPlayerPage} />
         <Route path="/quiz/:shareToken" component={PublicQuizPlayerPage} />
       </Switch>
+      </LiveCheckoutScope>
     </Course360PrivateToolRoute>
   );
 }
@@ -593,6 +596,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
   }
 
   return (
+      <LiveCheckoutScope>
       <Switch>
         {/* Auth works on subdomains */}
         <Route path="/login" component={LoginPage} />
@@ -791,6 +795,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         <Route path="/downloads/:slug" component={DownloadProductPage} />
         <Route path="/shop/:slug" component={DigitalProductSalesPage} />
         <Route path="/checkout/complete" component={CheckoutCompletePage} />
+        <Route path="/checkout/:contentType/:slug" component={HostedCheckoutPage} />
         <Route path="/forms/:orgSlug/:slug" component={FormPlayerPage} />
         <Route path="/forms/:slug" component={FormPlayerPage} />
         <Route path="/quiz/:shareToken" component={PublicQuizPlayerPage} />
@@ -809,6 +814,7 @@ function SubdomainSchoolRouter({ subdomain }: { subdomain: string }) {
         {/* Default: show landing page if published, otherwise fall back to SchoolPage */}
         <Route>{() => <OrgLandingPage subdomainOrg={schoolSubdomain} fallback={<SchoolPage subdomainOrg={schoolSubdomain} />} />}</Route>
       </Switch>
+      </LiveCheckoutScope>
   );
 }
 
@@ -897,6 +903,7 @@ function Router() {
     path.startsWith("/webinar/") ||
     path.startsWith("/shop/") ||
     path.startsWith("/downloads/") ||
+    path.startsWith("/checkout/") ||
     path.startsWith("/forms/") ||
     // window.location.pathname omits the query string. Nested auth routes such
     // as /magic-link/verify must remain outside DashboardLayout so they can

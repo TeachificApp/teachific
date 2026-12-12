@@ -36,6 +36,7 @@ import {
   Type, Image, Square, Minus, AlignLeft, Quote, Users, Mail,
   Monitor, Smartphone, ChevronDown, ChevronUp, Check, RefreshCw,
   Copy, Heading1, Heading2, LayoutTemplate, X, UserCircle, GripVertical,
+  ShoppingCart,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
@@ -59,7 +60,7 @@ import {
 } from "@shared/emailCampaignSchedule";
 
 // ─── Block types ──────────────────────────────────────────────────────────────
-type BlockType = "heading1" | "heading2" | "text" | "image" | "button" | "divider" | "spacer" | "quote" | "html" | "lead_capture";
+type BlockType = "heading1" | "heading2" | "text" | "image" | "button" | "divider" | "spacer" | "quote" | "html" | "lead_capture" | "in_page_checkout";
 
 interface Block {
   id: string;
@@ -95,6 +96,12 @@ interface Block {
   leadCaptureButtonTextColor?: string;
   leadCaptureListId?: number | null;
   leadCaptureShowName?: boolean;
+  // in_page_checkout-specific (email can't run a checkout form, so it links to the school's checkout page)
+  checkoutContentType?: string;
+  checkoutSlug?: string;
+  checkoutUrl?: string;
+  checkoutItemTitle?: string;
+  checkoutItemPrice?: number;
 }
 
 const BLOCK_CATALOG: { type: BlockType; icon: React.ReactNode; label: string }[] = [
@@ -108,6 +115,7 @@ const BLOCK_CATALOG: { type: BlockType; icon: React.ReactNode; label: string }[]
   { type: "divider", icon: <Minus className="w-4 h-4" />, label: "Divider" },
   { type: "spacer", icon: <Type className="w-4 h-4" />, label: "Spacer" },
   { type: "html", icon: <AlignLeft className="w-4 h-4" />, label: "Raw HTML" },
+  { type: "in_page_checkout", icon: <ShoppingCart className="w-4 h-4" />, label: "Checkout" },
 ];
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
@@ -124,9 +132,14 @@ function defaultBlock(type: BlockType): Block {
     case "divider": return { ...base, content: "" };
     case "spacer": return { ...base, content: "", spacerHeight: 24 };
     case "html": return { ...base, content: "<p>Custom HTML here</p>" };
+    case "in_page_checkout": return { ...base, content: "Buy now", buttonColor: "#189aa1", buttonTextColor: "#ffffff", align: "center", checkoutContentType: "", checkoutSlug: "", checkoutUrl: "", checkoutItemTitle: "" };
     case "lead_capture": return { ...base, content: "", leadCaptureTitle: "Stay in the loop", leadCapturePlaceholder: "Enter your email", leadCaptureButtonText: "Subscribe", leadCaptureButtonColor: "#189aa1", leadCaptureButtonTextColor: "#ffffff", leadCaptureShowName: false, leadCaptureListId: null, align: "center" };
     default: return base;
   }
+}
+
+function escapeEmailHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 // ─── Block → HTML renderer ────────────────────────────────────────────────────
@@ -177,6 +190,18 @@ function blockToHtml(block: Block): string {
       const btnSize = block.fontSize || 15;
       const btnBr = block.borderRadius ?? 8;
       return `<table width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;"><tr><td align="${align}"><a href="${block.buttonUrl || "#"}" style="display:inline-block;background:${btnBg};color:${btnText};text-decoration:none;padding:14px 28px;border-radius:${btnBr}px;font-weight:700;font-size:${btnSize}px;">${block.content}</a></td></tr></table>`;
+    }
+    case "in_page_checkout": {
+      // Email clients can't run a checkout form: show the item with a button
+      // that opens the school's checkout page (paid → Stripe, free → free access).
+      const btnBg = block.buttonColor || "#189aa1";
+      const btnText = block.buttonTextColor || "#ffffff";
+      const btnBr = block.borderRadius ?? 8;
+      const bg = block.bgColor || "#f0fbfc";
+      const title = escapeEmailHtml(block.checkoutItemTitle || "");
+      const price = typeof block.checkoutItemPrice === "number" ? (block.checkoutItemPrice > 0 ? `$${block.checkoutItemPrice.toFixed(2)}` : "Free") : "";
+      const href = escapeEmailHtml(block.checkoutUrl || "#");
+      return `<table width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;"><tr><td align="${align}"><table cellpadding="0" cellspacing="0" style="background:${bg};border-radius:${btnBr}px;padding:24px;max-width:480px;width:100%;"><tr><td style="text-align:${align};">${title ? `<p style="margin:0 0 4px;font-size:18px;font-weight:700;color:#0e1e2e;">${title}</p>` : ""}${price ? `<p style="margin:0 0 16px;font-size:15px;color:#475569;">${price}</p>` : ""}<a href="${href}" style="display:inline-block;background:${btnBg};color:${btnText};text-decoration:none;padding:14px 28px;border-radius:${btnBr}px;font-weight:700;font-size:${block.fontSize || 15}px;">${escapeEmailHtml(block.content || "Buy now")}</a></td></tr></table></td></tr></table>`;
     }
     case "image":
       return block.content ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;"><tr><td align="${align}"><img src="${block.content}" alt="${block.imageAlt || ""}" width="${block.imageWidth || "100%"}" style="max-width:100%;border-radius:${block.borderRadius ?? 8}px;display:block;" /></td></tr></table>` : "";
@@ -373,7 +398,13 @@ function SortableEmailBlock({
             <span className="text-gray-400">{block.leadCaptureListId ? `→ List #${block.leadCaptureListId}` : "(no list)"}</span>
           </div>
         )}
-        {!["divider", "spacer", "image", "button", "lead_capture"].includes(block.type) && (
+        {block.type === "in_page_checkout" && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="inline-block px-3 py-1 rounded font-bold text-white" style={{ background: block.buttonColor || "#189aa1" }}>{block.content || "Buy now"}</span>
+            <span className={block.checkoutUrl ? "text-gray-500" : "text-amber-600"}>{block.checkoutItemTitle || "Pick an item to sell"}</span>
+          </div>
+        )}
+        {!["divider", "spacer", "image", "button", "lead_capture", "in_page_checkout"].includes(block.type) && (
           <span className={block.type === "heading1" ? "font-bold text-base" : block.type === "heading2" ? "font-semibold" : ""}>
             {block.content.slice(0, 90) || <span className="italic text-gray-400">(empty {block.type})</span>}
           </span>
@@ -384,6 +415,57 @@ function SortableEmailBlock({
 }
 
 // ─── Block editor component ───────────────────────────────────────────────────
+function EmailCheckoutSettings({ block, onChange }: { block: Block; onChange: (patch: Partial<Block>) => void }) {
+  const { data: items, isLoading } = trpc.lmsCheckoutAdmin.listInPageCheckoutItems.useQuery(undefined, { staleTime: 60_000, retry: false });
+  const value = block.checkoutContentType && block.checkoutSlug ? `${block.checkoutContentType}::${block.checkoutSlug}` : "";
+  return (
+    <>
+      <div className="text-xs text-[#0e4a50] bg-[#f0fbfc] border border-[#189aa1]/30 rounded p-2 leading-relaxed">
+        Email can't hold a live checkout form, so this shows the item with a button that opens your school's checkout page.
+        Paid items go to your Stripe checkout; free items get free access.
+      </div>
+      <div>
+        <label className="text-xs text-gray-500 mb-1 block">Item to sell</label>
+        <select
+          value={value}
+          onChange={(e) => {
+            const item = items?.find((i) => `${i.contentType}::${i.slug}` === e.target.value);
+            onChange(item
+              ? { checkoutContentType: item.contentType, checkoutSlug: item.slug, checkoutUrl: item.url, checkoutItemTitle: item.title, checkoutItemPrice: item.price }
+              : { checkoutContentType: "", checkoutSlug: "", checkoutUrl: "", checkoutItemTitle: "", checkoutItemPrice: undefined });
+          }}
+          className="w-full h-9 text-sm rounded border border-gray-200 px-2 bg-white"
+        >
+          <option value="">{isLoading ? "Loading…" : "Select an item…"}</option>
+          {(items ?? []).map((item) => (
+            <option key={`${item.contentType}::${item.slug}`} value={`${item.contentType}::${item.slug}`}>
+              {item.title} — {item.price > 0 ? `$${item.price.toFixed(2)}` : "Free"}{item.isLive ? "" : " (not published)"}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label className="text-xs text-gray-500 mb-1 block">Button Text</label>
+        <Input value={block.content} onChange={(e) => onChange({ content: e.target.value })} className="text-sm" />
+      </div>
+      <div className="flex gap-2">
+        <div className="flex-1">
+          <label className="text-xs text-gray-500 mb-1 block">Button BG</label>
+          <input type="color" value={block.buttonColor || "#189aa1"} onChange={(e) => onChange({ buttonColor: e.target.value })} className="w-full h-8 rounded border cursor-pointer" />
+        </div>
+        <div className="flex-1">
+          <label className="text-xs text-gray-500 mb-1 block">Button Text</label>
+          <input type="color" value={block.buttonTextColor || "#ffffff"} onChange={(e) => onChange({ buttonTextColor: e.target.value })} className="w-full h-8 rounded border cursor-pointer" />
+        </div>
+        <div className="flex-1">
+          <label className="text-xs text-gray-500 mb-1 block">Card BG</label>
+          <input type="color" value={block.bgColor || "#f0fbfc"} onChange={(e) => onChange({ bgColor: e.target.value })} className="w-full h-8 rounded border cursor-pointer" />
+        </div>
+      </div>
+    </>
+  );
+}
+
 function BlockEditor({ blocks, onChange }: { blocks: Block[]; onChange: (b: Block[]) => void }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeBlock, setActiveBlock] = useState<Block | null>(null);
@@ -594,6 +676,11 @@ function BlockEditor({ blocks, onChange }: { blocks: Block[]; onChange: (b: Bloc
               </>
             )}
 
+            {/* Checkout-specific */}
+            {selected.type === "in_page_checkout" && (
+              <EmailCheckoutSettings block={selected} onChange={(patch) => updateBlock(selected.id, patch)} />
+            )}
+
             {/* Button-specific */}
             {selected.type === "button" && (
               <>
@@ -643,7 +730,7 @@ function BlockEditor({ blocks, onChange }: { blocks: Block[]; onChange: (b: Bloc
             )}
 
             {/* ── Typography ── */}
-            {!["divider", "spacer", "image", "html", "button"].includes(selected.type) && (
+            {!["divider", "spacer", "image", "html", "button", "in_page_checkout"].includes(selected.type) && (
               <div className="border-t pt-3 space-y-2">
                 <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Typography</p>
                 <div className="grid grid-cols-2 gap-2">

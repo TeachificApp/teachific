@@ -69,6 +69,10 @@ import {
   FileDown,
 } from "lucide-react";
 import { nanoid } from "nanoid";
+import { ShoppingCart } from "lucide-react";
+import { InPageCheckoutBlock, InPageCheckoutSettings } from "@/components/InPageCheckoutBlock";
+import { IN_PAGE_CHECKOUT_DEFAULT_DATA } from "@/lib/inPageCheckout";
+import { usePageCheckoutProduct, ctaHrefOrPageCheckout } from "@/lib/pageCheckoutProduct";
 import * as LucideIcons from "lucide-react";
 
 // ─── Lucide Icon Registry ─────────────────────────────────────────────────────
@@ -117,6 +121,7 @@ export type BlockType =
   | "faq"
   | "embed_html"
   | "catalog_comparison"
+  | "in_page_checkout"
   | "columns";
 
 export interface Block {
@@ -336,6 +341,7 @@ const BLOCK_DEFAULTS: Record<BlockType, Record<string, any>> = {
     maxWidth: "800",
     backgroundColor: "#ffffff",
   },
+  in_page_checkout: { ...IN_PAGE_CHECKOUT_DEFAULT_DATA },
   columns: {
     layout: "50-50",
     gap: 24,
@@ -369,11 +375,13 @@ const BLOCK_LIBRARY: { type: BlockType; label: string; icon: React.ComponentType
   { type: "numbered_steps", label: "Numbered Steps", icon: Type, description: "Ordered steps with styled numbers" },
   { type: "checklist_steps", label: "Checklist Steps", icon: CheckSquare, description: "Checkmark steps with optional text & media" },
   { type: "feature_grid", label: "Feature Grid", icon: Layout, description: "Grid of feature cards with icons" },
+  { type: "in_page_checkout", label: "In-Page Checkout", icon: ShoppingCart, description: "Checkout form on the page — buyers never leave" },
 ];
 
 // ─── Block Preview Renderers ──────────────────────────────────────────────────
 
 function BannerPreview({ data }: { data: Record<string, any> }) {
+  const pageProduct = usePageCheckoutProduct();
   const isVideo = data.backgroundType === "video" && data.backgroundVideoUrl;
   const bg = data.backgroundType === "gradient"
     ? { background: `linear-gradient(${data.gradientDirection || "to bottom right"}, ${data.gradientFrom || "#1e293b"}, ${data.gradientTo || "#189aa1"})` }
@@ -399,7 +407,7 @@ function BannerPreview({ data }: { data: Record<string, any> }) {
           {data.headline2 && <h1 style={{ color: h2Color, fontSize: "2.5rem", fontWeight: 700, margin: "0 0 16px" }}>{data.headline2}</h1>}
           {data.subtext && <p style={{ color: data.textColor || "#fff", fontSize: "1.125rem", margin: "0 0 24px", opacity: 0.9 }}>{data.subtext}</p>}
           <div style={{ display: "flex", gap: "12px", justifyContent: data.alignment === "center" && !hasInlineMedia ? "center" : "flex-start", flexWrap: "wrap" }}>
-            {data.ctaText && <a href={normalizeAuthoredLink(data.ctaUrl || "#")} style={{ backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 600, fontSize: "1rem" }}>{data.ctaText}</a>}
+            {data.ctaText && <a href={ctaHrefOrPageCheckout(data.ctaUrl, pageProduct, normalizeAuthoredLink)} style={{ backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 600, fontSize: "1rem" }}>{data.ctaText}</a>}
             {data.ctaSecondaryText && <a href={normalizeAuthoredLink(data.ctaSecondaryUrl || "#")} style={{ backgroundColor: data.ctaSecondaryBgColor || "transparent", color: data.ctaSecondaryTextColor || data.textColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 600, fontSize: "1rem", border: `2px solid ${data.ctaSecondaryBgColor || data.textColor || "#fff"}` }}>{data.ctaSecondaryText}</a>}
             {data.previewPageUrl && <a href={normalizeAuthoredLink(data.previewPageUrl)} style={{ backgroundColor: "transparent", color: data.textColor || "#fff", padding: "12px 28px", borderRadius: "8px", textDecoration: "none", fontWeight: 500, fontSize: "0.95rem", border: "1.5px solid rgba(255,255,255,0.5)", opacity: 0.85 }}>Preview</a>}
           </div>
@@ -419,6 +427,7 @@ function BannerPreview({ data }: { data: Record<string, any> }) {
 }
 
 function TextMediaPreview({ data }: { data: Record<string, any> }) {
+  const pageProduct = usePageCheckoutProduct();
   const isRight = data.imagePosition === "right";
   return (
     <div style={{ backgroundColor: data.backgroundColor || "#fff", padding: "60px 40px" }}>
@@ -426,7 +435,7 @@ function TextMediaPreview({ data }: { data: Record<string, any> }) {
         <div style={{ flex: 1 }}>
           {data.headline && <h2 style={{ color: data.textColor || "#1e293b", fontSize: "1.875rem", fontWeight: 700, marginBottom: "16px" }}>{data.headline}</h2>}
           {data.body && <p style={{ color: data.textColor || "#1e293b", lineHeight: 1.7, opacity: 0.85 }}>{data.body}</p>}
-          {data.ctaText && <a href={normalizeAuthoredLink(data.ctaUrl || "#")} style={{ display: "inline-block", marginTop: "24px", backgroundColor: "#189aa1", color: "#fff", padding: "10px 24px", borderRadius: "8px", textDecoration: "none", fontWeight: 600 }}>{data.ctaText}</a>}
+          {data.ctaText && <a href={ctaHrefOrPageCheckout(data.ctaUrl, pageProduct, normalizeAuthoredLink)} style={{ display: "inline-block", marginTop: "24px", backgroundColor: "#189aa1", color: "#fff", padding: "10px 24px", borderRadius: "8px", textDecoration: "none", fontWeight: 600 }}>{data.ctaText}</a>}
         </div>
         <div style={{ flex: 1 }}>
           {data.imageUrl ? (
@@ -461,6 +470,7 @@ function ImagePreview({ data }: { data: Record<string, any> }) {
 }
 
 function CTAPreview({ data }: { data: Record<string, any> }) {
+  const pageProduct = usePageCheckoutProduct();
   const isVideo = data.backgroundType === "video" && data.backgroundVideoUrl;
   const bg = data.backgroundType === "gradient"
     ? { background: `linear-gradient(${data.gradientDirection || "to bottom right"}, ${data.gradientFrom || "#0f172a"}, ${data.gradientTo || "#189aa1"})` }
@@ -482,7 +492,7 @@ function CTAPreview({ data }: { data: Record<string, any> }) {
         <h2 style={{ color: h1Color, fontSize: "2rem", fontWeight: 700, marginBottom: data.headline2 ? "4px" : "12px" }}>{data.headline}</h2>
         {data.headline2 && <h2 style={{ color: h2Color, fontSize: "2rem", fontWeight: 700, marginBottom: "12px" }}>{data.headline2}</h2>}
         {data.subtext && <p style={{ color: data.textColor || "#fff", opacity: 0.8, marginBottom: "32px", fontSize: "1.125rem" }}>{data.subtext}</p>}
-        {data.ctaText && <a href={normalizeAuthoredLink(data.ctaUrl || "#")} style={{ backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "14px 36px", borderRadius: "8px", textDecoration: "none", fontWeight: 700, fontSize: "1.125rem" }}>{data.ctaText}</a>}
+        {data.ctaText && <a href={ctaHrefOrPageCheckout(data.ctaUrl, pageProduct, normalizeAuthoredLink)} style={{ backgroundColor: data.ctaBgColor || "#189aa1", color: data.ctaTextColor || "#fff", padding: "14px 36px", borderRadius: "8px", textDecoration: "none", fontWeight: 700, fontSize: "1.125rem" }}>{data.ctaText}</a>}
       </div>
     </div>
   );
@@ -663,6 +673,7 @@ function BgSectionPreview({ data }: { data: Record<string, any> }) {
 }
 
 function ButtonPreview({ data }: { data: Record<string, any> }) {
+  const pageProduct = usePageCheckoutProduct();
   const styles: Record<string, React.CSSProperties> = {
     primary: { backgroundColor: "#189aa1", color: "#fff", border: "none" },
     secondary: { backgroundColor: "#e2e8f0", color: "#1e293b", border: "none" },
@@ -677,7 +688,7 @@ function ButtonPreview({ data }: { data: Record<string, any> }) {
   const align = data.alignment === "left" ? "flex-start" : data.alignment === "right" ? "flex-end" : "center";
   return (
     <div style={{ backgroundColor: data.backgroundColor || "#fff", padding: "40px", display: "flex", justifyContent: align }}>
-      <a href={normalizeAuthoredLink(data.url || "#")} style={{ ...styles[data.variant || "primary"], ...sizes[data.size || "medium"], borderRadius: "8px", textDecoration: "none", fontWeight: 600, display: "inline-block", cursor: "pointer" }}>
+      <a href={ctaHrefOrPageCheckout(data.url, pageProduct, normalizeAuthoredLink)} style={{ ...styles[data.variant || "primary"], ...sizes[data.size || "medium"], borderRadius: "8px", textDecoration: "none", fontWeight: 600, display: "inline-block", cursor: "pointer" }}>
         {data.text || "Button"}
       </a>
     </div>
@@ -845,6 +856,7 @@ export function renderBlockPreview(block: Block) {
     case "faq": return <FAQPreview data={safeData} />;
     case "embed_html": return <EmbedHtmlPreviewBlock data={safeData} />;
     case "columns": return <ColumnsPreview data={safeData} />;
+    case "in_page_checkout": return <InPageCheckoutBlock data={safeData} />;
     default: return null;
   }
 }
@@ -1075,6 +1087,8 @@ function BlockSettings({ block, onChange, courses, orgId }: {
   switch (block.type) {
     case "animated_text":
       return <AnimatedTextSettings data={d} onChange={onChange} />;
+    case "in_page_checkout":
+      return <InPageCheckoutSettings data={d} onChange={patch => onChange({ ...d, ...patch })} />;
     case "catalog_comparison":
       return <CatalogComparisonModuleSettings data={d} onChange={onChange} blockId={block.id} expectedOrgId={orgId || undefined} />;
     case "banner":
@@ -1084,7 +1098,7 @@ function BlockSettings({ block, onChange, courses, orgId }: {
           <TextField label="Headline Line 2" field="headline2" d={d} set={set} />
           <TextField label="Subtext" field="subtext" multiline d={d} set={set} />
           <TextField label="Primary CTA Text" field="ctaText" d={d} set={set} />
-          <TextField label="Primary CTA URL" field="ctaUrl" d={d} set={set} />
+          <TextField label="Primary CTA URL" field="ctaUrl" placeholder="Empty = this page's checkout" d={d} set={set} />
           <div className="grid grid-cols-2 gap-2">
             <ColorField label="Primary Button BG" field="ctaBgColor" d={d} set={set} />
             <ColorField label="Primary Button Text" field="ctaTextColor" d={d} set={set} />
@@ -1127,7 +1141,7 @@ function BlockSettings({ block, onChange, courses, orgId }: {
           <TextField label="Image Alt Text" field="imageAlt" d={d} set={set} />
           <SelectField label="Image Position" field="imagePosition" options={[{ value: "right", label: "Right" }, { value: "left", label: "Left" }]} d={d} set={set} />
           <TextField label="CTA Button Text" field="ctaText" d={d} set={set} />
-          <TextField label="CTA Button URL" field="ctaUrl" d={d} set={set} />
+          <TextField label="CTA Button URL" field="ctaUrl" placeholder="Empty = this page's checkout" d={d} set={set} />
           <Separator />
           <ColorField label="Background Color" field="backgroundColor" d={d} set={set} />
           <ColorField label="Text Color" field="textColor" d={d} set={set} />
@@ -1152,7 +1166,7 @@ function BlockSettings({ block, onChange, courses, orgId }: {
           <TextField label="Headline Line 2" field="headline2" d={d} set={set} />
           <TextField label="Subtext" field="subtext" d={d} set={set} />
           <TextField label="Button Text" field="ctaText" d={d} set={set} />
-          <TextField label="Button URL" field="ctaUrl" d={d} set={set} />
+          <TextField label="Button URL" field="ctaUrl" placeholder="Empty = this page's checkout" d={d} set={set} />
           <SelectField label="Alignment" field="alignment" options={[{ value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }]} d={d} set={set} />
           <Separator />
           <SelectField label="Background Type" field="backgroundType" options={[{ value: "color", label: "Color" }, { value: "image", label: "Image" }, { value: "video", label: "Video" }]} d={d} set={set} />
@@ -1307,7 +1321,7 @@ function BlockSettings({ block, onChange, courses, orgId }: {
       return (
         <div className="space-y-3">
           <TextField label="Button Text" field="text" d={d} set={set} />
-          <TextField label="URL" field="url" placeholder="https://..." d={d} set={set} />
+          <TextField label="URL" field="url" placeholder="Empty = this page's checkout" d={d} set={set} />
           <SelectField label="Style" field="variant" options={[
             { value: "primary", label: "Primary (filled)" },
             { value: "secondary", label: "Secondary" },

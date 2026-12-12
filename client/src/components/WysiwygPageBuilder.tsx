@@ -83,6 +83,9 @@ import {
 
 } from "lucide-react";
 import * as LucideIcons from "lucide-react";
+import { ShoppingCart } from "lucide-react";
+import { InPageCheckoutBlock, InPageCheckoutSettings } from "@/components/InPageCheckoutBlock";
+import { IN_PAGE_CHECKOUT_DEFAULT_DATA } from "@/lib/inPageCheckout";
 import { Course360BlockVisibilitySettings } from "@/components/Course360BlockVisibility";
 import { CatalogComparisonCards } from "@/components/CatalogComparisonCards";
 import { CatalogComparisonModuleSettings } from "@/components/CatalogComparisonModuleSettings";
@@ -117,6 +120,7 @@ export type BlockType =
   | "faq"
   | "embed_html"
   | "catalog_comparison"
+  | "in_page_checkout"
   | "columns";
 
 export interface Block {
@@ -369,6 +373,7 @@ const BLOCK_DEFAULTS: Record<BlockType, Record<string, any>> = {
     backgroundColor: "#ffffff",
     paddingY: 40,
   },
+  in_page_checkout: { ...IN_PAGE_CHECKOUT_DEFAULT_DATA },
 };
 
 function getActiveOrganizationPrimary() {
@@ -412,6 +417,7 @@ const ELEMENT_LIBRARY = [
   { type: "cta" as BlockType, label: "CTA / Pricing", icon: MousePointer, category: "Conversion" },
   { type: "pricing" as BlockType, label: "Pricing Table", icon: DollarSign, category: "Conversion" },
   { type: "button" as BlockType, label: "CTA Button", icon: MousePointer, category: "Conversion" },
+  { type: "in_page_checkout" as BlockType, label: "In-Page Checkout", icon: ShoppingCart, category: "Conversion" },
   // Social Proof
   { type: "testimonials" as BlockType, label: "Reviews", icon: Star, category: "Social Proof" },
 ];
@@ -939,6 +945,7 @@ function renderCanvasBlock(block: Block, onChange: (d: Record<string, any>) => v
     case "faq": return <FAQCanvas {...p} />;
     case "embed_html": return <EmbedHtmlCanvas data={block.data} />;
     case "columns": return <ColumnsCanvas {...p} />;
+    case "in_page_checkout": return <InPageCheckoutBlock data={block.data ?? {}} />;
     default: return <div style={{ padding: "20px", color: "#94a3b8" }}>Unknown block type</div>;
   }
 }
@@ -1060,6 +1067,7 @@ function PropertiesPanel({ block, onChange, onDelete, onDuplicate, onToggleVisib
           <Course360BlockVisibilitySettings data={d} onChange={onChange} />
           {/* Block-specific properties */}
           {block.type === "animated_text" && <AnimatedTextSettings data={d} onChange={onChange} />}
+          {block.type === "in_page_checkout" && <InPageCheckoutSettings data={d} onChange={patch => onChange({ ...d, ...patch })} />}
           {block.type === "catalog_comparison" && <>
             <CatalogComparisonModuleSettings data={d} onChange={onChange} blockId={block.id} expectedOrgId={orgId || undefined} />
             <ColorProp label="Comparison Accent" field="accentColor" data={d} onChange={onChange} />
@@ -1070,7 +1078,7 @@ function PropertiesPanel({ block, onChange, onDelete, onDuplicate, onToggleVisib
             <TextProp label="Headline Line 2" field="headline2" data={d} onChange={onChange} placeholder="Second line (optional)…" />
             <TextProp label="Subtext" field="subtext" data={d} onChange={onChange} multiline placeholder="Supporting text…" />
             <TextProp label="CTA Button Text" field="ctaText" data={d} onChange={onChange} placeholder="Enroll Now" />
-            <TextProp label="CTA Button URL" field="ctaUrl" data={d} onChange={onChange} placeholder="https://…" />
+            <TextProp label="CTA Button URL" field="ctaUrl" data={d} onChange={onChange} placeholder="Empty = this page's checkout" />
             <ColorProp label="Button Color" field="ctaBgColor" data={d} onChange={onChange} />
             <ColorProp label="Button Text Color" field="ctaTextColor" data={d} onChange={onChange} />
             <Separator />
@@ -1107,7 +1115,7 @@ function PropertiesPanel({ block, onChange, onDelete, onDuplicate, onToggleVisib
             <TextProp label="Headline" field="headline" data={d} onChange={onChange} />
             <TextProp label="Body Text" field="body" data={d} onChange={onChange} multiline />
             <TextProp label="CTA Text" field="ctaText" data={d} onChange={onChange} />
-            <TextProp label="CTA URL" field="ctaUrl" data={d} onChange={onChange} placeholder="https://…" />
+            <TextProp label="CTA URL" field="ctaUrl" data={d} onChange={onChange} placeholder="Empty = this page's checkout" />
             <ColorProp label="Button Color" field="ctaBgColor" data={d} onChange={onChange} />
             <ColorProp label="Button Text Color" field="ctaTextColor" data={d} onChange={onChange} />
             <Separator />
@@ -1130,7 +1138,7 @@ function PropertiesPanel({ block, onChange, onDelete, onDuplicate, onToggleVisib
             <TextProp label="Headline Line 2" field="headline2" data={d} onChange={onChange} placeholder="Second line (optional)…" />
             <TextProp label="Subtext" field="subtext" data={d} onChange={onChange} multiline />
             <TextProp label="Button Text" field="ctaText" data={d} onChange={onChange} />
-            <TextProp label="Button URL" field="ctaUrl" data={d} onChange={onChange} placeholder="https://…" />
+            <TextProp label="Button URL" field="ctaUrl" data={d} onChange={onChange} placeholder="Empty = this page's checkout" />
             <ColorProp label="Button Color" field="ctaBgColor" data={d} onChange={onChange} />
             <ColorProp label="Button Text Color" field="ctaTextColor" data={d} onChange={onChange} />
             <Separator />
@@ -1314,7 +1322,7 @@ function PropertiesPanel({ block, onChange, onDelete, onDuplicate, onToggleVisib
 
           {block.type === "button" && <>
             <TextProp label="Button Text" field="text" data={d} onChange={onChange} />
-            <TextProp label="Button URL" field="url" data={d} onChange={onChange} placeholder="https://…" />
+            <TextProp label="Button URL" field="url" data={d} onChange={onChange} placeholder="Empty = this page's checkout" />
             <SelectProp label="Style" field="variant" data={d} onChange={onChange} options={[{ value: "primary", label: "Primary" }, { value: "secondary", label: "Secondary" }, { value: "outline", label: "Outline" }]} />
             <SelectProp label="Size" field="size" data={d} onChange={onChange} options={[{ value: "small", label: "Small" }, { value: "medium", label: "Medium" }, { value: "large", label: "Large" }]} />
             <SelectProp label="Alignment" field="alignment" data={d} onChange={onChange} options={[{ value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }]} />

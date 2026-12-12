@@ -1,3 +1,4 @@
+import { resolveButtonCheckoutUrl } from "@/lib/pageCheckoutProduct";
 import { AnimatedTextBlock } from "@/components/AnimatedTextBlock";
 import { CHECKOUT_TERMS_REQUIRED_MESSAGE } from "@shared/checkoutTerms";
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
@@ -50,6 +51,8 @@ export function handleCtaBtnClick(
   e: React.MouseEvent<HTMLElement>,
   onEnroll?: () => void,
   onEnrollWithOption?: (pricingOptionId: number | undefined) => void,
+  /** The block's settings, for a product picked on the block itself. */
+  blockData?: Record<string, any>,
 ) {
   const target = (e.target as HTMLElement).closest("[data-cta-btn]") as HTMLElement | null;
   if (!target) return;
@@ -82,8 +85,24 @@ export function handleCtaBtnClick(
   } else if (action === "download_file") {
     const dl = target.dataset.download;
     if (dl) window.open(normalizeAuthoredLink(dl), "_blank", "noopener,noreferrer");
-  } else if (action === "direct_checkout") {
-    onEnroll?.();
+  } else if (action === "direct_checkout" || action === "free_preview" || action === "group_purchase") {
+    // A product picked on the button (or block) wins; otherwise the page's own
+    // enroll flow; otherwise the product this page is about. The checkout page
+    // grants free items directly and sends paid ones to the school's Stripe.
+    const picked = target.dataset.checkoutType
+      ? { type: target.dataset.checkoutType, id: target.dataset.checkoutId }
+      : blockData?.checkoutProductType && blockData?.checkoutProductId
+        ? { type: blockData.checkoutProductType as string, id: blockData.checkoutProductId as number }
+        : null;
+    const pickedUrl = picked ? resolveButtonCheckoutUrl(picked, null) : null;
+    if (pickedUrl) {
+      window.location.href = pickedUrl;
+    } else if (onEnroll) {
+      onEnroll();
+    } else {
+      const pageUrl = resolveButtonCheckoutUrl(null);
+      if (pageUrl) window.location.href = pageUrl;
+    }
   } else if (action === "pricing_option") {
     // Pass the pricing option ID directly to avoid React state closure issues
     const rawId = target.dataset.pricingOption;
