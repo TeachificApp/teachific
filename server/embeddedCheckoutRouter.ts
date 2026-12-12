@@ -13,6 +13,8 @@ import { getPublicRequestHostname, resolvePublicOrganizationScope } from "./lib/
 import { embeddedSuccessUrl, hashEmbedded, newEmbeddedProof, readEmbeddedManifest, resolveEmbeddedSelection, validEmbeddedProof, type EmbeddedManifest } from "./lib/embeddedCheckoutSelection";
 import { reconcileEmbeddedPurchase } from "./lib/embeddedCheckoutFulfillment";
 import { notifyEmbeddedPurchase } from "./lib/embeddedCheckoutNotifications";
+import { assertCheckoutTermsAccepted } from "./lib/checkoutTermsSettings";
+import { embeddedProductTypeToCheckoutContentType } from "../shared/checkoutTerms";
 
 const id = z.number().int().positive();
 const address = z.object({ name: z.string(), line1: z.string(), line2: z.string().optional(), city: z.string(), state: z.string(), postalCode: z.string(), country: z.string() });
@@ -32,6 +34,8 @@ const inputSchema = z.object({
   // Legacy configs remain stored unchanged. Brand grants are rejected by the resolver, never created.
   fulfillmentBrand: z.string().optional(), additionalAccess: z.array(z.object({ label: z.string().optional(), type: z.string(), id: id.optional(), productId: id.optional(), brand: z.string().optional() })).optional(),
   successRedirect: z.string().optional(), origin: z.string(), promoCode: z.string().optional(),
+  // Buyer ticked the school's terms box (required when the school or item asks for it)
+  termsAccepted: z.boolean().optional(),
 });
 const purchaseAccess = z.object({ paymentIntentId: z.string().min(1).optional(), purchaseId: id.optional(), confirmationToken: z.string().optional(), orgSlug: z.string().optional() });
 
@@ -90,6 +94,7 @@ export const embeddedCheckoutRouter = router({
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
     const selection = await resolveEmbeddedSelection(db, ctx.req, input);
     if (selection.cents < 50) throw new TRPCError({ code: "BAD_REQUEST", message: selection.cents === 0 ? "Use processFreeOrder for a free checkout" : "Minimum charge amount is $0.50" });
+    await assertCheckoutTermsAccepted(db, embeddedProductTypeToCheckoutContentType(selection.productType), selection.productId, selection.orgId, input.termsAccepted);
     const [settings] = await db.select().from(orgPaymentSettings).where(eq(orgPaymentSettings.orgId, selection.orgId)).limit(1);
     // Direct-account and Connect payments must not silently fall back to a different account.
     if (settings?.stripeSecretKey || settings?.stripeConnectEnabled) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This school's gateway requires its native checkout and tenant webhook setup" });
@@ -141,6 +146,7 @@ export const embeddedCheckoutRouter = router({
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
     const selection = await resolveEmbeddedSelection(db, ctx.req, input);
     if (selection.cents !== 0) throw new TRPCError({ code: "BAD_REQUEST", message: "This school product is not free" });
+    await assertCheckoutTermsAccepted(db, embeddedProductTypeToCheckoutContentType(selection.productType), selection.productId, selection.orgId, input.termsAccepted);
     const proof = newEmbeddedProof();
     const manifest: EmbeddedManifest = { version: 2, orgId: selection.orgId, name: selection.name, productType: selection.productType, productId: selection.productId, amount: "0.00", currency: "usd", targets: selection.targets, bumps: selection.bumps, gateway: { accountId: null, livemode: false, keyFingerprint: "free" }, confirmationHash: proof.hash, buyerId: ctx.user?.id ?? null, successUrl: embeddedSuccessUrl(checkoutOrigin(ctx.req, input.origin), selection.redirect), workflow: selection.workflow };
     const values = purchaseValues(ctx, input, selection, manifest);

@@ -105,7 +105,6 @@ import {
   organizations,
   orgThemes,
   orgSubscriptions,
-  coupons,
   lmsQuizAttempts,
   lmsInlineQuizAttempts,
   lmsInlineQuizResponses,
@@ -114,7 +113,6 @@ import { sendEmailViaOrg, buildFreePreviewConfirmationEmail, emailWrapper } from
 import { notifyOwner } from "../_core/notification";
 import { createStripePaymentLink, deactivateStripePaymentLink } from "../stripePaymentLinks";
 import { getOrCreateOrgPaymentSettings } from "../stripeRouter";
-import { couponIsRedeemableForCheckout, type CouponTargetContentType } from "../lib/couponTargeting";
 import { emitEmailWorkflowEvent } from "../lib/emailWorkflowEngine";
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 import { assertAdmin, assertCourseOwnership, generateSlug, uniqueSlug, recalcProgress, issueCertificateIfEnabled } from "./lmsHelpers";
@@ -1970,8 +1968,6 @@ export const lmsLearnerRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const Stripe = (await import("stripe")).default;
-      const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" as any });
       const resolveOrganizationBaseUrl = async (organizationId: number) => {
         const [organization] = await db.select({
           slug: organizations.slug,
@@ -1985,30 +1981,12 @@ export const lmsLearnerRouter = router({
           organization.domainVerificationStatus,
         );
       };
-
-      const createScopedDiscount = async (target: {
-        orgId: number;
-        contentType: CouponTargetContentType;
-        productId: number;
-        currency: string;
-      }): Promise<Array<{ coupon: string }> | undefined> => {
-        if (!input.promoCode?.trim()) return undefined;
-        const normalizedCode = input.promoCode.trim().toUpperCase();
-        const [coupon] = await db.select().from(coupons)
-          .where(and(eq(coupons.orgId, target.orgId), eq(coupons.code, normalizedCode)))
-          .limit(1);
-        if (!coupon || !couponIsRedeemableForCheckout(coupon, target)) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "This discount code is not available for this item." });
-        }
-        const stripeCoupon = await stripe.coupons.create({
-          ...(coupon.discountType === "percentage"
-            ? { percent_off: Number(coupon.discountValue) }
-            : { amount_off: Math.round(Number(coupon.discountValue) * 100), currency: target.currency }),
-          duration: "once",
-          name: `Course360 ${normalizedCode}`,
-        });
-        return [{ coupon: stripeCoupon.id }];
-      };
+      // Paid upgrades are always sold through the school's own checkout page, which charges the
+      // school's own Stripe (Connect or own keys), applies its coupons, and shows its terms.
+      // This prompt never creates a Stripe session itself, so no school sale lands in the
+      // platform account. The discount code travels along as ?promo=.
+      const schoolCheckoutUrl = (baseUrl: string, path: string) =>
+        `${baseUrl}${path}${input.promoCode?.trim() ? `?promo=${encodeURIComponent(input.promoCode.trim())}` : ""}`;
 
       if (input.productType === "course") {
         const slug = input.productSlug;
@@ -2023,23 +2001,7 @@ export const lmsLearnerRouter = router({
           return { checkoutUrl: null, alreadyEnrolled: false, free: true };
         }
         const organizationBaseUrl = await resolveOrganizationBaseUrl(course.orgId);
-        const discounts = await createScopedDiscount({
-          orgId: course.orgId,
-          contentType: "course",
-          productId: course.id,
-          currency: course.currency ?? "usd",
-        });
-        const session = await stripe.checkout.sessions.create({
-          mode: "payment",
-          customer_email: ctx.user.email ?? undefined,
-          client_reference_id: ctx.user.id.toString(),
-          ...(discounts ? { discounts } : {}),
-          line_items: [{ price_data: { currency: course.currency ?? "usd", product_data: { name: course.title, images: course.coverImageUrl ? [course.coverImageUrl] : undefined }, unit_amount: Math.round(Number(course.price) * 100) }, quantity: 1 }],
-          metadata: { type: "lms_course", course_id: course.id.toString(), user_id: ctx.user.id.toString(), customer_email: ctx.user.email ?? "", source: "upgrade_prompt" },
-          success_url: `${organizationBaseUrl}/courses/${encodeURIComponent(course.slug)}?success=1`,
-          cancel_url: `${organizationBaseUrl}/courses/${encodeURIComponent(course.slug)}`,
-        });
-        return { checkoutUrl: session.url, alreadyEnrolled: false };
+        return { checkoutUrl: schoolCheckoutUrl(organizationBaseUrl, `/checkout/course/${encodeURIComponent(course.slug)}`), alreadyEnrolled: false };
       }
 
       if (input.productType === "download") {
@@ -2055,23 +2017,7 @@ export const lmsLearnerRouter = router({
           return { checkoutUrl: null, alreadyEnrolled: false, free: true };
         }
         const organizationBaseUrl = await resolveOrganizationBaseUrl(product.orgId);
-        const discounts = await createScopedDiscount({
-          orgId: product.orgId,
-          contentType: "download",
-          productId: product.id,
-          currency: product.currency,
-        });
-        const session = await stripe.checkout.sessions.create({
-          mode: "payment",
-          customer_email: ctx.user.email ?? undefined,
-          client_reference_id: ctx.user.id.toString(),
-          ...(discounts ? { discounts } : {}),
-          line_items: [{ price_data: { currency: product.currency, product_data: { name: product.title, images: product.thumbnailUrl ? [product.thumbnailUrl] : undefined }, unit_amount: Math.round(Number(product.price) * 100) }, quantity: 1 }],
-          metadata: { type: "digital_download", product_id: product.id.toString(), user_id: ctx.user.id.toString(), customer_email: ctx.user.email ?? "", source: "upgrade_prompt" },
-          success_url: `${organizationBaseUrl}/downloads/${encodeURIComponent(product.slug)}/files?success=1`,
-          cancel_url: `${organizationBaseUrl}/downloads/${encodeURIComponent(product.slug)}`,
-        });
-        return { checkoutUrl: session.url, alreadyEnrolled: false };
+        return { checkoutUrl: schoolCheckoutUrl(organizationBaseUrl, `/checkout/download/${encodeURIComponent(product.slug)}`), alreadyEnrolled: false };
       }
 
       if (input.productType === "product") {
@@ -2082,26 +2028,9 @@ export const lmsLearnerRouter = router({
           .where(id ? eq(physicalProducts.id, id) : eq(physicalProducts.slug, slug!)).limit(1);
         if (!product) throw new TRPCError({ code: "NOT_FOUND" });
         if (product.isFree || !product.price) return { checkoutUrl: null, alreadyEnrolled: false, free: true };
-        const allowedCountries = product.shippingCountries ? (JSON.parse(product.shippingCountries) as string[]) : ["US", "CA", "GB", "AU", "NZ"];
+        if (product.orgId == null) throw new TRPCError({ code: "NOT_FOUND", message: "Product organization not found" });
         const organizationBaseUrl = await resolveOrganizationBaseUrl(product.orgId);
-        const discounts = await createScopedDiscount({
-          orgId: product.orgId,
-          contentType: "physical_product",
-          productId: product.id,
-          currency: product.currency,
-        });
-        const session = await stripe.checkout.sessions.create({
-          mode: "payment",
-          customer_email: ctx.user.email ?? undefined,
-          client_reference_id: ctx.user.id.toString(),
-          ...(discounts ? { discounts } : {}),
-          shipping_address_collection: { allowed_countries: allowedCountries as any },
-          line_items: [{ price_data: { currency: product.currency, product_data: { name: product.title, images: product.thumbnailUrl ? [product.thumbnailUrl] : undefined }, unit_amount: Math.round(Number(product.price) * 100) }, quantity: 1 }],
-          metadata: { type: "physical_product", product_id: product.id.toString(), user_id: ctx.user.id.toString(), customer_email: ctx.user.email ?? "", source: "upgrade_prompt" },
-          success_url: `${organizationBaseUrl}/product/${encodeURIComponent(product.slug)}?success=1`,
-          cancel_url: `${organizationBaseUrl}/product/${encodeURIComponent(product.slug)}`,
-        });
-        return { checkoutUrl: session.url, alreadyEnrolled: false };
+        return { checkoutUrl: schoolCheckoutUrl(organizationBaseUrl, `/product/${encodeURIComponent(product.slug)}`), alreadyEnrolled: false };
       }
 
       throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown productType" });

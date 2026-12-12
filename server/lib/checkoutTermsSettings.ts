@@ -8,17 +8,17 @@
 import { eq, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import {
-  bundles, digitalProducts, lmsCourses, memberships, membershipPlans,
+  bundles, digitalBundles, digitalProducts, lmsCourses, memberships, membershipPlans,
   organizations, orgPaymentSettings, physicalProducts, platformSettings, webinars, workshops,
 } from "../../drizzle/schema";
 import {
-  parseItemCheckoutTerms, parseSchoolCheckoutTerms, resolveCheckoutTerms,
+  CHECKOUT_TERMS_REQUIRED_MESSAGE, parseItemCheckoutTerms, parseSchoolCheckoutTerms, resolveCheckoutTerms,
   type ItemCheckoutTermsOverride, type PurchaseTermsFields, type ResolvedCheckoutTerms,
   type SchoolCheckoutTermsSettings,
 } from "../../shared/checkoutTerms";
 
 export const CHECKOUT_TERMS_CONTENT_TYPES = [
-  "course", "download", "physical_product", "webinar", "membership", "membership_plan", "workshop", "bundle",
+  "course", "download", "physical_product", "webinar", "membership", "membership_plan", "workshop", "bundle", "digital_bundle",
 ] as const;
 export type CheckoutTermsContentType = typeof CHECKOUT_TERMS_CONTENT_TYPES[number];
 
@@ -109,6 +109,7 @@ export async function getCheckoutItemOwner(db: any, contentType: CheckoutTermsCo
     case "membership": return pick(memberships, false);
     case "membership_plan": return pick(membershipPlans, false);
     case "bundle": return pick(bundles, false);
+    case "digital_bundle": return pick(digitalBundles, false);
   }
   return null;
 }
@@ -117,7 +118,24 @@ export async function getCheckoutItemOwner(db: any, contentType: CheckoutTermsCo
  * Resolve the terms a buyer must accept for one item. Never throws for a
  * missing settings table/row: checkout falls back to the school switch.
  */
-export async function resolveCheckoutTermsForItem(db: any, contentType: CheckoutTermsContentType, contentId: number, orgId: number): Promise<ResolvedCheckoutTerms> {
+export function isCheckoutTermsContentType(value: string): value is CheckoutTermsContentType {
+  return (CHECKOUT_TERMS_CONTENT_TYPES as readonly string[]).includes(value);
+}
+
+/**
+ * Throws the shared "accept the terms" error when the school or item requires
+ * terms and the buyer did not tick the box. Unknown item types (e.g. "other")
+ * are checked against the school setting only.
+ */
+export async function assertCheckoutTermsAccepted(db: any, contentType: string, contentId: number | null | undefined, orgId: number, termsAccepted: boolean | undefined) {
+  const terms = await resolveCheckoutTermsForItem(db, contentType, contentId ?? null, orgId);
+  if (terms.required && termsAccepted !== true) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: CHECKOUT_TERMS_REQUIRED_MESSAGE });
+  }
+  return terms;
+}
+
+export async function resolveCheckoutTermsForItem(db: any, contentType: string, contentId: number | null, orgId: number): Promise<ResolvedCheckoutTerms> {
   const [org] = await db.select({
     requireTermsAgreement: organizations.requireTermsAgreement,
     termsOfService: organizations.termsOfService,
@@ -126,13 +144,14 @@ export async function resolveCheckoutTermsForItem(db: any, contentType: Checkout
   const [platform] = await db.select({ termsUrl: platformSettings.termsUrl, privacyUrl: platformSettings.privacyUrl }).from(platformSettings).limit(1);
   const [orgPay] = await db.select(purchaseTermsColumns(orgPaymentSettings)).from(orgPaymentSettings)
     .where(eq(orgPaymentSettings.orgId, orgId)).limit(1);
-  const owner = await getCheckoutItemOwner(db, contentType, contentId);
+  const itemType = isCheckoutTermsContentType(contentType) && contentId ? contentType : null;
+  const owner = itemType ? await getCheckoutItemOwner(db, itemType, contentId!) : null;
 
   let school = parseSchoolCheckoutTerms(null);
   let item = parseItemCheckoutTerms(null);
   try {
     school = await getSchoolCheckoutTerms(db, orgId);
-    item = await getItemCheckoutTerms(db, orgId, contentType, contentId);
+    if (itemType && owner?.orgId === orgId) item = await getItemCheckoutTerms(db, orgId, itemType, contentId!);
   } catch (error) {
     console.warn("[checkoutTerms] settings unavailable, using school defaults", error);
   }

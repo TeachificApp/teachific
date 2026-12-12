@@ -6,6 +6,8 @@
  * Stripe payment, order bumps, terms, and submit.
  */
 import { useState, useMemo, useEffect } from "react";
+import CheckoutTermsAgreement from "@/components/CheckoutTermsAgreement";
+import { embeddedProductTypeToCheckoutContentType } from "@shared/checkoutTerms";
 import { useAuth } from "@/_core/hooks/useAuth";
 import PromoCodeInput from "@/components/PromoCodeInput";
 import { loadStripe } from "@stripe/stripe-js";
@@ -149,6 +151,8 @@ function CheckoutFormInner({ data, funnelId, pageId, funnelSlug }: CheckoutFormB
   const [selectedProductIdx, setSelectedProductIdx] = useState(0);
   const [addedBumps, setAddedBumps] = useState<Set<number>>(new Set());
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [schoolTermsAccepted, setSchoolTermsAccepted] = useState(false);
+  const [schoolTermsRequired, setSchoolTermsRequired] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const [promoCode, setPromoCode] = useState<string | null>(null);
 
@@ -186,7 +190,7 @@ function CheckoutFormInner({ data, funnelId, pageId, funnelSlug }: CheckoutFormB
   const handleProceedToPayment = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!termsAccepted && d.termsText) {
+    if ((!termsAccepted && d.termsText) || (schoolTermsRequired && !schoolTermsAccepted)) {
       toast.error("Please accept the terms to continue");
       return;
     }
@@ -218,6 +222,7 @@ function CheckoutFormInner({ data, funnelId, pageId, funnelSlug }: CheckoutFormB
           sourceFunnelPageId: pageId,
           successRedirect: d.successRedirect,
           origin: window.location.origin,
+          termsAccepted: schoolTermsAccepted,
           lmsCourseId: (d as any).lmsCourseId,
           fulfillmentBrand: (d as any).fulfillmentBrand,
           additionalAccess: (d as any).additionalAccess ?? undefined,
@@ -241,6 +246,7 @@ function CheckoutFormInner({ data, funnelId, pageId, funnelSlug }: CheckoutFormB
         sourceFunnelId: funnelId,
         sourceFunnelPageId: pageId,
         origin: window.location.origin,
+        termsAccepted: schoolTermsAccepted,
         email, firstName, lastName, phone: phone || undefined,
         productName: selectedProduct?.name ?? "Product",
         productType: (selectedProduct?.type as any) ?? "other",
@@ -629,6 +635,17 @@ function CheckoutFormInner({ data, funnelId, pageId, funnelSlug }: CheckoutFormB
       <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
         Discount codes are available through the organization checkout for this item.
       </p>
+
+      {/* School's own checkout terms (Settings → Site Policies, or this item's override) */}
+      <CheckoutTermsAgreement
+        className="mb-5"
+        contentType={embeddedProductTypeToCheckoutContentType(selectedProduct?.type)}
+        contentId={(selectedProduct as any)?.productId}
+        orgSlug={d.orgSlug}
+        accepted={schoolTermsAccepted}
+        onAcceptedChange={setSchoolTermsAccepted}
+        onRequiredChange={setSchoolTermsRequired}
+      />
 
       {/* Terms */}
       {d.termsText && (

@@ -1,4 +1,5 @@
 import { normalizeAuthoredLink } from "@shared/course360AuthoredLinks";
+import CheckoutTermsAgreement from "@/components/CheckoutTermsAgreement";
 import { useState } from "react";
 import { sanitize, sanitizeCss } from "@/lib/sanitize";
 import { useParams } from "wouter";
@@ -243,6 +244,8 @@ function CheckoutDialog({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [confirmEmail, setConfirmEmail] = useState("");
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [termsRequired, setTermsRequired] = useState(false);
 
   // Stripe checkout (when org has Stripe configured)
   const stripeCheckout = trpc.billing.createCourseCheckout.useMutation({
@@ -270,6 +273,7 @@ function CheckoutDialog({
     if (!name.trim()) { toast.error("Please enter your name"); return; }
     if (!email.trim() || !email.includes("@")) { toast.error("Please enter a valid email"); return; }
     if (email !== confirmEmail) { toast.error("Emails do not match"); return; }
+    if (termsRequired && !termsAccepted) { toast.error("Please accept the terms to continue"); return; }
     if (product.hasStripe) {
       // Use Stripe checkout with transaction fee applied server-side
       stripeCheckout.mutate({
@@ -277,6 +281,7 @@ function CheckoutDialog({
         priceId: selectedPriceId,
         buyerEmail: email,
         buyerName: name,
+        ...(termsRequired ? { termsAccepted } : {}),
       });
     } else {
       // Fallback to manual order
@@ -316,6 +321,13 @@ function CheckoutDialog({
               placeholder="jane@example.com"
             />
           </div>
+          <CheckoutTermsAgreement
+            contentType="download"
+            contentId={product.id}
+            accepted={termsAccepted}
+            onAcceptedChange={setTermsAccepted}
+            onRequiredChange={setTermsRequired}
+          />
           <div className="p-3 bg-muted/40 rounded-lg text-sm text-muted-foreground">
             <ShieldCheck className="w-4 h-4 inline mr-1 text-primary" />
             Your download link will be sent to your email immediately after purchase.

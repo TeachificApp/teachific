@@ -10,12 +10,14 @@ import { eq } from "drizzle-orm";
 import { organizations } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { course360LaunchTenantExactAdmin } from "../lib/course360LaunchTenantSecurity";
+import { resolvePublicOrganizationScope } from "../lib/publicOrgRequestScope";
 import {
   CHECKOUT_TERMS_CONTENT_TYPES,
   assertCheckoutItemInSchool,
   getCheckoutItemOwner,
   getItemCheckoutTerms,
   getSchoolCheckoutTerms,
+  isCheckoutTermsContentType,
   resolveCheckoutTermsForItem,
   saveItemCheckoutTerms,
   saveSchoolCheckoutTerms,
@@ -44,15 +46,28 @@ async function requireItemAdmin(ctx: any, contentType: typeof CHECKOUT_TERMS_CON
 export const checkoutTermsRouter = router({
   /** Public: what a buyer must accept before checkout for one item (for pages with their own buy button). */
   forItem: publicProcedure
-    .input(itemInput)
-    .query(async ({ input }) => {
+    .input(z.object({
+      contentType: z.string().min(1).max(40),
+      contentId: z.number().int().positive().optional(),
+      /** Page-builder blocks without a catalog item: the school is resolved from the request host. */
+      orgSlug: z.string().min(1).max(100).optional(),
+    }))
+    .query(async ({ ctx, input }) => {
       const db = await requireDb();
-      const owner = await getCheckoutItemOwner(db, input.contentType, input.contentId);
-      assertCheckoutItemInSchool(owner);
+      let orgId: number | null = null;
+      if (input.contentId && isCheckoutTermsContentType(input.contentType)) {
+        const owner = await getCheckoutItemOwner(db, input.contentType, input.contentId);
+        assertCheckoutItemInSchool(owner);
+        orgId = owner!.orgId;
+      } else {
+        const scope = await resolvePublicOrganizationScope(db as any, ctx.req, input.orgSlug);
+        orgId = scope?.id ?? null;
+      }
+      if (!orgId) throw new TRPCError({ code: "NOT_FOUND", message: "School not found" });
       const [org] = await db.select({ slug: organizations.slug, isActive: organizations.isActive })
-        .from(organizations).where(eq(organizations.id, owner!.orgId)).limit(1);
-      if (!org?.isActive) throw new TRPCError({ code: "NOT_FOUND", message: "Item not found" });
-      const terms = await resolveCheckoutTermsForItem(db, input.contentType, input.contentId, owner!.orgId);
+        .from(organizations).where(eq(organizations.id, orgId)).limit(1);
+      if (!org?.isActive) throw new TRPCError({ code: "NOT_FOUND", message: "School not found" });
+      const terms = await resolveCheckoutTermsForItem(db, input.contentType, input.contentId ?? null, orgId);
       return { ...terms, orgSlug: org.slug };
     }),
 
