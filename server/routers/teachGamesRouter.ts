@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { randomBytes } from "node:crypto";
 import {
   teachGameAnswers,
   teachGameParticipants,
@@ -18,6 +19,21 @@ const sessionStatus = z.enum(["lobby", "active", "paused", "ended"]);
 function calculatePoints(basePoints: number, timeLimitMs: number, responseTimeMs: number): number {
   const speedRatio = Math.max(0, 1 - responseTimeMs / Math.max(timeLimitMs, 1));
   return basePoints + Math.round(basePoints * 0.5 * speedRatio);
+}
+
+/** Extra time allowed after a question's limit for network delay. */
+const ANSWER_GRACE_MS = 2_000;
+
+/** A participant's private key; only the browser that joined gets it. */
+function createParticipantToken(): string {
+  return randomBytes(24).toString("hex");
+}
+
+async function rankParticipants(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, sessionId: number) {
+  const participants = await db.select().from(teachGameParticipants).where(eq(teachGameParticipants.sessionId, sessionId)).orderBy(desc(teachGameParticipants.totalScore));
+  for (const [index, participant] of participants.entries()) {
+    await db.update(teachGameParticipants).set({ finalRank: index + 1 }).where(eq(teachGameParticipants.id, participant.id));
+  }
 }
 
 function createParticipantName(): string {
@@ -259,8 +275,18 @@ export const teachGamesRouter = router({
     .input(z.object({ sessionId: z.number().int().positive() }))
     .query(async ({ ctx, input }) => {
       const { db, session } = await getActiveSessionOrThrow(ctx.user.id, ctx.user.role, input.sessionId);
-      const participants = await db.select().from(teachGameParticipants).where(eq(teachGameParticipants.sessionId, session.id)).orderBy(desc(teachGameParticipants.totalScore));
-      return { session, participants };
+      const rows = await db.select().from(teachGameParticipants).where(eq(teachGameParticipants.sessionId, session.id)).orderBy(desc(teachGameParticipants.totalScore));
+      const participants = rows.map(({ avatarSeed: _token, ...participant }) => participant);
+      let answeredCurrent = 0;
+      if (session.status === "active") {
+        const snapshot = JSON.parse(session.gameSnapshot) as { questions?: any[] };
+        const current = snapshot.questions?.[session.currentQuestionIndex ?? 0];
+        if (current) {
+          const [row] = await db.select({ count: sql<number>`count(*)` }).from(teachGameAnswers).where(and(eq(teachGameAnswers.sessionId, session.id), eq(teachGameAnswers.questionId, current.id)));
+          answeredCurrent = Number(row?.count ?? 0);
+        }
+      }
+      return { session, participants, answeredCurrent };
     }),
 
   startSession: protectedProcedure
@@ -286,10 +312,7 @@ export const teachGamesRouter = router({
       const nextQuestionIndex = (session.currentQuestionIndex ?? 0) + 1;
       if (nextQuestionIndex >= (snapshot.questions?.length ?? 0)) {
         await db.update(teachGameSessions).set({ status: "ended", endedAt: new Date() }).where(eq(teachGameSessions.id, session.id));
-        const participants = await db.select().from(teachGameParticipants).where(eq(teachGameParticipants.sessionId, session.id)).orderBy(desc(teachGameParticipants.totalScore));
-        for (const [index, participant] of participants.entries()) {
-          await db.update(teachGameParticipants).set({ finalRank: index + 1 }).where(eq(teachGameParticipants.id, participant.id));
-        }
+        await rankParticipants(db, session.id);
         return { ended: true, currentQuestionIndex: null };
       }
       await db.update(teachGameSessions).set({ currentQuestionIndex: nextQuestionIndex, questionStartedAt: new Date() }).where(eq(teachGameSessions.id, session.id));
@@ -301,12 +324,14 @@ export const teachGamesRouter = router({
     .mutation(async ({ ctx, input }) => {
       const { db, session } = await getActiveSessionOrThrow(ctx.user.id, ctx.user.role, input.sessionId);
       if (session.hostUserId !== ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Only the session host can end this Teach game." });
+      if (session.status === "ended") return { ok: true };
       await db.update(teachGameSessions).set({ status: "ended", endedAt: new Date() }).where(eq(teachGameSessions.id, session.id));
+      await rankParticipants(db, session.id);
       return { ok: true };
     }),
 
   getPublicSession: publicProcedure
-    .input(z.object({ joinCode: z.string().trim().min(4).max(10) }))
+    .input(z.object({ joinCode: z.string().trim().min(4).max(10), participantToken: z.string().max(100).optional() }))
     .query(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
@@ -315,8 +340,18 @@ export const teachGamesRouter = router({
       await assertTeachGamesPlan(db, session.orgId);
       const snapshot = JSON.parse(session.gameSnapshot) as { game?: any; questions?: any[] };
       const question = session.status === "active" ? snapshot.questions?.[session.currentQuestionIndex ?? 0] : null;
+      const me = input.participantToken
+        ? (await db.select().from(teachGameParticipants).where(and(eq(teachGameParticipants.sessionId, session.id), eq(teachGameParticipants.avatarSeed, input.participantToken))).limit(1))[0]
+        : undefined;
+      const leaderboard = session.status === "ended" && session.showLeaderboard
+        ? (await db.select({ displayName: teachGameParticipants.displayName, totalScore: teachGameParticipants.totalScore })
+            .from(teachGameParticipants).where(eq(teachGameParticipants.sessionId, session.id))
+            .orderBy(desc(teachGameParticipants.totalScore)).limit(10))
+        : null;
       return {
-        session: { id: session.id, status: session.status, participantCount: session.participantCount, allowAnonymous: session.allowAnonymous, showLeaderboard: session.showLeaderboard },
+        session: { id: session.id, status: session.status, participantCount: session.participantCount, allowAnonymous: session.allowAnonymous, showLeaderboard: session.showLeaderboard, questionNumber: (session.currentQuestionIndex ?? 0) + 1, totalQuestions: snapshot.questions?.length ?? 0, questionStartedAt: session.questionStartedAt ? new Date(session.questionStartedAt).toISOString() : null },
+        me: me ? { participantId: me.id, displayName: me.displayName, totalScore: me.totalScore, finalRank: me.finalRank } : null,
+        leaderboard,
         game: snapshot.game ? { title: snapshot.game.title, theme: snapshot.game.theme, coverImageUrl: snapshot.game.coverImageUrl } : null,
         question: question ? { id: question.id, question: question.question, options: JSON.parse(question.options), mediaUrl: question.mediaUrl, mediaType: question.mediaType, points: question.points, timeLimitSeconds: question.timeLimitSeconds ?? snapshot.game?.timeLimitSeconds ?? 20 } : null,
       };
@@ -332,13 +367,16 @@ export const teachGamesRouter = router({
       await assertTeachGamesPlan(db, session.orgId);
       if (!session.allowAnonymous && !input.displayName) throw new TRPCError({ code: "BAD_REQUEST", message: "A display name is required for this Teach game." });
       const displayName = input.displayName || createParticipantName();
-      const result = await db.insert(teachGameParticipants).values({ sessionId: session.id, displayName, avatarSeed: Math.random().toString(36).slice(2, 8) });
+      // avatar_seed holds the participant's private token; answers must present it.
+      const participantToken = createParticipantToken();
+      const result = await db.insert(teachGameParticipants).values({ sessionId: session.id, displayName, avatarSeed: participantToken });
       await db.update(teachGameSessions).set({ participantCount: sql`${teachGameSessions.participantCount} + 1` }).where(eq(teachGameSessions.id, session.id));
-      return { sessionId: session.id, participantId: Number((result as any).insertId), displayName };
+      return { sessionId: session.id, participantId: Number((result as any).insertId), participantToken, displayName };
     }),
 
   submitAnswer: publicProcedure
-    .input(z.object({ sessionId: z.number().int().positive(), participantId: z.number().int().positive(), questionId: z.number().int().positive(), selectedAnswer: z.number().int().min(-1).max(5), responseTimeMs: z.number().int().min(0) }))
+    // responseTimeMs is accepted for older clients but ignored: the server times answers.
+    .input(z.object({ sessionId: z.number().int().positive(), participantId: z.number().int().positive(), participantToken: z.string().min(1).max(100), questionId: z.number().int().positive(), selectedAnswer: z.number().int().min(-1).max(5), responseTimeMs: z.number().int().min(0).optional() }))
     .mutation(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
@@ -346,15 +384,19 @@ export const teachGamesRouter = router({
       if (!session) throw new TRPCError({ code: "NOT_FOUND", message: "Teach game session is not active." });
       await assertTeachGamesPlan(db, session.orgId);
       const [participant] = await db.select().from(teachGameParticipants).where(and(eq(teachGameParticipants.id, input.participantId), eq(teachGameParticipants.sessionId, session.id), eq(teachGameParticipants.isActive, true))).limit(1);
-      if (!participant) throw new TRPCError({ code: "FORBIDDEN", message: "Participant is not active in this Teach game session." });
+      if (!participant || participant.avatarSeed !== input.participantToken) throw new TRPCError({ code: "FORBIDDEN", message: "Participant is not active in this Teach game session." });
       const snapshot = JSON.parse(session.gameSnapshot) as { game?: any; questions?: any[] };
       const question = snapshot.questions?.[session.currentQuestionIndex ?? 0];
       if (!question || question.id !== input.questionId) throw new TRPCError({ code: "BAD_REQUEST", message: "This is not the active Teach game question." });
       const [existing] = await db.select({ id: teachGameAnswers.id }).from(teachGameAnswers).where(and(eq(teachGameAnswers.sessionId, session.id), eq(teachGameAnswers.participantId, participant.id), eq(teachGameAnswers.questionId, question.id))).limit(1);
       if (existing) return { accepted: false, pointsEarned: 0 };
+      const timeLimitMs = (question.timeLimitSeconds ?? snapshot.game?.timeLimitSeconds ?? 20) * 1000;
+      const startedAt = session.questionStartedAt ? new Date(session.questionStartedAt).getTime() : Date.now();
+      const responseTimeMs = Math.max(0, Date.now() - startedAt);
+      if (responseTimeMs > timeLimitMs + ANSWER_GRACE_MS) throw new TRPCError({ code: "BAD_REQUEST", message: "Time's up for this question." });
       const isCorrect = input.selectedAnswer === question.correctAnswer;
-      const pointsEarned = isCorrect ? calculatePoints(question.points, (question.timeLimitSeconds ?? snapshot.game?.timeLimitSeconds ?? 20) * 1000, input.responseTimeMs) : 0;
-      await db.insert(teachGameAnswers).values({ sessionId: session.id, participantId: participant.id, questionId: question.id, selectedAnswer: input.selectedAnswer, isCorrect, pointsEarned, responseTimeMs: input.responseTimeMs });
+      const pointsEarned = isCorrect ? calculatePoints(question.points, timeLimitMs, Math.min(responseTimeMs, timeLimitMs)) : 0;
+      await db.insert(teachGameAnswers).values({ sessionId: session.id, participantId: participant.id, questionId: question.id, selectedAnswer: input.selectedAnswer, isCorrect, pointsEarned, responseTimeMs });
       if (pointsEarned) await db.update(teachGameParticipants).set({ totalScore: sql`${teachGameParticipants.totalScore} + ${pointsEarned}` }).where(eq(teachGameParticipants.id, participant.id));
       return { accepted: true, isCorrect, pointsEarned };
     }),
