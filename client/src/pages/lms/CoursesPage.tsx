@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { useSchoolCme } from "@/hooks/useSchoolCme";
 import { useLocation, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { useOrgScope } from "@/hooks/useOrgScope";
@@ -138,6 +139,7 @@ function StepIndicator({ step, total }: { step: number; total: number }) {
 export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter?: "course" | "cohort" } = {}) {
   const [, setLocation] = useLocation();
   const { orgId, ready } = useOrgScope();
+  const schoolCmeEnabled = useSchoolCme();
   const utils = trpc.useUtils();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "draft" | "public" | "archived">("all");
@@ -508,7 +510,7 @@ export default function CoursesPage({ typeFilter: typeFilterProp }: { typeFilter
                             <Badge className={`text-[10px] px-1.5 py-0 ${statusColor[course.status ?? "draft"] ?? statusColor.draft}`}>
                               {course.status ?? "draft"}
                             </Badge>
-                            {(course as any).cmeStatus && (course as any).cmeStatus !== "draft" && (
+                            {schoolCmeEnabled && (course as any).cmeStatus && (course as any).cmeStatus !== "draft" && (
                               <Badge className={`text-[10px] px-1.5 py-0 ${CME_STATUS_COLORS[(course as any).cmeStatus] ?? CME_STATUS_COLORS.draft}`}>
                                 {CME_STATUS_LABELS[(course as any).cmeStatus] ?? "CME"}
                               </Badge>

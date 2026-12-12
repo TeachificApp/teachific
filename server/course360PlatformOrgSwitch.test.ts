@@ -68,6 +68,7 @@ function bindings() {
     course360LaunchTenantOrgDto: (org: unknown) => org,
     course360LaunchTenantSubscriptionDto: (subscription: unknown) => subscription,
     getEffectiveSubscriptionPlan: (plan: string) => plan,
+    cmePlanAllowed: (subscription: { plan?: string } | null) => subscription?.plan === "pro" || subscription?.plan === "enterprise",
   };
   const requireOrgAdmin = expression("./db.ts", "requireOrgAdmin", base);
   const exactAdmin = expression("./lib/course360LaunchTenantSecurity.ts", "course360LaunchTenantExactAdmin", { ...base, requireOrgAdmin });

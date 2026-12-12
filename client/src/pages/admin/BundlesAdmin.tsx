@@ -1,6 +1,7 @@
 /**
  * BundlesAdmin.tsx — Admin CRUD for multi-type bundles (courses, downloads, products, webinars, quizzes)
  */
+import { useSchoolCme } from "@/hooks/useSchoolCme";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
@@ -198,6 +199,7 @@ function CreateBundleDialog({ open, onClose, onCreated }: { open: boolean; onClo
 }
 
 function BundleEditor({ bundleId, onBack }: { bundleId: number; onBack: () => void }) {
+  const schoolCmeEnabled = useSchoolCme();
   const { data, isLoading } = trpc.bundlesAdmin.getById.useQuery({ id: bundleId });
   const { data: availableItems } = trpc.bundlesAdmin.listAvailableItems.useQuery();
   const { data: enrollmentData } = trpc.bundlesAdmin.getEnrollments.useQuery({ bundleId });
@@ -362,7 +364,7 @@ function BundleEditor({ bundleId, onBack }: { bundleId: number; onBack: () => vo
           <TabsTrigger value="after-purchase" className="text-xs"><Workflow className="w-3.5 h-3.5 mr-1" />After Purchase</TabsTrigger>
           <TabsTrigger value="checkout-page" className="text-xs"><DollarSign className="w-3.5 h-3.5 mr-1" />Checkout Page</TabsTrigger>
           <TabsTrigger value="widget" className="text-xs"><Code className="w-3.5 h-3.5 mr-1" />Widget Code</TabsTrigger>
-          <TabsTrigger value="cme" className="text-xs"><FileText className="w-3.5 h-3.5 mr-1" />CME</TabsTrigger>
+          {schoolCmeEnabled && <TabsTrigger value="cme" className="text-xs"><FileText className="w-3.5 h-3.5 mr-1" />CME</TabsTrigger>}
         </TabsList>
 
         {/* Settings Tab */}

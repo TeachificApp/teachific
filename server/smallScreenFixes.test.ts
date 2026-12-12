@@ -24,3 +24,15 @@ describe("certificate PDF upload", () => {
     expect(() => decodeCertificatePdfDataUri("data:image/png;base64,AAAA")).toThrow(/Upload a PDF/);
   });
 });
+
+import { cmePlanAllowed } from "./lib/cmeEntitlement";
+
+describe("CME plan gate", () => {
+  it("allows only active Pro and Enterprise schools", () => {
+    expect(cmePlanAllowed({ plan: "pro", status: "active", assignedByUserId: 1 } as any)).toBe(true);
+    expect(cmePlanAllowed({ plan: "enterprise", status: "active", assignedByUserId: 1 } as any)).toBe(true);
+    expect(cmePlanAllowed({ plan: "builder", status: "active", assignedByUserId: 1 } as any)).toBe(false);
+    expect(cmePlanAllowed({ plan: "pro", status: "cancelled", assignedByUserId: 1 } as any)).toBe(false);
+    expect(cmePlanAllowed(null)).toBe(false);
+  });
+});

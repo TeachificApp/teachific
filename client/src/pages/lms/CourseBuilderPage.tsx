@@ -11,6 +11,7 @@
  *   Orders       — order history
  *   Analytics    — overview stats
  */
+import { useSchoolCme } from "@/hooks/useSchoolCme";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import CheckoutTermsOverrideCard from "@/components/CheckoutTermsOverrideCard";
 import { cn } from "@/lib/utils";
@@ -1014,12 +1015,12 @@ function CourseEditor({ courseId, onBack }: { courseId: number; onBack: () => vo
   const [, navigate] = useLocation();
   const utils = trpc.useUtils();
   const { data: course, isLoading, refetch } = trpc.lmsAdmin.getCourse.useQuery({ id: courseId });
-  // CME feature flag — only show CME tab if org has CME enabled (platform admins always see it)
+  // CME shows only once a platform admin has turned it on for this (Pro+) school.
   const { user: authUser } = useAuth();
   const { orgs: scopedOrgs, orgId } = useOrgScope();
   const isPlatformAdmin = authUser?.role === "site_admin" || authUser?.role === "site_owner";
   const courseOrganization = (scopedOrgs as any[]).find((org: any) => org.id === (course as any)?.orgId);
-  const cmeEnabled = isPlatformAdmin || (courseOrganization?.cmeEnabled ?? false);
+  const cmeEnabled = useSchoolCme();
   // Use org-scoped learn link so preview opens on the org's own subdomain
   const { openLearnLink } = useLearnLink(
     (course as any)?.orgSlug,
@@ -1740,6 +1741,7 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
   const [hasCertificate, setHasCertificate] = useState(course.hasCertificate);
   const [certificateTemplateId, setCertificateTemplateId] = useState<number | null>((course as any).certificateTemplateId ?? null);
   const [creditHours, setCreditHours] = useState<string>((course as any).creditHours ?? "");
+  const schoolCmeEnabled = useSchoolCme();
   const [certificateTitleOverride, setCertificateTitleOverride] = useState<string>((course as any).certificateTitleOverride ?? "");
   const [isFeatured, setIsFeatured] = useState(course.isFeatured ?? false);
   const [isDrip, setIsDrip] = useState(course.isDrip ?? false);
@@ -2293,7 +2295,7 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
             />
             <p className="text-xs text-muted-foreground mt-0.5">The course title printed on the certificate. Leave blank to use the main course title.</p>
           </div>
-          <div>
+          {schoolCmeEnabled && <div>
             <Label className="text-xs text-muted-foreground">CME/CE Credit Hours (optional)</Label>
             <Input
               className="mt-1 h-8 text-sm w-32"
@@ -2308,7 +2310,7 @@ function CourseSettingsForm({ course, activeOrgId, onSave, saving }: { course: a
               }}
             />
             <p className="text-xs text-muted-foreground mt-0.5">Decimals allowed (e.g. 0.5, 1.25). Shown on the issued certificate. Leave blank to omit.</p>
-          </div>
+          </div>}
         </div>
       )}
       <div className="flex items-center gap-2">

@@ -25,6 +25,7 @@ import { z } from "zod";
 import { asc, eq, and, desc, inArray } from "drizzle-orm";
 import { protectedProcedure, router } from "../_core/trpc";
 import { getDb, requireOrgAdmin, getOrgIdForUserWithFallback } from "../db";
+import { CME_PLAN_MESSAGE, cmePlanAllowed as cmePlanAllowedFor, getSchoolCmePlanAllowed, isSchoolCmeActive } from "../lib/cmeEntitlement";
 import {
   cmeActivityForms,
   cmeSendHistory,
@@ -37,6 +38,7 @@ import {
   lmsLessons,
   lmsQuizAttempts,
   organizations,
+  orgSubscriptions,
   users,
 } from "../../drizzle/schema";
 import { storagePut } from "../storage";
@@ -71,14 +73,7 @@ async function resolveOrgId(
 /** Assert the org has CME enabled (platform admins bypass) */
 async function assertCmeEnabled(orgId: number, platformRole: string): Promise<void> {
   if (platformRole === "site_owner" || platformRole === "site_admin") return;
-  const db = await getDb();
-  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-  const [org] = await db
-    .select({ cmeEnabled: organizations.cmeEnabled })
-    .from(organizations)
-    .where(eq(organizations.id, orgId))
-    .limit(1);
-  if (!org?.cmeEnabled) {
+  if (!(await isSchoolCmeActive(orgId))) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "CME processing is not enabled for this organisation. Contact your platform administrator.",
@@ -470,7 +465,13 @@ export const cmeActivityFormRouter = router({
         })
         .from(organizations)
         .orderBy(organizations.name);
-      return orgs;
+      const subscriptions = await db.select().from(orgSubscriptions);
+      const subscriptionByOrg = new Map(subscriptions.map((sub) => [sub.orgId, sub]));
+      return orgs.map((org) => {
+        const cmePlanAllowed = cmePlanAllowedFor(subscriptionByOrg.get(org.id));
+        // A school that dropped below Pro keeps its switch but CME stays off for it.
+        return { ...org, cmePlanAllowed, cmeActive: !!org.cmeEnabled && cmePlanAllowed };
+      });
     }),
 
   // ── Platform Admin: Toggle CME for an org ────────────────────────────────
@@ -482,6 +483,9 @@ export const cmeActivityFormRouter = router({
     .mutation(async ({ ctx, input }) => {
       if (ctx.user.role !== "site_owner" && ctx.user.role !== "site_admin") {
         throw new TRPCError({ code: "FORBIDDEN" });
+      }
+      if (input.enabled && !(await getSchoolCmePlanAllowed(input.orgId))) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: `${CME_PLAN_MESSAGE} Upgrade this school before turning CME on.` });
       }
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -1071,8 +1075,10 @@ ${input.body.split('\n').map(line => line.trim() ? `<p style="margin:0 0 12px;">
         .from(organizations)
         .where(eq(organizations.id, orgId))
         .limit(1);
+      // Off unless a platform admin switched it on AND the school is still on Pro or above.
+      const enabled = !!(org as any)?.cmeEnabled && (await getSchoolCmePlanAllowed(orgId));
       return {
-        enabled: !!(org as any)?.cmeEnabled,
+        enabled,
         orgName: (org as any)?.cmeOrgName ?? null,
         cmeOrgName: (org as any)?.cmeOrgName ?? null,
         cmeContactEmail: (org as any)?.cmeContactEmail ?? null,

@@ -1,4 +1,5 @@
 import { COOKIE_NAME, IMPERSONATION_ORIGINAL_COOKIE } from "@shared/const";
+import { cmePlanAllowed } from "./lib/cmeEntitlement";
 import dns from "node:dns";
 import { sendEmail } from "./sendgrid";
 import { getOrgLinkInvitationUrl } from "./lib/orgLinkInvitationUrl";
@@ -1132,7 +1133,7 @@ export const appRouter = router({
         const subscription = await getOrgSubscription(org.id);
         return {
           org: course360LaunchTenantOrgDto(org, ctx.user.role),
-          cmeEnabled: Boolean(org.cmeEnabled),
+          cmeEnabled: Boolean(org.cmeEnabled) && cmePlanAllowed(subscription ?? null),
           role: ctx.user.role,
           subscription: subscription
             ? { ...course360LaunchTenantSubscriptionDto(subscription), effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null) }
@@ -1153,7 +1154,7 @@ export const appRouter = router({
           const subscription = await getOrgSubscription(match.org.id);
           return {
             org: course360LaunchTenantOrgDto(match.org, match.role),
-            cmeEnabled: Boolean(match.org.cmeEnabled),
+            cmeEnabled: Boolean(match.org.cmeEnabled) && cmePlanAllowed(subscription ?? null),
             role: match.role as "org_super_admin" | "org_admin" | "site_owner" | "site_admin" | "sub_admin" | "instructor" | "member" | "user",
             subscription: subscription
               ? { ...course360LaunchTenantSubscriptionDto(subscription), effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null) }
@@ -1217,6 +1218,8 @@ export const appRouter = router({
       const subscription = await getOrgSubscription(best.org.id);
       return {
         org: course360LaunchTenantOrgDto(best.org, best.role),
+        // CME is on only when a platform admin enabled it and the school is on Pro or above.
+        cmeEnabled: Boolean(best.org.cmeEnabled) && cmePlanAllowed(subscription ?? null),
         role: best.role as "org_super_admin" | "org_admin" | "site_owner" | "site_admin" | "sub_admin" | "instructor" | "member" | "user",
         subscription: subscription
           ? { ...course360LaunchTenantSubscriptionDto(subscription), effectivePlan: getEffectiveSubscriptionPlan(subscription.plan, subscription.status, subscription ?? null) }
